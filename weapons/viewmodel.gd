@@ -96,7 +96,10 @@ func _build_gun() -> void:
 	if stats == null:
 		return
 	var accent_color := Color(0.2, 0.9, 1.0)
-	if stats.emissive.a > 0.0:
+	# Opaque black counts as "has an emissive" by alpha alone, and ballistic weapons ship
+	# exactly that, which handed the model a black accent: reticles and every glow part
+	# were then drawn in black. Require actual light before preferring the emissive.
+	if stats.emissive.a > 0.0 and stats.emissive.r + stats.emissive.g + stats.emissive.b > 0.05:
 		accent_color = stats.emissive
 	elif pawn != null and pawn.class_def != null:
 		accent_color = pawn.class_def.accent

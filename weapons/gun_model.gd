@@ -145,11 +145,34 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 	var metal := material("metal")
 	var polymer := material("polymer")
 	var steel := material("steel")
-	var glow := accent_material(accent if stats.emissive.a == 0.0 else stats.emissive, 1.1)
+	# One resolved accent for everything that glows. The caller hands over black for
+	# ballistic weapons (their emissive is opaque black and the callers treat any alpha
+	# as "set"), so re-testing stats.emissive here drew the muzzle brake, the sight
+	# bezel, the magazine strip and the coil sleeve in black: parts meant to glow, not
+	# glowing at all. Keep a bright sight colour and only borrow the accent's hue.
+	var accent_tint: Color = Color(0.8, 0.95, 1.0)
+	if accent.r + accent.g + accent.b > 0.08:
+		accent_tint = accent.lerp(Color(1, 1, 1), 0.45)
+	# The glow parts keep the accent itself rather than the lifted reticle colour: a
+	# near-white emissive ring at 1.1 blows out the frame at ADS.
+	var glow_tint: Color = accent if accent.r + accent.g + accent.b > 0.08 else Color(0.2, 0.9, 1.0)
+	var glow := accent_material(glow_tint, 1.1)
+	# The scope's ocular ring is hardware, not a reticle: kept dim so the injected cross
+	# stays the thing that marks the shot instead of a bright ring around it.
+	var rim_glow := accent_material(glow_tint, 0.35)
 	# One glass for the whole weapon (sight lenses, mag window, energy sleeve) and one
 	# additive light for the reticle dot, both from the shared kit.
-	var glass := Kit.glass_material(accent if stats.emissive.a == 0.0 else stats.emissive, 0.18, 0.25)
-	var holo := Kit.holo_material(accent if stats.emissive.a == 0.0 else stats.emissive, 1.4)
+	# Sight glass stays neutral on purpose. Tinting it with the weapon's emissive colour
+	# turned the Arc's lens into a bright disc the map could not be seen through; the
+	# accent belongs on the reticle dot, not on the window.
+	# Unshaded: the sight lens must stay a thin film under the weapon light rig, or the
+	# key light turns it into a bright disc the map cannot be seen through.
+	var glass := Kit.glass_material(Kit.PALETTE["sight_glass"], 0.14, 0.0, 0, true)
+	# The lens itself is unshaded and thinner than the body glass: lit at the rig's
+	# intensity an 18% pane composited into a blue disc the map could not be seen through.
+	var lens_glass := Kit.glass_material(Kit.PALETTE["sight_glass"], 0.08, 0.04, 0, true)
+	var holo := Kit.holo_material(accent_tint, 1.4)
+	var ink := Kit.reticle_material(accent_tint, 1.0)
 
 	# --- primary forms -----------------------------------------------------
 	# Lower receiver: the grip frame. Slightly narrower than the upper so the
@@ -245,10 +268,10 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 		for z in [-tube_len * 0.3, tube_len * 0.3]:
 			_rounded(o, Vector3(0.05, 0.022, 0.016), Vector3(0, axis - 0.021, z), metal, 0.008, 4)
 		# Glass front and rear, and a holographic reticle on the optical axis.
-		_lens(o, 0.019, Vector3(0, axis, -tube_len * 0.5 + 0.001), glass, 24)
-		_lens(o, 0.019, Vector3(0, axis, tube_len * 0.5 - 0.001), glass, 24)
-		_bezel(o, 0.0115, 0.0014, Vector3(0, axis, tube_len * 0.5 - 0.0005), glow, 20)
-		_dot(o, Vector3(0, axis, tube_len * 0.5 - 0.0005), holo, 0.008)
+		_lens(o, 0.019, Vector3(0, axis, -tube_len * 0.5 + 0.001), lens_glass, 24)
+		_lens(o, 0.019, Vector3(0, axis, tube_len * 0.5 - 0.001), lens_glass, 24)
+		_bezel(o, 0.0115, 0.0014, Vector3(0, axis, tube_len * 0.5 - 0.0005), rim_glow, 20)
+		_reticle(o, Vector3(0, axis, tube_len * 0.5 - 0.0005), ink, holo, 0.0195 * 0.62)
 		gun.sight_height = rail_y + axis
 	else:
 		# Reflex sight: rounded posts, a torus hood and a translucent lens with a
@@ -261,8 +284,8 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 		for side in [-1.0, 1.0]:
 			_cyl(o, 0.0042, 0.02, Vector3(side * 0.0152, base_top + 0.008, 0), metal, 10, Vector3.ZERO)
 		_bezel(o, hood_r, 0.0042, Vector3(0, axis, 0), metal, 24)
-		_lens(o, hood_r * 0.76, Vector3(0, axis, 0.0015), glass, 24)
-		_dot(o, Vector3(0, axis, 0.002), holo, 0.009)
+		_lens(o, hood_r * 0.76, Vector3(0, axis, 0.0015), lens_glass, 24)
+		_reticle(o, Vector3(0, axis, 0.002), ink, holo, hood_r * 0.76 * 0.62)
 		gun.sight_height = rail_y + axis
 	gun.optic = o
 	gun.sight_local = Vector3(0, gun.sight_height, 0)
@@ -429,6 +452,9 @@ static func _lens(parent: Node3D, radius: float, pos: Vector3, mat: Material, se
 	cm.top_radius = radius
 	cm.bottom_radius = radius
 	cm.height = 0.0016
+	# One cap only: a transparent material does not write depth, so the far cap would
+	# blend through the near one and two 8% layers read as a solid 16% pane.
+	cm.cap_bottom = false
 	cm.radial_segments = segments
 	cm.rings = 1
 	mi.mesh = cm
@@ -442,7 +468,41 @@ static func _lens(parent: Node3D, radius: float, pos: Vector3, mat: Material, se
 	return mi
 
 
-## The holographic reticle: a billboard-free additive quad on the sight line.
+## One hairline bar of a reticle, in the sight's plane.
+static func _tick(parent: Node3D, size: Vector2, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = size
+	mi.mesh = q
+	mi.material_override = mat
+	mi.layers = RENDER_LAYER
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.name = "Reticle"
+	# Readable unique names (Reticle2, Reticle3...): the default uniquifier produces
+	# @Reticle@2, which no name-prefix lookup can find.
+	parent.add_child(mi, true)
+	return mi
+
+
+## A small reticle: four hairline ticks with a clear gap around the aim point, and a fine
+## dot on it. Everything is a fraction of the window, so it marks where the shot goes at
+## any zoom without covering the target the player is shooting at.
+static func _reticle(parent: Node3D, pos: Vector3, ink: Material, dot_mat: Material, span: float) -> void:
+	var t: float = maxf(0.0006, span * 0.20)
+	var gap: float = span * 0.34
+	var bar: float = span - gap
+	var mid: float = gap + bar * 0.5
+	_tick(parent, Vector2(bar, t), pos + Vector3(mid, 0, 0), ink)
+	_tick(parent, Vector2(bar, t), pos + Vector3(-mid, 0, 0), ink)
+	_tick(parent, Vector2(t, bar), pos + Vector3(0, mid, 0), ink)
+	_tick(parent, Vector2(t, bar), pos + Vector3(0, -mid, 0), ink)
+	# Roughly a sixth of the window: enough to place a shot, small enough that a distant
+	# target still shows around it at 4x.
+	_dot(parent, pos + Vector3(0, 0, 0.0002), dot_mat, t * 2.4)
+
+
+## The holographic aiming dot: a billboard-free additive quad on the sight line.
 static func _dot(parent: Node3D, pos: Vector3, mat: Material, size: float) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var q := QuadMesh.new()

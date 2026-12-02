@@ -283,7 +283,11 @@ static func rounded_box(size: Vector3, radius: float, segments: int = 4) -> Arra
 							var p2: Vector3 = c + dirs[i11] * r
 							var p3: Vector3 = c + dirs[i01] * r
 							_emit(st, [p0, p1, p2, p3], [dirs[i00], dirs[i10], dirs[i11], dirs[i01]])
-	return st.commit()
+	var mesh := st.commit()
+	if mesh != null:
+		# Named so a cost measurement can total the rounded geometry without a lookup table.
+		mesh.resource_name = "rounded_box"
+	return mesh
 
 
 ## Emits one quad with per-vertex normals, flipping the winding when it disagrees with
@@ -355,8 +359,8 @@ static var _glass_cache: Dictionary = {}
 ## are baked in here so no call site can forget them: single-sided (each pixel blends
 ## once), rim term for the fresnel edge that reads as glass without a shader, and an
 ## explicit render priority so a lens draws after the housing around it.
-static func glass_material(tint: Color, alpha: float = 0.18, energy: float = 0.0, priority: int = 0) -> StandardMaterial3D:
-	var key := "glass_%.3f_%.3f_%.3f_%.2f_%.1f_%d" % [tint.r, tint.g, tint.b, alpha, energy, priority]
+static func glass_material(tint: Color, alpha: float = 0.18, energy: float = 0.0, priority: int = 0, unshaded: bool = false) -> StandardMaterial3D:
+	var key := "glass_%.3f_%.3f_%.3f_%.2f_%.1f_%d_%s" % [tint.r, tint.g, tint.b, alpha, energy, priority, str(unshaded)]
 	if _glass_cache.has(key):
 		return _glass_cache[key]
 	var m := StandardMaterial3D.new()
@@ -366,7 +370,11 @@ static func glass_material(tint: Color, alpha: float = 0.18, energy: float = 0.0
 	m.roughness = 0.06
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.cull_mode = BaseMaterial3D.CULL_BACK
-	m.rim_enabled = true
+	# Unshaded glass cannot be blown out by a light rig: a sight lens has to stay a
+	# thin film whatever is shining on the weapon, or it turns into a painted disc.
+	if unshaded:
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.rim_enabled = not unshaded
 	m.rim = 0.7
 	m.rim_tint = 0.5
 	m.render_priority = priority
@@ -408,6 +416,29 @@ static func holo_material(tint: Color, energy: float = 1.6, priority: int = 1) -
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.render_priority = priority
 	_holo_cache[key] = m
+	return m
+
+
+## Flat additive ink for reticle ticks. No texture, so a hairline bar stays a bar instead
+## of picking up the dot's radial falloff, and additive blending keeps whatever is being
+## aimed at visible underneath the mark.
+static var _reticle_cache: Dictionary = {}
+
+static func reticle_material(tint: Color, energy: float = 1.0) -> StandardMaterial3D:
+	var key := "reticle_%.3f_%.3f_%.3f_%.1f" % [tint.r, tint.g, tint.b, energy]
+	if _reticle_cache.has(key):
+		return _reticle_cache[key]
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.albedo_color = Color(tint.r, tint.g, tint.b, 1.0)
+	m.emission_enabled = true
+	m.emission = tint
+	m.emission_energy_multiplier = energy
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.render_priority = 2
+	_reticle_cache[key] = m
 	return m
 
 

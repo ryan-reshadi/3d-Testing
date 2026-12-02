@@ -151,6 +151,30 @@ func _capture(wid: String) -> void:
 	var screen := get_viewport().get_visible_rect().size
 	check(glass_rect.has_point(screen * 0.5), "%s: sight glass covers the aim point (%s)" % [wid, str(glass_rect)])
 	check(glass_rect.size.y < screen.y * 0.30, "%s: sight glass leaves the view open (%.0f%% of frame height)" % [wid, glass_rect.size.y / screen.y * 100.0])
+	# Reticle size at this optic's zoom, in screen pixels rather than model units: small
+	# enough to leave the window clear, thick enough to aim with. This is what "small and
+	# readable at every zoom" has to mean, so it is measured per weapon.
+	var marks := _reticle_marks(pawn)
+	var bars: Array = []
+	var dots: Array = []
+	for m in marks:
+		if (m as Node).name.begins_with("Reticle"):
+			bars.append(m)
+		else:
+			dots.append(m)
+	var cross := _rect_of(pawn, bars)
+	var dot_rect := _rect_of(pawn, dots)
+	var bar_px := 0.0
+	if not bars.is_empty():
+		bar_px = _rect_of(pawn, [bars[0]]).size.y
+	print("RETICLE %s cross=%.1fpx bar=%.2fpx dot=%.1fpx window=%.1fpx zoom=%.1fx" % [
+		wid, cross.size.x, bar_px, dot_rect.size.x, glass_rect.size.x, pawn.stats.zoom
+	])
+	check(cross.size.x <= glass_rect.size.x * 0.85, "%s: reticle stays inside the window (%.0f of %.0f px)" % [wid, cross.size.x, glass_rect.size.x])
+	check(cross.size.x >= 5.0, "%s: reticle is wide enough to aim with (%.1f px)" % [wid, cross.size.x])
+	check(bar_px >= 0.8, "%s: reticle bars are at least a pixel (%.2f px)" % [wid, bar_px])
+	check(dot_rect.size.x >= 1.0 and dot_rect.size.x <= cross.size.x * 0.5, "%s: centre dot is visible but small (%.1f of %.1f px)" % [wid, dot_rect.size.x, cross.size.x])
+	await _prove_see_through(pawn, wid, glass_rect)
 	await _shot("w_%s_ads" % wid)
 	_mouse_button(MOUSE_BUTTON_RIGHT, false)
 	await _frames(6)
@@ -254,6 +278,266 @@ func _gun_screen_rect(pawn: Pawn) -> Rect2:
 	if hi.x < lo.x:
 		return Rect2()
 	return Rect2(lo, hi - lo)
+
+
+## Pixel proof that the sight is see-through, instead of trusting a projected box.
+##
+## The same ADS frame is grabbed twice: once with the viewmodel shown, once hidden,
+## with the whole tree paused so nothing in the world can move in between. Through
+## the sight window the two frames nearly agree (the lens only tints the map); on the
+## solid receiver below the sight they differ sharply. That second patch is the
+## control: it proves the measurement can see opaque geometry, so "the window barely
+## changed" means glass and not a broken comparison.
+func _prove_see_through(pawn: Pawn, wid: String, glass_rect: Rect2) -> void:
+	if pawn.viewmodel == null or pawn.camera == null:
+		failures.append("%s: no viewmodel to test for transparency" % wid)
+		return
+	var screen := get_viewport().get_visible_rect().size
+	var centre := screen * 0.5
+	var lens_half := maxf(6.0, minf(glass_rect.size.x, glass_rect.size.y) * 0.5)
+	# Stay well inside the glass: the hood rim is only a couple of pixels wide on a
+	# 20 px reflex window, and an annulus that reaches it measures metal, not glass.
+	# Sample the middle of the glass, not its rim: on a long scope the outer ring reaches
+	# past the ocular onto the tube wall, which is metal and would read as tint.
+	var r_in := maxf(1.0, lens_half * 0.10)
+	var r_out := maxf(r_in + 1.5, lens_half * 0.42)
+	# The holographic reticle is meant to be bright, and its bloom halo sits exactly in
+	# the ring being sampled. Take it out of the frames: the question here is whether the
+	# *window* passes the scene, not whether the dot glows.
+	var body := _largest_opaque_rect(pawn, centre)
+	var marks := _reticle_marks(pawn)
+	var patch := Rect2(body.position + body.size * 0.25, body.size * 0.5)
+
+	# A controlled backdrop on the sight line, two metres out and unshaded. Run it behind
+	# the glass and behind the receiver, then subtract: the tint, the emission and the
+	# lighting cancel, and what is left is the fraction of the scene those pixels pass.
+	# An encoded-space difference would not do: 8% of a mid tint reads as a 0.2 jump in
+	# sRGB, which says nothing about whether the map is visible through the window.
+	var marker := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.4, 1.1)
+	marker.mesh = quad
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.albedo_color = Color(0.35, 0.35, 0.35)
+	marker.material_override = mm
+	marker.layers = 1
+	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pawn.camera.add_child(marker)
+	marker.position = Vector3(0, 0, -2.0)
+
+	# Freeze hard: a paused tree still advances nodes marked PROCESS_MODE_ALWAYS, and
+	# any drift would be read as transparency (it scales with optic zoom, which is
+	# exactly how a moving sight picture looks). The idle pair measures what is left.
+	# The art tonemap is a film curve, so a ratio of two scene radiances read through it
+	# is not a transmission. Measure on a linear curve and restore the look afterwards.
+	var env: Environment = get_viewport().world_3d.environment if get_viewport().world_3d != null else null
+	if env == null:
+		var we := get_tree().current_scene.find_child("WorldEnvironment", true, false) as WorldEnvironment
+		if we != null:
+			env = we.environment
+	var was_tonemap := Environment.TONE_MAPPER_LINEAR
+	if env != null:
+		was_tonemap = env.tonemap_mode
+		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+
+	var was_paused := get_tree().paused
+	var was_scale := Engine.time_scale
+	get_tree().paused = true
+	Engine.time_scale = 0.0
+	await _frames(2)
+	var lit := await _grab()
+	for d in marks:
+		d.visible = false
+	await _frames(2)
+	var a := await _grab()
+	var b := await _grab()
+	marker.visible = true
+	pawn.viewmodel.set_visible_weapon(false)
+	await _frames(2)
+	var backdrop := await _grab()
+	pawn.viewmodel.set_visible_weapon(true)
+	await _frames(2)
+	var glass := await _grab()
+	marker.visible = false
+	await _frames(2)
+	var glass_open := await _grab()
+	pawn.viewmodel.set_visible_weapon(false)
+	await _frames(2)
+	var world := await _grab()
+	pawn.viewmodel.set_visible_weapon(true)
+	for d in marks:
+		if is_instance_valid(d):
+			d.visible = true
+	Engine.time_scale = was_scale
+	get_tree().paused = was_paused
+	if env != null:
+		env.tonemap_mode = was_tonemap
+	marker.queue_free()
+	if a == null or b == null or backdrop == null or glass == null or glass_open == null or world == null:
+		failures.append("%s: could not grab the transparency frame set" % wid)
+		return
+
+	var k := Vector2(a.get_width(), a.get_height()) / screen
+	var c := centre * k
+	var ri := r_in * k.x
+	var ro := r_out * k.x
+	var swing := maxf(0.02, _disc_mean(backdrop, c, ri, ro) - _disc_mean(world, c, ri, ro))
+	var sight_trans := (_disc_mean(glass, c, ri, ro) - _disc_mean(glass_open, c, ri, ro)) / swing
+	# The reticle has to be readable on the aim point: subtract the frames with it drawn
+	# and hidden, so "small" cannot quietly become "invisible".
+	var mark_ink := 0.0
+	var mark_lit := 0.0
+	var mark_hid := 0.0
+	if lit != null:
+		mark_lit = _disc_mean(lit, c, 0.0, lens_half * 0.5 * k.x)
+		mark_hid = _disc_mean(a, c, 0.0, lens_half * 0.5 * k.x)
+		mark_ink = mark_lit - mark_hid
+	# A mesh rect is only a guess at where the receiver is: a weapon whose visible parts
+	# all straddle the aim point (the arc's barrel and coil do) leaves none clear of it,
+	# and a geometry-only patch can land on sky, which would read as transparent metal.
+	# When that happens, read the metal out of the frames instead: the marker-lit frame
+	# with the weapon and the same frame without it differ by the weapon alone, so the
+	# drop in luminance is exactly the solid body standing in front of the backdrop.
+	if patch.size.x <= 2.0 or patch.size.y <= 2.0:
+		patch = _gun_patch(backdrop, glass_open, k, c, ro * 2.0)
+	var body_trans := -1.0
+	if patch.size.x > 2.0 and patch.size.y > 2.0:
+		var r := Rect2(patch.position * k, patch.size * k)
+		body_trans = (_rect_mean(glass, r) - _rect_mean(glass_open, r)) / swing
+	var sight_idle := _disc_mad(a, b, c, ri, ro)
+	var wide := maxf(0.02, _disc_mean(backdrop, c, lens_half * 0.45 * k.x, lens_half * 0.85 * k.x) - _disc_mean(world, c, lens_half * 0.45 * k.x, lens_half * 0.85 * k.x))
+	var wide_trans := (_disc_mean(glass, c, lens_half * 0.45 * k.x, lens_half * 0.85 * k.x) - _disc_mean(glass_open, c, lens_half * 0.45 * k.x, lens_half * 0.85 * k.x)) / wide
+	print("SEE_THROUGH %s transmit=%.3f wide=%.3f body=%.3f idle=%.4f mark=%.4f lens_r=%.0fpx" % [
+		wid, sight_trans, wide_trans, body_trans, sight_idle, mark_ink, lens_half * k.x
+	])
+	check(mark_ink > 0.0015, "%s: the reticle draws on the aim point (ink %.4f)" % [wid, mark_ink])
+
+	check(sight_idle < 0.01, "%s: the comparison frames are frozen (idle %.4f)" % [wid, sight_idle])
+	check(sight_trans > 0.70, "%s: the window passes the scene behind it (%.0f%% of the light)" % [wid, sight_trans * 100.0])
+	check(body_trans >= 0.0, "%s: an opaque control patch exists beside the sight" % wid)
+	if body_trans >= 0.0:
+		check(body_trans < 0.20, "%s: the receiver blocks the same backdrop (%.0f%% transmitted)" % [wid, body_trans * 100.0])
+		check(sight_trans > body_trans + 0.4, "%s: glass transmits far more than solid metal (%.2f vs %.2f)" % [wid, sight_trans, body_trans])
+
+
+## The reticle marks inside the optic (dot and ticks), which must not be part of the
+## glass measurement: they are meant to be bright and sit on the sampled pixels.
+func _reticle_marks(pawn: Pawn) -> Array:
+	var out: Array = []
+	var optic := pawn.viewmodel.get_node_or_null("Gun/Optic") if pawn.viewmodel != null else null
+	if optic == null:
+		return out
+	for child in optic.get_children():
+		if child is MeshInstance3D and (child.name.begins_with("Dot") or child.name.begins_with("Reticle")):
+			out.append(child)
+	return out
+
+
+## The biggest opaque mesh that does not sit on the aim point: the receiver, slide or
+## handguard. Its pixels are the control that proves the frame comparison can see a
+## change, so "the window barely changed" means glass rather than a broken measurement.
+func _largest_opaque_rect(pawn: Pawn, avoid: Vector2) -> Rect2:
+	var gun := pawn.viewmodel.get_node_or_null("Gun") if pawn.viewmodel != null else null
+	if gun == null:
+		return Rect2()
+	var best := Rect2()
+	var stack: Array[Node] = [gun]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children():
+			stack.append(c)
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null or not mi.is_visible_in_tree():
+			continue
+		var mat := mi.material_override as BaseMaterial3D
+		if mat != null and mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+			continue
+		var r := _rect_of(pawn, [mi])
+		if r.size.x <= 4.0 or r.size.y <= 4.0 or r.has_point(avoid):
+			continue
+		if r.size.x * r.size.y > best.size.x * best.size.y:
+			best = r
+	return best
+
+
+## The block of screen where the weapon blocks the most backdrop light, found by
+## comparing the marker-lit frame with and without the weapon: only the weapon differs
+## between them, so a drop in luminance is solid body in front of the backdrop. Used when
+## no mesh rect sits clear of the sight, and it cannot be fooled by a patch that happens
+## to be sky. Returns screen-space coordinates, like _largest_opaque_rect.
+func _gun_patch(lit_with: Image, lit_without: Image, k: Vector2, centre: Vector2, clear_r: float) -> Rect2:
+	var blk := 32
+	var best := 0.0
+	var best_at := Vector2i(-1, -1)
+	for by in range(0, lit_with.get_height() - blk, blk / 2):
+		for bx in range(0, lit_with.get_width() - blk, blk / 2):
+			# The whole block has to sit clear of the sight window: a block that clips the
+			# glass would measure its rim as metal and pass for the wrong reason.
+			var near := Vector2(clampf(centre.x, bx, bx + blk), clampf(centre.y, by, by + blk))
+			if near.distance_to(centre) < clear_r:
+				continue
+			var total := 0.0
+			var n := 0
+			for y in range(by, by + blk, 4):
+				for x in range(bx, bx + blk, 4):
+					total += maxf(0.0, lit_without.get_pixel(x, y).get_luminance() - lit_with.get_pixel(x, y).get_luminance())
+					n += 1
+			var score := total / maxf(1.0, float(n))
+			if score > best:
+				best = score
+				best_at = Vector2i(bx, by)
+	if best_at.x < 0 or best < 0.02:
+		return Rect2()
+	return Rect2(Vector2(best_at) / k, Vector2(blk, blk) / k)
+
+
+func _grab() -> Image:
+	await RenderingServer.frame_post_draw
+	return get_viewport().get_texture().get_image()
+
+
+## Mean absolute luminance difference over an annulus: the sight window, minus the dot.
+func _disc_mad(a: Image, b: Image, centre: Vector2, r_in: float, r_out: float) -> float:
+	var total := 0.0
+	var count := 0
+	var x0 := maxi(0, int(centre.x - r_out))
+	var x1 := mini(a.get_width() - 1, int(centre.x + r_out))
+	var y0 := maxi(0, int(centre.y - r_out))
+	var y1 := mini(a.get_height() - 1, int(centre.y + r_out))
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var d := Vector2(x + 0.5, y + 0.5).distance_to(centre)
+			if d < r_in or d > r_out:
+				continue
+			total += absf(a.get_pixel(x, y).get_luminance() - b.get_pixel(x, y).get_luminance())
+			count += 1
+	return total / maxf(1.0, float(count))
+
+
+func _disc_mean(a: Image, centre: Vector2, r_in: float, r_out: float) -> float:
+	var total := 0.0
+	var count := 0
+	for y in range(maxi(0, int(centre.y - r_out)), mini(a.get_height() - 1, int(centre.y + r_out)) + 1):
+		for x in range(maxi(0, int(centre.x - r_out)), mini(a.get_width() - 1, int(centre.x + r_out)) + 1):
+			var d := Vector2(x + 0.5, y + 0.5).distance_to(centre)
+			if d < r_in or d > r_out:
+				continue
+			# Linear light: a ratio of encoded pixels is not a transmission, the display
+			# curve compresses a uniform dimming into a much smaller encoded ratio.
+			total += a.get_pixel(x, y).srgb_to_linear().get_luminance()
+			count += 1
+	return total / maxf(1.0, float(count))
+
+
+func _rect_mean(a: Image, rect: Rect2) -> float:
+	var total := 0.0
+	var count := 0
+	for y in range(maxi(0, int(rect.position.y)), mini(a.get_height() - 1, int(rect.end.y)) + 1):
+		for x in range(maxi(0, int(rect.position.x)), mini(a.get_width() - 1, int(rect.end.x)) + 1):
+			total += a.get_pixel(x, y).srgb_to_linear().get_luminance()
+			count += 1
+	return total / maxf(1.0, float(count))
 
 
 ## Meshes under Gun/Optic whose material is alpha-blended: the lens and the reticle.
