@@ -283,7 +283,11 @@ static func rounded_box(size: Vector3, radius: float, segments: int = 4) -> Arra
 							var p2: Vector3 = c + dirs[i11] * r
 							var p3: Vector3 = c + dirs[i01] * r
 							_emit(st, [p0, p1, p2, p3], [dirs[i00], dirs[i10], dirs[i11], dirs[i01]])
-	return st.commit()
+	var mesh := st.commit()
+	if mesh != null:
+		# Named so a cost measurement can total the rounded geometry without a lookup table.
+		mesh.resource_name = "rounded_box"
+	return mesh
 
 
 ## Emits one quad with per-vertex normals, flipping the winding when it disagrees with
