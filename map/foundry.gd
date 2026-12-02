@@ -1,0 +1,250 @@
+class_name Foundry
+extends Node3D
+## "Foundry" — the shipped arena. 64x64 m, three lanes over a central pit with a
+## catwalk, a west tunnel and an east loading bay. Geometry is generated from a
+## brush list, merged per material, then baked into a NavigationRegion3D at runtime.
+##
+## The same builder is the template for the planned maps (docs/maps.md).
+
+const HALF := 32.0
+const BRIDGE_Y := 2.4
+
+var nav_region: NavigationRegion3D
+var geo_root: Node3D
+var spawns: Dictionary = { 0: [], 1: [] }
+var lanes: Array = []
+
+
+func build() -> void:
+	_environment()
+	geo_root = Node3D.new()
+	geo_root.name = "Geometry"
+	add_child(geo_root)
+	_build_arena()
+	_build_spawns()
+	_build_decor()
+	_bake_navigation()
+	_lights()
+	lanes = [
+		Vector3(-20.0, 0.0, 0.0),
+		Vector3(0.0, BRIDGE_Y, 0.0),
+		Vector3(20.0, 0.0, 2.0),
+	]
+
+
+func _brushes() -> Array:
+	var b: Array = []
+	# --- floor, with the central pit left open -------------------------------
+	b.append({"pos": Vector3(0, -0.5, 20), "size": Vector3(64, 1, 24), "mat": "floor"})
+	b.append({"pos": Vector3(0, -0.5, -20), "size": Vector3(64, 1, 24), "mat": "floor"})
+	b.append({"pos": Vector3(-22, -0.5, 0), "size": Vector3(20, 1, 16), "mat": "catwalk"})
+	b.append({"pos": Vector3(22, -0.5, 0), "size": Vector3(20, 1, 16), "mat": "catwalk"})
+
+	# --- central catwalk and stairs -----------------------------------------
+	b.append({"pos": Vector3(0, BRIDGE_Y - 0.2, 0), "size": Vector3(7, 0.4, 16), "mat": "catwalk"})
+	for i in 4:
+		var top: float = 0.6 * (i + 1)
+		b.append({"pos": Vector3(0, top - 0.3, 10.9 - i * 1.0), "size": Vector3(7, 0.6, 1.0), "mat": "catwalk"})
+		b.append({"pos": Vector3(0, top - 0.3, -10.9 + i * 1.0), "size": Vector3(7, 0.6, 1.0), "mat": "catwalk"})
+
+	# --- perimeter ----------------------------------------------------------
+	b.append({"pos": Vector3(0, 4, 32.75), "size": Vector3(67, 8, 1.5), "mat": "wall"})
+	b.append({"pos": Vector3(0, 4, -32.75), "size": Vector3(67, 8, 1.5), "mat": "wall"})
+	b.append({"pos": Vector3(-32.75, 4, 0), "size": Vector3(1.5, 8, 67), "mat": "wall"})
+	b.append({"pos": Vector3(32.75, 4, 0), "size": Vector3(1.5, 8, 67), "mat": "wall"})
+
+	# --- lane dividers: gaps at z +-10 become the flank connectors ----------
+	b.append({"pos": Vector3(-13, 2.5, -21), "size": Vector3(1, 5, 22), "mat": "panel"})
+	b.append({"pos": Vector3(-13, 2.5, 21), "size": Vector3(1, 5, 22), "mat": "panel"})
+	b.append({"pos": Vector3(13, 2.5, -21), "size": Vector3(1, 5, 22), "mat": "panel"})
+	b.append({"pos": Vector3(13, 2.5, 21), "size": Vector3(1, 5, 22), "mat": "panel"})
+
+	# --- west tunnel --------------------------------------------------------
+	b.append({"pos": Vector3(-22, 4.6, 0), "size": Vector3(18, 0.4, 13), "mat": "panel"})
+	b.append({"pos": Vector3(-30, 2.2, -6), "size": Vector3(0.8, 4.4, 0.8), "mat": "panel"})
+	b.append({"pos": Vector3(-30, 2.2, 6), "size": Vector3(0.8, 4.4, 0.8), "mat": "panel"})
+	b.append({"pos": Vector3(-16, 2.2, -6), "size": Vector3(0.8, 4.4, 0.8), "mat": "panel"})
+	b.append({"pos": Vector3(-16, 2.2, 6), "size": Vector3(0.8, 4.4, 0.8), "mat": "panel"})
+	b.append({"pos": Vector3(-18, 0.6, 0), "size": Vector3(1.2, 1.2, 9), "mat": "crate"})
+
+	# --- east loading bay: container stacks ---------------------------------
+	b.append({"pos": Vector3(20, 1.5, -14), "size": Vector3(8, 3, 4), "mat": "crate"})
+	b.append({"pos": Vector3(25, 1.5, -6), "size": Vector3(6, 3, 8), "mat": "crate"})
+	b.append({"pos": Vector3(19, 1.5, 5), "size": Vector3(7, 3, 5), "mat": "crate"})
+	b.append({"pos": Vector3(26, 4.2, -6), "size": Vector3(4, 2.4, 6), "mat": "crate"})
+	b.append({"pos": Vector3(28, 1.2, 13), "size": Vector3(5, 2.4, 4), "mat": "panel"})
+
+	# --- cover around the pit and along the lanes ---------------------------
+	var cover := [
+		Vector3(-9, 0.6, 6), Vector3(9, 0.6, 6),
+		Vector3(-9, 0.6, -6), Vector3(9, 0.6, -6),
+		Vector3(-6, 0.6, 14), Vector3(6, 0.6, 14),
+		Vector3(-6, 0.6, -14), Vector3(6, 0.6, -14),
+		Vector3(-24, 0.6, 12), Vector3(24, 0.6, -12),
+		Vector3(-24, 0.6, -12), Vector3(24, 0.6, 12),
+	]
+	for c in cover:
+		b.append({"pos": c, "size": Vector3(4, 1.2, 1.0), "mat": "panel"})
+	# Crate clusters on the flank connectors.
+	b.append({"pos": Vector3(-10, 1.0, 18), "size": Vector3(2, 2, 2), "mat": "crate"})
+	b.append({"pos": Vector3(10, 1.0, 18), "size": Vector3(2, 2, 2), "mat": "crate"})
+	b.append({"pos": Vector3(-10, 1.0, -18), "size": Vector3(2, 2, 2), "mat": "crate"})
+	b.append({"pos": Vector3(10, 1.0, -18), "size": Vector3(2, 2, 2), "mat": "crate"})
+
+	# --- spawn alcove walls -------------------------------------------------
+	b.append({"pos": Vector3(-9, 2, 26), "size": Vector3(1, 4, 8), "mat": "panel"})
+	b.append({"pos": Vector3(9, 2, 26), "size": Vector3(1, 4, 8), "mat": "panel"})
+	b.append({"pos": Vector3(-9, 2, -26), "size": Vector3(1, 4, 8), "mat": "panel"})
+	b.append({"pos": Vector3(9, 2, -26), "size": Vector3(1, 4, 8), "mat": "panel"})
+	return b
+
+
+func _build_arena() -> void:
+	Kit.build_brushes(geo_root, _brushes())
+
+	# Emissive trim strips: cheap wayfinding without a single texture.
+	var trim: Array = []
+	for z in [12.0, -12.0]:
+		trim.append({"pos": Vector3(0, 0.02, z), "size": Vector3(56, 0.04, 0.25), "mat": "trim", "collide": false})
+	trim.append({"pos": Vector3(-12.2, 2.6, 0), "size": Vector3(0.12, 0.12, 15), "mat": "trim", "collide": false})
+	trim.append({"pos": Vector3(12.2, 2.6, 0), "size": Vector3(0.12, 0.12, 15), "mat": "trim_warm", "collide": false})
+	Kit.build_brushes(geo_root, trim)
+
+
+func _build_spawns() -> void:
+	var south := [Vector3(-5, 0, 27), Vector3(-1.6, 0, 28), Vector3(1.6, 0, 28), Vector3(5, 0, 27)]
+	var north := [Vector3(-5, 0, -27), Vector3(-1.6, 0, -28), Vector3(1.6, 0, -28), Vector3(5, 0, -27)]
+	for p in south:
+		spawns[0].append(Transform3D(Basis(Vector3.UP, 0.0), p))
+	for p in north:
+		spawns[1].append(Transform3D(Basis(Vector3.UP, PI), p))
+
+	var marker := Node3D.new()
+	marker.name = "SpawnMarkers"
+	add_child(marker)
+	for team in [0, 1]:
+		for t in spawns[team]:
+			var m := Marker3D.new()
+			m.position = t.origin
+			marker.add_child(m)
+
+
+func _build_decor() -> void:
+	# Hanging hazard lamps over the pit: readable silhouette, no textures.
+	for x in [-8.0, 8.0]:
+		for z in [-8.0, 8.0]:
+			var post := Kit.make_cylinder(0.08, 3.2, Kit.solid_material(Color(0.1, 0.11, 0.13)))
+			post.position = Vector3(x, 4.4, z)
+			add_child(post)
+			var lamp := Kit.make_box(Vector3(0.6, 0.12, 0.6), Kit.material("trim"))
+			lamp.position = Vector3(x, 2.85, z)
+			add_child(lamp)
+
+
+func _bake_navigation() -> void:
+	nav_region = NavigationRegion3D.new()
+	nav_region.name = "Navigation"
+	add_child(nav_region)
+	var nav := NavigationMesh.new()
+	# Bake from collision shapes, not visual meshes: no GPU readback, and it is
+	# exactly the geometry the pawns actually collide with.
+	nav.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	nav.geometry_source_geometry_mode = NavigationMesh.SOURCE_GEOMETRY_ROOT_NODE_CHILDREN
+	nav.agent_radius = 0.5
+	# A multiple of cell_height (0.25) so the bakery does not ceil it and warn.
+	nav.agent_height = 2.0
+	nav.agent_max_climb = 0.75
+	nav.agent_max_slope = 45.0
+	# Match the navigation map's defaults so the mesh is not re-rasterised.
+	nav.cell_size = 0.25
+	nav.cell_height = 0.25
+
+	var data := NavigationMeshSourceGeometryData3D.new()
+	NavigationServer3D.parse_source_geometry_data(nav, data, geo_root)
+	NavigationServer3D.bake_from_source_geometry_data(nav, data)
+	nav_region.navigation_mesh = nav
+
+
+func _environment() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.03, 0.05, 0.09)
+	sky_mat.sky_horizon_color = Color(0.1, 0.13, 0.18)
+	sky_mat.ground_bottom_color = Color(0.02, 0.02, 0.03)
+	sky_mat.ground_horizon_color = Color(0.08, 0.09, 0.12)
+	# The default 30-degree sun disc renders as a screen-filling yellow slab through
+	# the open roof. A small, tight disc reads as a light source instead.
+	sky_mat.sun_angle_max = 1.5
+	sky_mat.sun_curve = 0.12
+	sky_mat.sky_energy_multiplier = 0.85
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.55
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.ssao_enabled = true
+	env.ssao_radius = 1.4
+	env.glow_enabled = true
+	env.glow_intensity = 0.7
+	env.glow_bloom = 0.15
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.09, 0.12, 0.18)
+	env.fog_density = 0.012
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 1.1
+
+	var we := WorldEnvironment.new()
+	we.name = "WorldEnvironment"
+	we.environment = env
+	add_child(we)
+
+
+func _lights() -> void:
+	var sun := DirectionalLight3D.new()
+	sun.name = "KeyLight"
+	sun.light_color = Color(0.72, 0.8, 1.0)
+	sun.light_energy = 1.15
+	sun.rotation_degrees = Vector3(-52, 34, 0)
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 90.0
+	add_child(sun)
+
+	var accents := [
+		{"pos": Vector3(-22, 3.6, 0), "color": Color(0.2, 0.85, 1.0), "energy": 3.2, "range": 18.0},
+		{"pos": Vector3(22, 3.6, 0), "color": Color(1.0, 0.55, 0.2), "energy": 3.2, "range": 18.0},
+		{"pos": Vector3(0, 5.0, 0), "color": Color(0.55, 0.85, 1.0), "energy": 3.6, "range": 20.0},
+		{"pos": Vector3(0, 3.0, 24), "color": Color(0.35, 0.7, 1.0), "energy": 2.2, "range": 16.0},
+		{"pos": Vector3(0, 3.0, -24), "color": Color(1.0, 0.45, 0.35), "energy": 2.2, "range": 16.0},
+	]
+	for a in accents:
+		var light := OmniLight3D.new()
+		light.position = a["pos"]
+		light.light_color = a["color"]
+		light.light_energy = a["energy"]
+		light.omni_range = a["range"]
+		light.shadow_enabled = false
+		add_child(light)
+
+
+func spawn_transform(team: int, index: int) -> Transform3D:
+	var list: Array = spawns.get(team, [])
+	if list.is_empty():
+		return Transform3D(Basis.IDENTITY, Vector3(0, 1, 0))
+	return list[index % list.size()]
+
+
+func spawn_center(team: int) -> Vector3:
+	var list: Array = spawns.get(team, [])
+	if list.is_empty():
+		return Vector3.ZERO
+	var sum := Vector3.ZERO
+	for t in list:
+		sum += (t as Transform3D).origin
+	return sum / float(list.size())
+
+
+func lane_points() -> Array:
+	return lanes.duplicate()
