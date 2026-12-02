@@ -27,6 +27,7 @@ func _ready() -> void:
 	_test_audio_assets()
 	_test_ui()
 	_test_reload_anim()
+	await _test_reload_pose()
 	await _test_movement()
 	await _test_secondary_weapons()
 	await _test_ultimates()
@@ -633,6 +634,56 @@ func _test_reload_anim() -> void:
 	check(pose["gun_pos"] == Vector3.ZERO and pose["mag_pos"] == Vector3.ZERO, "a sample before the reload clamps to rest")
 	ReloadAnim.sample("ar", 2.0, 30, pose)
 	check(pose["gun_pos"] == Vector3.ZERO and pose["mag_visible"], "a sample after the reload clamps to rest")
+
+
+# --- reload pose composition -------------------------------------------------
+
+## The reload overlay must be added to a smoothed base, never into it. Feeding the
+## overlay back through the lerp multiplies it (target + overlay/k, about 3x the
+## authored dip) and snaps the gun when the reload ends. A live pawn pins the mid-reload
+## dip to its authored depth and the return to the hold.
+func _test_reload_pose() -> void:
+	print("[reload pose]")
+	var floor_node := _make_floor()
+	var pawn := _make_pawn("ranger")
+	await get_tree().physics_frame
+	for i in 45:
+		await get_tree().process_frame
+
+	var vm: Viewmodel = pawn.viewmodel
+	check(vm != null, "local pawn has a viewmodel to pose")
+	var gun := vm.get_node_or_null("Gun") as GunModel if vm != null else null
+	check(gun != null, "viewmodel has a gun model")
+	if gun == null:
+		pawn.queue_free()
+		floor_node.queue_free()
+		await get_tree().process_frame
+		return
+
+	var hold_y := gun.position.y
+	pawn.weapon.ammo = maxi(0, pawn.stats.mag_size - 3)
+	pawn.weapon.start_reload()
+	check(pawn.weapon.reloading, "the reload starts for the pose check")
+
+	# The deepest authored dip is around a third of the reload; by then the base has
+	# settled, so the only vertical offset should be the overlay's -0.09.
+	for i in int(pawn.stats.reload_time * 0.32 * 60.0):
+		await get_tree().process_frame
+	var dip := gun.position.y - hold_y
+	check(dip < -0.02, "the gun dips while reloading (%.3f)" % dip)
+	check(dip > -0.16, "the reload dip stays at its authored depth (%.3f)" % dip)
+
+	var guard := 0
+	while pawn.weapon.reloading and guard < 400:
+		await get_tree().process_frame
+		guard += 1
+	for i in 30:
+		await get_tree().process_frame
+	check(absf(gun.position.y - hold_y) < 0.02, "the gun returns to its hold after the reload (%.3f)" % (gun.position.y - hold_y))
+
+	pawn.queue_free()
+	floor_node.queue_free()
+	await get_tree().process_frame
 
 
 func _test_bot_match() -> void:
