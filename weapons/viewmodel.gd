@@ -1,0 +1,317 @@
+class_name Viewmodel
+extends Node3D
+## Procedural first-person weapon, built from primitives from the weapon's own stats.
+## Handles hip/ADS poses, sway, recoil kick, the per-weapon reload and muzzle flash.
+
+var pawn: Pawn
+var stats: ComputedStats
+
+var _gun: GunModel
+var _muzzle: Node3D
+var _flash: MeshInstance3D
+var _flash_light: OmniLight3D
+var _rig: Node3D
+
+var _base_scale := 0.55
+var _sight := 0.075
+var _hip_pos := HIP_POS
+var _hip_rot := HIP_ROT
+
+var _sway := Vector2.ZERO
+var _sway_target := Vector2.ZERO
+var _kick := 0.0
+var _flash_t := 0.0
+var _reload_t := 0.0
+var _reload_total := 0.0
+var _reload_rounds: int = 0
+var _reload_pose: Dictionary = {}
+var _mag_home := Vector3.ZERO
+var _mag_glow_energy := 1.0
+var _bob := 0.0
+var _sprint_dip := 0.0
+
+# Pushed further from the eye than a real rifle would be: at 0.16 m the receiver's rear
+# sits on the near plane and the viewmodel eats the lower third of the screen.
+const HIP_POS := Vector3(0.19, -0.16, -0.78)
+const HIP_ROT := Vector3(-0.02, -0.14, 0.02)
+
+# Per-archetype hold: a pistol sits high and near the centre line, long guns are pushed
+# out and down. Silhouette and screen size then differ by weapon, not just by length.
+const HOLDS := {
+	"pistol": [Vector3(0.150, -0.182, -0.50), Vector3(-0.01, 0.10, 0.02)],
+	"smg": [Vector3(0.175, -0.172, -0.60), Vector3(-0.02, 0.18, 0.02)],
+	"ar": [Vector3(0.190, -0.165, -0.68), Vector3(-0.02, 0.24, 0.02)],
+	"arc": [Vector3(0.186, -0.168, -0.64), Vector3(-0.02, 0.20, 0.02)],
+	"shotgun": [Vector3(0.198, -0.160, -0.72), Vector3(-0.02, 0.26, 0.03)],
+	"lmg": [Vector3(0.202, -0.162, -0.74), Vector3(-0.02, 0.27, 0.03)],
+	"dmr": [Vector3(0.200, -0.158, -0.74), Vector3(-0.02, 0.27, 0.03)],
+	"sniper": [Vector3(0.208, -0.152, -0.82), Vector3(-0.02, 0.30, 0.03)],
+}
+
+
+func _ready() -> void:
+	_reload_pose = ReloadAnim.rest_pose()
+	_rebuild_fx()
+
+
+func build(p_pawn: Pawn, p_stats: ComputedStats) -> void:
+	pawn = p_pawn
+	stats = p_stats
+	for child in get_children():
+		if child != _flash and child != _flash_light:
+			child.queue_free()
+	_build_gun()
+	_rebuild_gun_state()
+	_rebuild_fx()
+
+
+func _rebuild_fx() -> void:
+	if _flash != null:
+		return
+	_flash = MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.22, 0.22)
+	_flash.mesh = quad
+	var fm := StandardMaterial3D.new()
+	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fm.albedo_color = Color(1.0, 0.85, 0.45, 0.9)
+	fm.emission_enabled = true
+	fm.emission = Color(1.0, 0.8, 0.4)
+	fm.emission_energy_multiplier = 4.0
+	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	_flash.material_override = fm
+	_flash.visible = false
+	_flash.top_level = false
+	add_child(_flash)
+
+	_flash_light = OmniLight3D.new()
+	_flash_light.light_color = Color(1.0, 0.8, 0.45)
+	_flash_light.light_energy = 0.0
+	_flash_light.omni_range = 6.0
+	add_child(_flash_light)
+
+
+func _build_gun() -> void:
+	if stats == null:
+		return
+	var accent_color := Color(0.2, 0.9, 1.0)
+	if stats.emissive.a > 0.0:
+		accent_color = stats.emissive
+	elif pawn != null and pawn.class_def != null:
+		accent_color = pawn.class_def.accent
+
+	var model := GunModel.build(stats, accent_color)
+	_gun = model
+	add_child(_gun)
+
+	# The viewmodel renders with the world FOV, so a life-size rifle 0.5 m from the eye
+	# subtends far more than it would in a dedicated viewmodel pass. The correction is
+	# deliberately partial (square root, not proportional): a sniper must still read
+	# clearly longer than a pistol instead of every weapon filling the same screen box.
+	_base_scale = clampf(0.46 / sqrt(maxf(0.3, model.overall_length)), 0.30, 0.62)
+	var hold: Array = HOLDS.get(stats.archetype, [HIP_POS, HIP_ROT])
+	_hip_pos = hold[0]
+	_hip_rot = hold[1]
+	model.scale = Vector3.ONE * _base_scale
+	model.position = _hip_pos
+	model.rotation = _hip_rot
+	_sight = model.sight_height
+
+	_build_rig()
+
+	_muzzle = model.muzzle
+	if _flash != null:
+		_flash.reparent(_muzzle, false)
+	if _flash_light != null:
+		_flash_light.reparent(_muzzle, false)
+
+
+## A three-point rig that exists only for the weapon. Directional lights with a cull
+## mask of the weapon layer cannot touch the map, so the Foundry's lighting is
+## untouched while the weapon gets a key from camera-left, a cool fill and a rim.
+func _build_rig() -> void:
+	if _rig != null:
+		_rig.queue_free()
+	_rig = Node3D.new()
+	_rig.name = "ViewmodelRig"
+	add_child(_rig)
+
+	var key := DirectionalLight3D.new()
+	key.name = "Key"
+	key.light_color = Color(1.0, 0.95, 0.88)
+	key.light_energy = 1.2
+	key.light_cull_mask = GunModel.RENDER_LAYER & ~1
+	# Near-zero specular: a flat top face must not turn into a white hotspot.
+	key.light_specular = 0.15
+	key.shadow_enabled = false
+	key.rotation = Vector3(deg_to_rad(-38), deg_to_rad(-42), 0)
+	_rig.add_child(key)
+
+	var fill := DirectionalLight3D.new()
+	fill.name = "Fill"
+	fill.light_color = Color(0.6, 0.75, 1.0)
+	fill.light_energy = 0.55
+	fill.light_cull_mask = GunModel.RENDER_LAYER & ~1
+	fill.light_specular = 0.08
+	fill.shadow_enabled = false
+	fill.rotation = Vector3(deg_to_rad(-8), deg_to_rad(52), 0)
+	_rig.add_child(fill)
+
+	# Rim from behind the weapon separates the stock and receiver from the dark hall.
+	var rim := DirectionalLight3D.new()
+	rim.name = "Rim"
+	rim.light_color = Color(0.45, 0.85, 1.0)
+	rim.light_energy = 0.9
+	rim.light_cull_mask = GunModel.RENDER_LAYER & ~1
+	rim.light_specular = 0.08
+	rim.shadow_enabled = false
+	rim.rotation = Vector3(deg_to_rad(-16), deg_to_rad(158), 0)
+	_rig.add_child(rim)
+
+
+func trigger_fire() -> void:
+	_kick = minf(_kick + 1.0, 2.2)
+	_flash_t = 0.05
+	if _flash != null:
+		_flash.visible = true
+		_flash.rotation.z = randf() * TAU
+		_flash.scale = Vector3.ONE * randf_range(0.8, 1.4)
+	if _flash_light != null:
+		_flash_light.light_energy = 3.5
+
+
+## `rounds` is how many rounds actually go in: the shotgun feeds one shell per round.
+func trigger_reload(duration: float, rounds: int = 0) -> void:
+	_reload_total = maxf(0.001, duration)
+	_reload_t = _reload_total
+	_reload_rounds = maxi(1, rounds)
+
+
+func add_look(delta: Vector2) -> void:
+	_sway_target += Vector2(-delta.x, -delta.y) * 0.0006
+	_sway_target = _sway_target.limit_length(0.05)
+
+
+func _process(delta: float) -> void:
+	if _gun == null or pawn == null or stats == null:
+		return
+
+	var ads: float = pawn.ads_frac()
+	var speed := Vector2(pawn.velocity.x, pawn.velocity.z).length()
+
+	_bob += delta * speed * 1.5
+	var bob_amt := 0.006 * (1.0 - ads * 0.8)
+	var bob_off := Vector3(cos(_bob) * bob_amt, absf(sin(_bob)) * bob_amt * 0.8, 0)
+
+	_sprint_dip = lerpf(_sprint_dip, 1.0 if pawn.is_sprinting() else 0.0, delta * 6.0)
+	_sway = _sway.lerp(_sway_target, clampf(delta * 10.0, 0.0, 1.0))
+	_sway_target = _sway_target.lerp(Vector2.ZERO, delta * 6.0)
+
+	_kick = maxf(0.0, _kick - delta * 7.0)
+	_reload_t = maxf(0.0, _reload_t - delta)
+	var reloading_now := _reload_t > 0.0
+
+	# ADS puts the real sight line on screen centre, at the height the optic geometry
+	# actually sits, so reticle and sight agree at every weapon scale.
+	var ads_pos := Vector3(0.0, -_sight * _base_scale, -0.52)
+	var pos := _hip_pos.lerp(ads_pos, ads)
+	var rot := _hip_rot.lerp(Vector3(0, 0, 0), ads)
+
+	pos += bob_off * (1.0 - ads * 0.7)
+	pos += Vector3(_sway.x, _sway.y, 0) * (1.0 - ads * 0.5)
+	pos.y -= _sprint_dip * 0.09
+	pos.z += _kick * 0.035
+	rot.x -= _kick * 0.09
+	rot.z += _sprint_dip * 0.25
+
+	_gun.position = _gun.position.lerp(pos, clampf(delta * 18.0, 0.0, 1.0))
+	_gun.rotation = _gun.rotation.lerp(rot, clampf(delta * 18.0, 0.0, 1.0))
+	# The reload overlay goes on top of the smoothed pose, not through it: the choreography
+	# is already smooth, and lerping it would turn the magazine's slap into mush. It is
+	# exactly zero at both ends, so starting or finishing a reload cannot pop the pose.
+	if reloading_now:
+		var t := clampf(1.0 - _reload_t / maxf(0.001, _reload_total), 0.0, 1.0)
+		ReloadAnim.sample(stats.archetype, t, _reload_rounds, _reload_pose)
+	else:
+		ReloadAnim.rest(_reload_pose)
+	_gun.position += _reload_pose["gun_pos"] as Vector3
+	_gun.rotation += _reload_pose["gun_rot"] as Vector3
+	_apply_parts()
+	# The magazine, grip and stock sit between the eye and the sight line: a shooter
+	# loses them behind the weapon when aiming, so hide them once ADS engages. A reload
+	# started mid-ADS keeps them visible until the aim blend has finished.
+	if _gun.lower != null:
+		_gun.lower.visible = ads < 0.55 or reloading_now
+	if _gun.rear != null:
+		_gun.rear.visible = ads < 0.55
+
+	if _flash_t > 0.0:
+		_flash_t -= delta
+		if _flash_t <= 0.0 and _flash != null:
+			_flash.visible = false
+	if _flash_light != null:
+		_flash_light.light_energy = maxf(0.0, _flash_light.light_energy - delta * 60.0)
+
+
+## Caches the rest pose of the parts a reload moves. Called once per weapon build.
+func _rebuild_gun_state() -> void:
+	_reload_t = 0.0
+	_reload_total = 0.0
+	_reload_rounds = 0
+	_reload_pose = ReloadAnim.rest_pose()
+	_mag_home = Vector3.ZERO
+	_mag_glow_energy = 1.0
+	if _gun == null:
+		return
+	if _gun.magazine != null:
+		_mag_home = _gun.mag_home
+	if _gun.mag_glow != null:
+		_mag_glow_energy = _gun.mag_glow.emission_energy_multiplier
+	_apply_parts()
+
+
+## Applies the sampled reload pose to the gun's moving parts. Runs every frame, so the
+## rest state is restored the moment a reload ends without a separate reset path.
+func _apply_parts() -> void:
+	if _gun == null:
+		return
+	var mag := _gun.magazine
+	if mag != null:
+		mag.position = _mag_home + (_reload_pose["mag_pos"] as Vector3)
+		mag.rotation = _reload_pose["mag_rot"] as Vector3
+		mag.scale = Vector3.ONE * float(_reload_pose["mag_scale"])
+		mag.visible = bool(_reload_pose["mag_visible"])
+	if _gun.mag_glow != null:
+		_gun.mag_glow.emission_energy_multiplier = _mag_glow_energy * float(_reload_pose["glow"])
+	var part_pos := _reload_pose["part_pos"] as Vector3
+	var part_rot := _reload_pose["part_rot"] as Vector3
+	if _gun.charging != null:
+		_gun.charging.position = _gun.charging_home + part_pos
+		_gun.charging.rotation = part_rot
+	if _gun.bolt != null:
+		_gun.bolt.position = _gun.bolt_home + part_pos
+		_gun.bolt.rotation = part_rot
+	if _gun.pump != null:
+		_gun.pump.position = _gun.pump_home + part_pos
+		_gun.pump.rotation = part_rot
+	if _gun.shell != null:
+		_gun.shell.position = _gun.shell_port + (_reload_pose["shell_pos"] as Vector3)
+		_gun.shell.rotation = _reload_pose["shell_rot"] as Vector3
+		_gun.shell.visible = bool(_reload_pose["shell_visible"])
+
+
+func set_visible_weapon(value: bool) -> void:
+	visible = value
+
+
+## QA hook: where the optic's sight line sits relative to the camera's centre line.
+## (0, 0) means the sight and the reticle agree; used by the live weapon capture so
+## sight alignment is measured per weapon instead of assumed.
+func ads_sight_error() -> Vector2:
+	if _gun == null:
+		return Vector2(999.0, 999.0)
+	# Where the optic's actual sight line lands, not a re-derivation of the pose maths:
+	# that way a misplaced optic cannot hide behind a matching constant.
+	var sight := _gun.position + _gun.sight_local * _gun.scale.x
+	return Vector2(sight.x, sight.y)
