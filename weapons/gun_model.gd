@@ -148,7 +148,15 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 	var glow := accent_material(accent if stats.emissive.a == 0.0 else stats.emissive, 1.1)
 	# One glass for the whole weapon (sight lenses, mag window, energy sleeve) and one
 	# additive light for the reticle dot, both from the shared kit.
-	var glass := Kit.glass_material(accent if stats.emissive.a == 0.0 else stats.emissive, 0.18, 0.25)
+	# Sight glass stays neutral on purpose. Tinting it with the weapon's emissive colour
+	# turned the Arc's lens into a bright disc the map could not be seen through; the
+	# accent belongs on the reticle dot, not on the window.
+	# Unshaded: the sight lens must stay a thin film under the weapon light rig, or the
+	# key light turns it into a bright disc the map cannot be seen through.
+	var glass := Kit.glass_material(Kit.PALETTE["sight_glass"], 0.14, 0.0, 0, true)
+	# The lens itself is unshaded and thinner than the body glass: lit at the rig's
+	# intensity an 18% pane composited into a blue disc the map could not be seen through.
+	var lens_glass := Kit.glass_material(Kit.PALETTE["sight_glass"], 0.08, 0.04, 0, true)
 	var holo := Kit.holo_material(accent if stats.emissive.a == 0.0 else stats.emissive, 1.4)
 
 	# --- primary forms -----------------------------------------------------
@@ -245,8 +253,8 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 		for z in [-tube_len * 0.3, tube_len * 0.3]:
 			_rounded(o, Vector3(0.05, 0.022, 0.016), Vector3(0, axis - 0.021, z), metal, 0.008, 4)
 		# Glass front and rear, and a holographic reticle on the optical axis.
-		_lens(o, 0.019, Vector3(0, axis, -tube_len * 0.5 + 0.001), glass, 24)
-		_lens(o, 0.019, Vector3(0, axis, tube_len * 0.5 - 0.001), glass, 24)
+		_lens(o, 0.019, Vector3(0, axis, -tube_len * 0.5 + 0.001), lens_glass, 24)
+		_lens(o, 0.019, Vector3(0, axis, tube_len * 0.5 - 0.001), lens_glass, 24)
 		_bezel(o, 0.0115, 0.0014, Vector3(0, axis, tube_len * 0.5 - 0.0005), glow, 20)
 		_dot(o, Vector3(0, axis, tube_len * 0.5 - 0.0005), holo, 0.008)
 		gun.sight_height = rail_y + axis
@@ -261,7 +269,7 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 		for side in [-1.0, 1.0]:
 			_cyl(o, 0.0042, 0.02, Vector3(side * 0.0152, base_top + 0.008, 0), metal, 10, Vector3.ZERO)
 		_bezel(o, hood_r, 0.0042, Vector3(0, axis, 0), metal, 24)
-		_lens(o, hood_r * 0.76, Vector3(0, axis, 0.0015), glass, 24)
+		_lens(o, hood_r * 0.76, Vector3(0, axis, 0.0015), lens_glass, 24)
 		_dot(o, Vector3(0, axis, 0.002), holo, 0.009)
 		gun.sight_height = rail_y + axis
 	gun.optic = o
@@ -429,6 +437,9 @@ static func _lens(parent: Node3D, radius: float, pos: Vector3, mat: Material, se
 	cm.top_radius = radius
 	cm.bottom_radius = radius
 	cm.height = 0.0016
+	# One cap only: a transparent material does not write depth, so the far cap would
+	# blend through the near one and two 8% layers read as a solid 16% pane.
+	cm.cap_bottom = false
 	cm.radial_segments = segments
 	cm.rings = 1
 	mi.mesh = cm

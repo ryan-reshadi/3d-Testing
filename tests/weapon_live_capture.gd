@@ -112,6 +112,8 @@ func _capture(wid: String) -> void:
 	pawn.rotation.y = pawn.yaw
 	await _frames(30)
 
+	_assert_weapon_identity(wid, pawn)
+
 	if reload_only:
 		await _capture_reload(wid, pawn)
 		return
@@ -127,6 +129,12 @@ func _capture(wid: String) -> void:
 	if hip_only:
 		return
 
+	# A round restart can drop a deploy freeze between weapons, and aiming is refused while
+	# it lasts: pressing into that window measures the freeze, not the optic.
+	for i in 600:
+		if pawn.can_aim():
+			break
+		await get_tree().process_frame
 	_mouse_button(MOUSE_BUTTON_RIGHT, true)
 	# Wait for the aim blend instead of assuming a frame count: a weapon swap lock or a
 	# slow frame under load can delay it past any fixed number, and a flaky capture is
@@ -223,6 +231,38 @@ func _capture_reload(wid: String, pawn: Pawn) -> void:
 		check(shell_seen, "%s: a shell is fed during the reload" % wid)
 
 
+## The frame must show the weapon it claims. The HUD can name the right gun while the
+## visible viewmodel is the other slot, or a model built from a previous loadout, so
+## check the stats behind the mesh, the mesh length those stats produce, and that only
+## the active slot is on screen. Every shot in this file is of `pawn.viewmodel`.
+func _assert_weapon_identity(wid: String, pawn: Pawn) -> void:
+	var def: WeaponDef = Db.weapons.get(wid, null)
+	var vm: Viewmodel = pawn.viewmodel
+	var vm_id: String = vm.stats.weapon_id if vm != null and vm.stats != null else "none"
+	var gun: GunModel = vm.get_node_or_null("Gun") as GunModel if vm != null else null
+	# Mirrors the builder's intent, not its code: a pistol keeps its barrel inside the
+	# slide, so its length is the slide plus a crown, not slide + authored barrel.
+	var want := -1.0
+	if def != null:
+		want = maxf(0.24, def.body_scale.z) + (0.045 if def.archetype == "pistol" else maxf(0.12, def.barrel_len))
+	var got := gun.overall_length if gun != null else -1.0
+	var visible_slot := -1
+	for i in pawn.viewmodels.size():
+		if (pawn.viewmodels[i] as Node3D).visible:
+			visible_slot = i if visible_slot < 0 else 99
+	print("WEAPON_IDENTITY %s vm=%s len=%.2f/%.2f slot=%d active=%d" % [
+		wid, vm_id, got, want, visible_slot, pawn.active_weapon_index
+	])
+	check(vm_id == wid, "%s: visible viewmodel is the requested weapon (got %s)" % [wid, vm_id])
+	check(gun != null and absf(got - want) < 0.02,
+		"%s: the model is built from its own stats (%.2f m, expected %.2f)" % [wid, got, want])
+	check(visible_slot == pawn.active_weapon_index,
+		"%s: only the active slot's viewmodel is on screen (visible %d, active %d)" % [wid, visible_slot, pawn.active_weapon_index])
+	if def != null and def.archetype == "pistol":
+		check(got <= 0.35, "%s: the sidearm is pistol-length, not a carbine (%.2f m)" % [wid, got])
+		check(gun != null and gun.rear.get_child_count() == 0, "%s: the sidearm has no stock" % wid)
+
+
 func _shot(name: String) -> Image:
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
@@ -286,59 +326,108 @@ func _prove_see_through(pawn: Pawn, wid: String, glass_rect: Rect2) -> void:
 	var screen := get_viewport().get_visible_rect().size
 	var centre := screen * 0.5
 	var lens_half := maxf(6.0, minf(glass_rect.size.x, glass_rect.size.y) * 0.5)
-	var r_in := maxf(3.0, lens_half * 0.45)
-	var r_out := maxf(r_in + 2.0, lens_half * 0.85)
+	# Stay well inside the glass: the hood rim is only a couple of pixels wide on a
+	# 20 px reflex window, and an annulus that reaches it measures metal, not glass.
+	# Sample the middle of the glass, not its rim: on a long scope the outer ring reaches
+	# past the ocular onto the tube wall, which is metal and would read as tint.
+	var r_in := maxf(1.0, lens_half * 0.10)
+	var r_out := maxf(r_in + 1.5, lens_half * 0.42)
 	# The holographic reticle is meant to be bright, and its bloom halo sits exactly in
 	# the ring being sampled. Take it out of the frames: the question here is whether the
 	# *window* passes the scene, not whether the dot glows.
+	var body := _largest_opaque_rect(pawn, centre)
 	var dots := _reticle_dots(pawn)
-	var lens := _lens_materials(pawn)
-	var alphas: Array[float] = []
-	for m in lens:
-		alphas.append((m as StandardMaterial3D).albedo_color.a)
+	var patch := Rect2(body.position + body.size * 0.25, body.size * 0.5)
+
+	# A controlled backdrop on the sight line, two metres out and unshaded. Run it behind
+	# the glass and behind the receiver, then subtract: the tint, the emission and the
+	# lighting cancel, and what is left is the fraction of the scene those pixels pass.
+	# An encoded-space difference would not do: 8% of a mid tint reads as a 0.2 jump in
+	# sRGB, which says nothing about whether the map is visible through the window.
+	var marker := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.4, 1.1)
+	marker.mesh = quad
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.albedo_color = Color(0.35, 0.35, 0.35)
+	marker.material_override = mm
+	marker.layers = 1
+	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pawn.camera.add_child(marker)
+	marker.position = Vector3(0, 0, -2.0)
+
+	# Freeze hard: a paused tree still advances nodes marked PROCESS_MODE_ALWAYS, and
+	# any drift would be read as transparency (it scales with optic zoom, which is
+	# exactly how a moving sight picture looks). The idle pair measures what is left.
+	# The art tonemap is a film curve, so a ratio of two scene radiances read through it
+	# is not a transmission. Measure on a linear curve and restore the look afterwards.
+	var env: Environment = get_viewport().world_3d.environment if get_viewport().world_3d != null else null
+	if env == null:
+		var we := get_tree().current_scene.find_child("WorldEnvironment", true, false) as WorldEnvironment
+		if we != null:
+			env = we.environment
+	var was_tonemap := Environment.TONE_MAPPER_LINEAR
+	if env != null:
+		was_tonemap = env.tonemap_mode
+		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 
 	var was_paused := get_tree().paused
+	var was_scale := Engine.time_scale
 	get_tree().paused = true
+	Engine.time_scale = 0.0
 	for d in dots:
 		d.visible = false
 	await _frames(2)
-	var shown := await _grab()
+	var a := await _grab()
+	var b := await _grab()
+	marker.visible = true
 	pawn.viewmodel.set_visible_weapon(false)
 	await _frames(2)
-	var hidden := await _grab()
+	var backdrop := await _grab()
 	pawn.viewmodel.set_visible_weapon(true)
-	# Control at the *same pixels*: force the lens opaque. If the measurement can see
-	# this, it can see an opaque sight, so a small window change really is glass.
-	for m in lens:
-		var g := m as StandardMaterial3D
-		g.albedo_color = Color(g.albedo_color.r, g.albedo_color.g, g.albedo_color.b, 1.0)
 	await _frames(2)
-	var opaque := await _grab()
-	for i in lens.size():
-		var g := lens[i] as StandardMaterial3D
-		g.albedo_color = Color(g.albedo_color.r, g.albedo_color.g, g.albedo_color.b, alphas[i])
+	var glass := await _grab()
+	marker.visible = false
+	await _frames(2)
+	var glass_open := await _grab()
+	pawn.viewmodel.set_visible_weapon(false)
+	await _frames(2)
+	var world := await _grab()
+	pawn.viewmodel.set_visible_weapon(true)
 	for d in dots:
 		if is_instance_valid(d):
 			d.visible = true
+	Engine.time_scale = was_scale
 	get_tree().paused = was_paused
-	if shown == null or hidden == null or opaque == null:
+	if env != null:
+		env.tonemap_mode = was_tonemap
+	marker.queue_free()
+	if a == null or b == null or backdrop == null or glass == null or glass_open == null or world == null:
 		failures.append("%s: could not grab the transparency frame set" % wid)
 		return
 
-	var k := Vector2(shown.get_width(), shown.get_height()) / screen
-	var sight_mad := _disc_mad(shown, hidden, centre * k, r_in * k.x, r_out * k.x)
-	var opaque_mad := _disc_mad(shown, opaque, centre * k, r_in * k.x, r_out * k.x)
-	var lum_shown := _disc_lum(shown, centre * k, r_in * k.x, r_out * k.x)
-	var lum_hidden := _disc_lum(hidden, centre * k, r_in * k.x, r_out * k.x)
-	var lum_opaque := _disc_lum(opaque, centre * k, r_in * k.x, r_out * k.x)
-	print("SEE_THROUGH %s sight=%.4f opaque_control=%.4f lens_r=%.0fpx lens=%d dots=%d lum=%.3f/%.3f/%.3f rect=%s" % [
-		wid, sight_mad, opaque_mad, lens_half * k.x, lens.size(), dots.size(),
-		lum_shown, lum_hidden, lum_opaque, str(glass_rect)
-	])
+	var k := Vector2(a.get_width(), a.get_height()) / screen
+	var c := centre * k
+	var ri := r_in * k.x
+	var ro := r_out * k.x
+	var swing := maxf(0.02, _disc_mean(backdrop, c, ri, ro) - _disc_mean(world, c, ri, ro))
+	var sight_trans := (_disc_mean(glass, c, ri, ro) - _disc_mean(glass_open, c, ri, ro)) / swing
+	var body_trans := -1.0
+	if patch.size.x > 2.0 and patch.size.y > 2.0:
+		var r := Rect2(patch.position * k, patch.size * k)
+		body_trans = (_rect_mean(glass, r) - _rect_mean(glass_open, r)) / swing
+	var sight_idle := _disc_mad(a, b, c, ri, ro)
+	var wide := maxf(0.02, _disc_mean(backdrop, c, lens_half * 0.45 * k.x, lens_half * 0.85 * k.x) - _disc_mean(world, c, lens_half * 0.45 * k.x, lens_half * 0.85 * k.x))
+	var wide_trans := (_disc_mean(glass, c, lens_half * 0.45 * k.x, lens_half * 0.85 * k.x) - _disc_mean(glass_open, c, lens_half * 0.45 * k.x, lens_half * 0.85 * k.x)) / wide
+	print("SEE_THROUGH %s transmit=%.3f wide=%.3f body=%.3f idle=%.4f lens_r=%.0fpx" % [wid, sight_trans, wide_trans, body_trans, sight_idle, lens_half * k.x])
 
-	check(sight_mad < 0.12, "%s: sight window is see-through (pixel change %.3f)" % [wid, sight_mad])
-	check(opaque_mad > 0.15, "%s: the same window reads as solid when the lens is opaque (%.3f)" % [wid, opaque_mad])
-	check(opaque_mad > sight_mad * 2.5, "%s: glass and opaque differ by a wide margin (%.3f vs %.3f)" % [wid, opaque_mad, sight_mad])
+	check(sight_idle < 0.01, "%s: the comparison frames are frozen (idle %.4f)" % [wid, sight_idle])
+	check(sight_trans > 0.70, "%s: the window passes the scene behind it (%.0f%% of the light)" % [wid, sight_trans * 100.0])
+	check(body_trans >= 0.0, "%s: an opaque control patch exists beside the sight" % wid)
+	if body_trans >= 0.0:
+		check(body_trans < 0.20, "%s: the receiver blocks the same backdrop (%.0f%% transmitted)" % [wid, body_trans * 100.0])
+		check(sight_trans > body_trans + 0.4, "%s: glass transmits far more than solid metal (%.2f vs %.2f)" % [wid, sight_trans, body_trans])
 
 
 ## The holographic dot meshes inside the optic, which must not be part of the glass
@@ -354,19 +443,31 @@ func _reticle_dots(pawn: Pawn) -> Array:
 	return out
 
 
-## The lens materials themselves, so the control can force them opaque for one frame.
-func _lens_materials(pawn: Pawn) -> Array:
-	var out: Array = []
-	var optic := pawn.viewmodel.get_node_or_null("Gun/Optic") if pawn.viewmodel != null else null
-	if optic == null:
-		return out
-	for child in optic.get_children():
-		var mi := child as MeshInstance3D
-		if mi == null or not mi.name.begins_with("Lens") or mi.material_override == null:
+## The biggest opaque mesh that does not sit on the aim point: the receiver, slide or
+## handguard. Its pixels are the control that proves the frame comparison can see a
+## change, so "the window barely changed" means glass rather than a broken measurement.
+func _largest_opaque_rect(pawn: Pawn, avoid: Vector2) -> Rect2:
+	var gun := pawn.viewmodel.get_node_or_null("Gun") if pawn.viewmodel != null else null
+	if gun == null:
+		return Rect2()
+	var best := Rect2()
+	var stack: Array[Node] = [gun]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children():
+			stack.append(c)
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null or not mi.is_visible_in_tree():
 			continue
-		if (mi.material_override as BaseMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
-			out.append(mi.material_override)
-	return out
+		var mat := mi.material_override as BaseMaterial3D
+		if mat != null and mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+			continue
+		var r := _rect_of(pawn, [mi])
+		if r.size.x <= 4.0 or r.size.y <= 4.0 or r.has_point(avoid):
+			continue
+		if r.size.x * r.size.y > best.size.x * best.size.y:
+			best = r
+	return best
 
 
 func _grab() -> Image:
@@ -392,7 +493,7 @@ func _disc_mad(a: Image, b: Image, centre: Vector2, r_in: float, r_out: float) -
 	return total / maxf(1.0, float(count))
 
 
-func _disc_lum(a: Image, centre: Vector2, r_in: float, r_out: float) -> float:
+func _disc_mean(a: Image, centre: Vector2, r_in: float, r_out: float) -> float:
 	var total := 0.0
 	var count := 0
 	for y in range(maxi(0, int(centre.y - r_out)), mini(a.get_height() - 1, int(centre.y + r_out)) + 1):
@@ -400,21 +501,19 @@ func _disc_lum(a: Image, centre: Vector2, r_in: float, r_out: float) -> float:
 			var d := Vector2(x + 0.5, y + 0.5).distance_to(centre)
 			if d < r_in or d > r_out:
 				continue
-			total += a.get_pixel(x, y).get_luminance()
+			# Linear light: a ratio of encoded pixels is not a transmission, the display
+			# curve compresses a uniform dimming into a much smaller encoded ratio.
+			total += a.get_pixel(x, y).srgb_to_linear().get_luminance()
 			count += 1
 	return total / maxf(1.0, float(count))
 
 
-func _rect_mad(a: Image, b: Image, rect: Rect2) -> float:
+func _rect_mean(a: Image, rect: Rect2) -> float:
 	var total := 0.0
 	var count := 0
-	var x0 := maxi(0, int(rect.position.x))
-	var x1 := mini(a.get_width() - 1, int(rect.position.x + rect.size.x))
-	var y0 := maxi(0, int(rect.position.y))
-	var y1 := mini(a.get_height() - 1, int(rect.position.y + rect.size.y))
-	for y in range(y0, y1 + 1, 2):
-		for x in range(x0, x1 + 1, 2):
-			total += absf(a.get_pixel(x, y).get_luminance() - b.get_pixel(x, y).get_luminance())
+	for y in range(maxi(0, int(rect.position.y)), mini(a.get_height() - 1, int(rect.end.y)) + 1):
+		for x in range(maxi(0, int(rect.position.x)), mini(a.get_width() - 1, int(rect.end.x)) + 1):
+			total += a.get_pixel(x, y).srgb_to_linear().get_luminance()
 			count += 1
 	return total / maxf(1.0, float(count))
 

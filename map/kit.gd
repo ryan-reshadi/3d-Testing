@@ -359,8 +359,8 @@ static var _glass_cache: Dictionary = {}
 ## are baked in here so no call site can forget them: single-sided (each pixel blends
 ## once), rim term for the fresnel edge that reads as glass without a shader, and an
 ## explicit render priority so a lens draws after the housing around it.
-static func glass_material(tint: Color, alpha: float = 0.18, energy: float = 0.0, priority: int = 0) -> StandardMaterial3D:
-	var key := "glass_%.3f_%.3f_%.3f_%.2f_%.1f_%d" % [tint.r, tint.g, tint.b, alpha, energy, priority]
+static func glass_material(tint: Color, alpha: float = 0.18, energy: float = 0.0, priority: int = 0, unshaded: bool = false) -> StandardMaterial3D:
+	var key := "glass_%.3f_%.3f_%.3f_%.2f_%.1f_%d_%s" % [tint.r, tint.g, tint.b, alpha, energy, priority, str(unshaded)]
 	if _glass_cache.has(key):
 		return _glass_cache[key]
 	var m := StandardMaterial3D.new()
@@ -370,7 +370,11 @@ static func glass_material(tint: Color, alpha: float = 0.18, energy: float = 0.0
 	m.roughness = 0.06
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.cull_mode = BaseMaterial3D.CULL_BACK
-	m.rim_enabled = true
+	# Unshaded glass cannot be blown out by a light rig: a sight lens has to stay a
+	# thin film whatever is shining on the weapon, or it turns into a painted disc.
+	if unshaded:
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.rim_enabled = not unshaded
 	m.rim = 0.7
 	m.rim_tint = 0.5
 	m.render_priority = priority
