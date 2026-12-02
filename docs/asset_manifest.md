@@ -9,8 +9,10 @@ at runtime by code, or generated once by a script committed in the repo.
 |---|---|---|
 | Map geometry | `map/foundry.gd` + `Kit.build_brushes` | Box brushes merged per material into one mesh each, plus collision shapes |
 | Surface materials | `Kit.material()` | `StandardMaterial3D` + `NoiseTexture2D` ramps; cached |
-| Character models | `player/pawn_model.gd` | 12–16 primitive parts, class-dependent bulk, posed procedurally |
-| Weapon models | `weapons/gun_model.gd` | Hard-surface build from real stats: upper/lower receiver, vented handguard, stepped barrel and brake, rail, optic, curved magazine, skeleton stock, per-archetype extras (pump, drum, bipod, bolt, coils). Shared by the first-person viewmodel (`weapons/viewmodel.gd`, adds pose/sway/flash) and the third-person pawn (`player/pawn_model.gd`), so a bot carries what it shoots. Inspect with `tests/weapon_showcase.tscn`. |
+| Character models | `player/pawn_model.gd` | 12–16 rounded primitive parts (`Kit.rounded_box`, capsules), class-dependent bulk, translucent visor over an emissive plate, posed procedurally |
+| Weapon models | `weapons/gun_model.gd` | Rounded hard-surface build from real stats: upper/lower receiver, vented handguard, stepped barrel and brake, rail, see-through optic, curved magazine with a glass witness window, skeleton stock, per-archetype extras (pump, drum, bipod, bolt, coils under a glass sleeve). Sights are a reflex hood or an open scope tube with a translucent lens and a holographic dot on the bore line. Shared by the first-person viewmodel (`weapons/viewmodel.gd`, adds pose/sway/flash) and the third-person pawn (`player/pawn_model.gd`), so a bot carries what it shoots. Inspect with `tests/weapon_showcase.tscn`. |
+| Rounded geometry | `map/kit.gd` | `Kit.rounded_box()` builds a rounded box as six inset faces, twelve edge cylinders and eight sphere octants (364 tris at 4 segments, AABB exact); `make_bezel`, `make_capsule` and `make_rounded_box` wrap it. |
+| Glass materials | `map/kit.gd` | `glass_material()` (alpha, single-sided, rim term, render priority) and `holo_material()` (unshaded additive dot from a radial `GradientTexture2D`). Alphas stay high on third-person surfaces so a bot never reads as a hole. |
 | Ability props | `classes/abilities.gd` | Barrier slab, supply pod, orbiting drone, ring bursts |
 | Radar | `ui/hud.gd` | Drawn from world coordinates, no texture |
 | HUD / UI | `ui/*.gd` | Drawn and themed in code (`UIStyle`) |
