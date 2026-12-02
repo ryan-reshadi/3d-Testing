@@ -1,7 +1,10 @@
 extends Control
-## Heads-up display, drawn in one pass. The crosshair is the only pointer during
-## play: it widens with real weapon spread, shrinks when aiming, and disappears
-## behind the optic once ADS finishes.
+## Heads-up display. Most of it is drawn in one pass; the weapon slots and ultimate
+## meter are nodes so their exact text, highlight and fill can be audited.
+## The crosshair is the only pointer during play: it widens with real weapon spread,
+## shrinks when aiming, and disappears behind the optic once ADS finishes.
+
+const ULT_CHARGE := Color(0.32, 0.55, 0.72)
 
 var show_scoreboard: bool = false
 var _hitmarker: float = 0.0
@@ -14,7 +17,6 @@ var _weapon_slots: Control
 var _ult_root: Control
 var _ult_label: Label
 var _ult_fill: ColorRect
-var _slot_rows: Array = []
 var _slot_bars: Array = []
 var _slot_labels: Array = []
 
@@ -188,29 +190,23 @@ func _build_readouts() -> void:
 	_weapon_slots.visible = false
 	add_child(_weapon_slots)
 	for i in 2:
-		var row := Control.new()
-		row.name = "Slot%d" % [i + 1]
-		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.position = Vector2(0.0, 15.0 * float(i))
-		row.size = Vector2(300.0, 15.0)
-		_weapon_slots.add_child(row)
-		var bar := ColorRect.new()
-		bar.name = "Active"
-		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		bar.position = Vector2(298.0, 2.0)
-		bar.size = Vector2(2.0, 11.0)
-		bar.color = UIStyle.ACCENT
-		row.add_child(bar)
 		var text := Label.new()
-		text.name = "Text"
+		text.name = "Slot%d" % [i + 1]
 		text.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		text.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		text.offset_right = -6.0
+		text.position = Vector2(0.0, 15.0 * float(i))
+		text.size = Vector2(294.0, 15.0)
 		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		text.add_theme_font_override("font", UIStyle.font())
 		text.add_theme_font_size_override("font_size", 12)
-		row.add_child(text)
-		_slot_rows.append(row)
+		_weapon_slots.add_child(text)
+		var bar := ColorRect.new()
+		bar.name = "Slot%dActive" % [i + 1]
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bar.position = Vector2(298.0, 15.0 * float(i) + 2.0)
+		bar.size = Vector2(2.0, 11.0)
+		bar.color = UIStyle.ACCENT
+		bar.visible = false
+		_weapon_slots.add_child(bar)
 		_slot_bars.append(bar)
 		_slot_labels.append(text)
 
@@ -241,7 +237,7 @@ func _build_readouts() -> void:
 	_ult_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ult_fill.position = Vector2(0.0, 17.0)
 	_ult_fill.size = Vector2(0.0, 7.0)
-	_ult_fill.color = Color(0.32, 0.55, 0.72)
+	_ult_fill.color = ULT_CHARGE
 	_ult_root.add_child(_ult_fill)
 	var border := Panel.new()
 	border.name = "Border"
@@ -265,12 +261,12 @@ func _update_readouts(pawn: Pawn) -> void:
 		_weapon_slots.position = Vector2(size.x - 328.0, size.y - 132.0)
 		for i in 2:
 			var w: Weapon = pawn.weapons[i]
-			var row: Control = _slot_rows[i]
-			row.visible = w != null and w.stats != null
-			if not row.visible:
+			var label: Label = _slot_labels[i]
+			label.visible = w != null and w.stats != null
+			if not label.visible:
+				_slot_bars[i].visible = false
 				continue
 			var active: bool = i == pawn.active_weapon_index
-			var label: Label = _slot_labels[i]
 			label.text = "%d  %s   %d/%d" % [i + 1, w.stats.display_name.to_upper(), w.ammo, w.reserve]
 			label.modulate = UIStyle.ACCENT if active else UIStyle.DIM
 			_slot_bars[i].visible = active
@@ -283,7 +279,7 @@ func _update_readouts(pawn: Pawn) -> void:
 		var ratio: float = clampf(pawn.ultimate.charge_ratio(), 0.0, 1.0)
 		var ready: bool = pawn.ultimate.is_ready()
 		_ult_fill.size = Vector2(280.0 * ratio, 7.0)
-		_ult_fill.color = UIStyle.ACCENT if ready else Color(0.32, 0.55, 0.72)
+		_ult_fill.color = UIStyle.ACCENT if ready else ULT_CHARGE
 		var suffix: String = "   READY [G]" if ready else "   %d%%" % int(ratio * 100.0)
 		_ult_label.text = pawn.ultimate.def.display_name.to_upper() + suffix
 		_ult_label.modulate = UIStyle.ACCENT if ready else UIStyle.DIM
