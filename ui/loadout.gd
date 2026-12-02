@@ -1,0 +1,462 @@
+extends Control
+## Between-round loadout. Class, ultimate, two of three abilities, passive, a
+## primary and a secondary weapon each with their own five attachment slots, and
+## a live stat readout. One set of attachment rows is retargeted between the two
+## weapons, so both can be edited without growing the fixed-height panel.
+
+var loadout: Loadout
+var _class_row: HBoxContainer
+var _weapon_option: OptionButton
+var _passive_option: OptionButton
+var _ultimate_option: OptionButton
+var _ultimate_desc: Label
+var _ability_checks: Array = []
+var _ability_descs: Array = []
+var _attach_options: Dictionary = {}
+var _stats_label: Label
+var _header: Label
+var _deploy: Button
+var _class_buttons: Dictionary = {}
+var _primary_tab: Button
+var _secondary_tab: Button
+var _editing_secondary: bool = false
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_build()
+	visible = false
+
+
+func _build() -> void:
+	var bg := ColorRect.new()
+	bg.color = Color(0.02, 0.03, 0.04, 0.82)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+
+	var panel := UIStyle.make_panel(0.98, true)
+	panel.custom_minimum_size = Vector2(1060, 600)
+	center.add_child(panel)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 12)
+	panel.add_child(root)
+
+	_header = UIStyle.make_label("LOADOUT", 24, UIStyle.ACCENT)
+	root.add_child(_header)
+	root.add_child(UIStyle.make_label("One life per round. Pick the kit you want to lose it with.", 12, UIStyle.DIM))
+	root.add_child(UIStyle.separator())
+
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 24)
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(cols)
+
+	# --- left column: class + abilities + ultimate + passive ----------------
+	var left := VBoxContainer.new()
+	left.custom_minimum_size = Vector2(440, 0)
+	left.add_theme_constant_override("separation", 8)
+	cols.add_child(left)
+	left.add_child(UIStyle.make_label("OPERATOR CLASS", 13, UIStyle.DIM))
+	_class_row = HBoxContainer.new()
+	_class_row.add_theme_constant_override("separation", 6)
+	left.add_child(_class_row)
+	left.add_child(UIStyle.separator())
+	left.add_child(UIStyle.make_label("ABILITIES  (pick 2 of 3)", 13, UIStyle.DIM))
+	var abilities_box := VBoxContainer.new()
+	abilities_box.add_theme_constant_override("separation", 6)
+	left.add_child(abilities_box)
+	for i in 3:
+		var row := VBoxContainer.new()
+		row.add_theme_constant_override("separation", 0)
+		abilities_box.add_child(row)
+		var cb := CheckBox.new()
+		cb.add_theme_font_size_override("font_size", 13)
+		cb.add_theme_color_override("font_color", UIStyle.TEXT)
+		cb.clip_text = true
+		cb.toggled.connect(func(_pressed: bool) -> void: _on_ability_toggled(i))
+		row.add_child(cb)
+		_ability_checks.append(cb)
+		# The description sits under its own checkbox and wraps, instead of being glued
+		# onto the check label where it used to run past the column edge.
+		var desc := UIStyle.make_wrapped_label("", 11, UIStyle.DIM)
+		desc.custom_minimum_size = Vector2(0, 0)
+		desc.visible = false
+		row.add_child(desc)
+		_ability_descs.append(desc)
+
+	left.add_child(UIStyle.separator())
+	left.add_child(UIStyle.make_label("ULTIMATE  (pick 1)", 13, UIStyle.DIM))
+	_ultimate_option = OptionButton.new()
+	_ultimate_option.item_selected.connect(_on_ultimate_selected)
+	left.add_child(_ultimate_option)
+	_ultimate_desc = UIStyle.make_wrapped_label("", 11, UIStyle.DIM)
+	left.add_child(_ultimate_desc)
+
+	left.add_child(UIStyle.separator())
+	left.add_child(UIStyle.make_label("PASSIVE", 13, UIStyle.DIM))
+	_passive_option = OptionButton.new()
+	_passive_option.add_item("Reloader  (-15% reload)", 0)
+	_passive_option.add_item("Quickdraw  (-20% ADS time)", 1)
+	_passive_option.add_item("Ghost  (-35% footstep noise)", 2)
+	_passive_option.item_selected.connect(func(idx: int) -> void:
+		loadout.passive = Loadout.PASSIVES[idx]
+		_update_stats()
+	)
+	left.add_child(_passive_option)
+
+	# --- right column: weapons + attachments + stats ------------------------
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 8)
+	cols.add_child(right)
+
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 6)
+	right.add_child(tabs)
+	_primary_tab = UIStyle.make_button("PRIMARY", true, 10)
+	_primary_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_primary_tab.add_theme_font_size_override("font_size", 12)
+	_primary_tab.pressed.connect(func() -> void: _set_editing_secondary(false))
+	tabs.add_child(_primary_tab)
+	_secondary_tab = UIStyle.make_button("SECONDARY", false, 10)
+	_secondary_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_secondary_tab.add_theme_font_size_override("font_size", 12)
+	_secondary_tab.pressed.connect(func() -> void: _set_editing_secondary(true))
+	tabs.add_child(_secondary_tab)
+
+	right.add_child(UIStyle.make_label("WEAPON", 13, UIStyle.DIM))
+	_weapon_option = OptionButton.new()
+	_weapon_option.item_selected.connect(_on_weapon_selected)
+	right.add_child(_weapon_option)
+
+	right.add_child(UIStyle.separator())
+	right.add_child(UIStyle.make_label("ATTACHMENTS  (to the weapon being edited)", 13, UIStyle.DIM))
+	for slot in Loadout.SLOTS:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		right.add_child(row)
+		var label := UIStyle.make_label(slot.capitalize(), 12, UIStyle.DIM)
+		label.custom_minimum_size = Vector2(80, 0)
+		row.add_child(label)
+		var opt := OptionButton.new()
+		opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opt.item_selected.connect(func(idx: int) -> void: _on_attachment_selected(slot, idx))
+		row.add_child(opt)
+		_attach_options[slot] = opt
+
+	right.add_child(UIStyle.separator())
+	_stats_label = UIStyle.make_label("", 13, UIStyle.TEXT)
+	_stats_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	right.add_child(_stats_label)
+
+	root.add_child(UIStyle.separator())
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", 12)
+	root.add_child(footer)
+	_deploy = UIStyle.make_button("DEPLOY  [ENTER]", true)
+	_deploy.custom_minimum_size = Vector2(220, 44)
+	_deploy.pressed.connect(_deploy_pressed)
+	footer.add_child(_deploy)
+	var hint := UIStyle.make_label("Bots fill any empty slot. A player who joins mid-round spectates until the next round.", 12, UIStyle.DIM)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.add_child(hint)
+
+
+func refresh() -> void:
+	if Game.local_loadout == null:
+		Game.local_loadout = Db.default_loadout("ranger")
+	loadout = Game.local_loadout.duplicate_loadout()
+	loadout.sanitize()
+	_editing_secondary = false
+	_build_class_buttons()
+	_update_weapon_tabs()
+	_rebuild_weapon_list()
+	_rebuild_attachments()
+	_rebuild_ability_checks()
+	_rebuild_ultimate_list()
+	_passive_option.select(Loadout.PASSIVES.find(loadout.passive))
+	var sv := Game.mode.rounds_to_win if Game.mode != null else 4
+	_header.text = "LOADOUT  —  ROUND %d  ·  FIRST TO %d" % [maxi(1, Game.round_index + 1), sv]
+	_update_stats()
+
+
+func _build_class_buttons() -> void:
+	for c in _class_row.get_children():
+		c.queue_free()
+	_class_buttons.clear()
+	for cid in Db.class_order:
+		var cls: ClassDef = Db.classes[cid]
+		var label := cls.display_name.to_upper()
+		var b := UIStyle.make_button(label, false, 8)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 12)
+		b.add_theme_color_override("font_color", cls.color)
+		b.custom_minimum_size = Vector2(UIStyle.text_width(label, 12) + 18.0, 58)
+		var selected: bool = str(cid) == loadout.class_id
+		if selected:
+			UIStyle.style_button(b, true, 8)
+		b.pressed.connect(func() -> void: _select_class(str(cid)))
+		_class_row.add_child(b)
+		_class_buttons[cid] = b
+
+
+func _select_class(class_id: String) -> void:
+	if loadout.class_id == class_id:
+		return
+	var cls: ClassDef = Db.classes[class_id]
+	loadout.class_id = class_id
+	if not cls.weapons.has(loadout.weapon_id):
+		loadout.weapon_id = str(cls.weapons[0])
+	loadout.attachments.clear()
+	loadout.secondary_id = Db.default_secondary(class_id, loadout.weapon_id)
+	loadout.secondary_attachments.clear()
+	loadout.ability_ids = cls.abilities.slice(0, 2)
+	loadout.ultimate_id = Db.default_ultimate(class_id)
+	_editing_secondary = false
+	Audio.play_ui("ui_click")
+	_refresh_controls()
+
+
+func _refresh_controls() -> void:
+	_build_class_buttons()
+	_update_weapon_tabs()
+	_rebuild_weapon_list()
+	_rebuild_attachments()
+	_rebuild_ability_checks()
+	_rebuild_ultimate_list()
+	_update_stats()
+
+
+func _set_editing_secondary(value: bool) -> void:
+	if _editing_secondary == value:
+		return
+	_editing_secondary = value
+	_update_weapon_tabs()
+	_rebuild_weapon_list()
+	_rebuild_attachments()
+	_update_stats()
+	Audio.play_ui("ui_click")
+
+
+func _update_weapon_tabs() -> void:
+	if _primary_tab == null or _secondary_tab == null:
+		return
+	UIStyle.style_button(_primary_tab, not _editing_secondary, 10)
+	UIStyle.style_button(_secondary_tab, _editing_secondary, 10)
+	_primary_tab.add_theme_font_size_override("font_size", 12)
+	_secondary_tab.add_theme_font_size_override("font_size", 12)
+
+
+func _weapon_ids() -> Array:
+	if _editing_secondary:
+		return Db.secondaries_for_class(loadout.class_id)
+	return Db.weapons_for_class(loadout.class_id)
+
+
+func _editing_weapon_id() -> String:
+	return loadout.weapon_id_for(_editing_secondary)
+
+
+func _editing_dict() -> Dictionary:
+	return loadout.attachments_for(_editing_secondary)
+
+
+func _rebuild_weapon_list() -> void:
+	_weapon_option.clear()
+	var ids := _weapon_ids()
+	for i in ids.size():
+		var def: WeaponDef = Db.weapons[str(ids[i])]
+		if def == null:
+			continue
+		_weapon_option.add_item("%s  ·  %s" % [def.display_name, def.archetype.to_upper()], i)
+	var current := _editing_weapon_id()
+	var idx := maxi(0, ids.find(current))
+	_weapon_option.select(idx)
+	if idx < ids.size():
+		if _editing_secondary:
+			loadout.secondary_id = str(ids[idx])
+		else:
+			loadout.weapon_id = str(ids[idx])
+
+
+func _on_weapon_selected(index: int) -> void:
+	var ids := _weapon_ids()
+	if index < 0 or index >= ids.size():
+		return
+	var wid := str(ids[index])
+	if _editing_secondary:
+		loadout.secondary_id = wid
+		loadout.secondary_attachments.clear()
+	else:
+		loadout.weapon_id = wid
+		loadout.attachments.clear()
+	# A weapon cannot be both primary and secondary; sanitize repairs the other slot.
+	loadout.sanitize()
+	_update_weapon_tabs()
+	_rebuild_weapon_list()
+	_rebuild_attachments()
+	_update_stats()
+	Audio.play_ui("ui_click")
+
+
+func _rebuild_attachments() -> void:
+	var dict := _editing_dict()
+	for slot in Loadout.SLOTS:
+		var opt: OptionButton = _attach_options[slot]
+		opt.clear()
+		opt.add_item("None", 0)
+		var list := Db.attachments_for(_editing_weapon_id(), slot)
+		for i in list.size():
+			var a: AttachmentDef = list[i]
+			opt.add_item(a.display_name, i + 1)
+		var current := str(dict.get(slot, ""))
+		var selected := 0
+		for i in list.size():
+			if (list[i] as AttachmentDef).id == current:
+				selected = i + 1
+		opt.select(selected)
+		if selected == 0:
+			dict.erase(slot)
+
+
+func _on_attachment_selected(slot: String, index: int) -> void:
+	var dict := _editing_dict()
+	if index <= 0:
+		dict.erase(slot)
+		_update_stats()
+		return
+	var list := Db.attachments_for(_editing_weapon_id(), slot)
+	if index - 1 < list.size():
+		dict[slot] = (list[index - 1] as AttachmentDef).id
+	_update_stats()
+	Audio.play_ui("ui_click")
+
+
+func _rebuild_ability_checks() -> void:
+	var cls: ClassDef = Db.classes[loadout.class_id]
+	for i in 3:
+		var cb: CheckBox = _ability_checks[i]
+		var desc: Label = _ability_descs[i]
+		if i < cls.abilities.size():
+			var g: GadgetDef = Db.gadget(str(cls.abilities[i]))
+			cb.visible = true
+			cb.text = g.display_name
+			cb.set_pressed_no_signal(loadout.ability_ids.has(g.id))
+			desc.visible = true
+			desc.text = "%s   ·   %d per round" % [g.description, g.charges]
+		else:
+			cb.visible = false
+			desc.visible = false
+
+
+func _on_ability_toggled(index: int) -> void:
+	var cls: ClassDef = Db.classes[loadout.class_id]
+	if index >= cls.abilities.size():
+		return
+	var gid := str(cls.abilities[index])
+	var cb: CheckBox = _ability_checks[index]
+	if cb.button_pressed:
+		if not loadout.ability_ids.has(gid):
+			loadout.ability_ids.append(gid)
+		while loadout.ability_ids.size() > 2:
+			var dropped: String = loadout.ability_ids.pop_front()
+			for i in 3:
+				var other: GadgetDef = Db.gadget(str(cls.abilities[i])) if i < cls.abilities.size() else null
+				if other != null and other.id == dropped:
+					(_ability_checks[i] as CheckBox).set_pressed_no_signal(false)
+	else:
+		loadout.ability_ids.erase(gid)
+	if loadout.ability_ids.size() < 2:
+		for other_id in cls.abilities:
+			if loadout.ability_ids.size() >= 2:
+				break
+			if not loadout.ability_ids.has(str(other_id)):
+				loadout.ability_ids.append(str(other_id))
+		for i in 3:
+			var g: GadgetDef = Db.gadget(str(cls.abilities[i])) if i < cls.abilities.size() else null
+			if g != null:
+				(_ability_checks[i] as CheckBox).set_pressed_no_signal(loadout.ability_ids.has(g.id))
+	Audio.play_ui("ui_click")
+
+
+func _rebuild_ultimate_list() -> void:
+	_ultimate_option.clear()
+	var ids := Db.ultimates_for_class(loadout.class_id)
+	for i in ids.size():
+		var u: UltimateDef = Db.ultimate(str(ids[i]))
+		if u == null:
+			continue
+		_ultimate_option.add_item("%s  ·  %.0fs" % [u.display_name, u.charge_time], i)
+	var idx := maxi(0, ids.find(loadout.ultimate_id))
+	_ultimate_option.select(idx)
+	if idx < ids.size():
+		loadout.ultimate_id = str(ids[idx])
+	_update_ultimate_desc()
+
+
+func _on_ultimate_selected(index: int) -> void:
+	var ids := Db.ultimates_for_class(loadout.class_id)
+	if index < 0 or index >= ids.size():
+		return
+	loadout.ultimate_id = str(ids[index])
+	_update_ultimate_desc()
+	Audio.play_ui("ui_click")
+
+
+func _update_ultimate_desc() -> void:
+	var u: UltimateDef = Db.ultimate(loadout.ultimate_id)
+	if u == null:
+		_ultimate_desc.text = ""
+		return
+	var per_100 := int(round(u.charge_per_damage * 10000.0))
+	_ultimate_desc.text = "%s\n%.0fs alone · +%d%% per 100 damage" % [u.description, u.charge_time, per_100]
+
+
+func _update_stats() -> void:
+	if loadout == null:
+		return
+	var stats := loadout.computed(_editing_secondary)
+	if stats == null:
+		_stats_label.text = "No weapon equipped."
+		return
+	var ttk := stats.time_to_kill(100.0, 30.0)
+	var primary := loadout.computed(false)
+	var secondary := loadout.computed(true)
+	var both := ""
+	if primary != null and secondary != null:
+		both = "PRIMARY %s · %d   |   SECONDARY %s · %d" % [
+			primary.display_name.to_upper(), primary.mag_size,
+			secondary.display_name.to_upper(), secondary.mag_size,
+		]
+	_stats_label.text = "DAMAGE %d   ·   RPM %d   ·   MAG %d   ·   RELOAD %.2fs\nADS %.2fs   ·   ZOOM %.1fx   ·   TTK %.2fs @30m (body)\nHEADSHOT x%.1f   ·   FALLOFF %dm–%dm   ·   MOVE x%.2f\n%s" % [
+		int(stats.damage), int(stats.rpm), stats.mag_size, stats.reload_time,
+		stats.ads_time, stats.zoom, ttk, stats.headshot_mult,
+		int(stats.falloff_start), int(stats.falloff_end), stats.move_mult,
+		both,
+	]
+
+
+func _deploy_pressed() -> void:
+	if Game.phase != Game.Phase.LOADOUT:
+		return
+	loadout.sanitize()
+	Game.local_loadout = loadout.duplicate_loadout()
+	Audio.play_ui("ui_click")
+	visible = false
+	Game.request_deploy(loadout)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if (event as InputEventKey).keycode == KEY_ENTER or (event as InputEventKey).keycode == KEY_KP_ENTER:
+			_deploy_pressed()
+			get_viewport().set_input_as_handled()

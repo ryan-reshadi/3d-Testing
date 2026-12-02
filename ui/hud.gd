@@ -1,0 +1,488 @@
+extends Control
+## Heads-up display, drawn in one pass. The crosshair is the only pointer during
+## play: it widens with real weapon spread, shrinks when aiming, and disappears
+## behind the optic once ADS finishes.
+
+var show_scoreboard: bool = false
+var _hitmarker: float = 0.0
+var _hitmarker_kill: bool = false
+var _toast: String = ""
+var _toast_t: float = 0.0
+var _damage_flash: float = 0.0
+var _fps: float = 0.0
+var _weapon_slots: Control
+var _ult_root: Control
+var _ult_label: Label
+var _ult_fill: ColorRect
+var _slot_rows: Array = []
+var _slot_bars: Array = []
+var _slot_labels: Array = []
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	Events.local_hit_confirmed.connect(_on_hit)
+	Events.hud_toast.connect(_on_toast)
+	Events.pawn_damaged.connect(_on_damaged)
+	Events.ultimate_ready.connect(_on_ultimate_ready)
+	_build_readouts()
+
+
+func _on_hit(headshot: bool, killed: bool) -> void:
+	_hitmarker = 0.32
+	_hitmarker_kill = killed
+	if killed:
+		_hitmarker = 0.5
+	if headshot:
+		Audio.play_local("hitmark", -10.0, 1.3)
+
+
+func _on_toast(text: String) -> void:
+	_toast = text
+	_toast_t = 3.2
+
+
+func _on_damaged(victim: Node, _amount: float, _headshot: bool) -> void:
+	if Game.local_pawn != null and victim == Game.local_pawn:
+		_damage_flash = 0.55
+
+
+func _process(delta: float) -> void:
+	_hitmarker = maxf(0.0, _hitmarker - delta)
+	_toast_t = maxf(0.0, _toast_t - delta)
+	_damage_flash = maxf(0.0, _damage_flash - delta)
+	_fps = lerpf(_fps, Engine.get_frames_per_second(), delta * 4.0)
+	_update_readouts(Game.local_pawn)
+	queue_redraw()
+
+
+func _draw() -> void:
+	if not Game.has_match():
+		return
+	var pawn := Game.local_pawn
+	_draw_top_bar()
+	_draw_vitals(pawn)
+	_draw_weapon(pawn)
+	if crosshair_visible():
+		_draw_crosshair(pawn)
+	_draw_hitmarker()
+	_draw_kill_feed()
+	_draw_radar(pawn)
+	_draw_abilities(pawn)
+	_draw_center_banners(pawn)
+	_draw_damage_vignette()
+	if show_scoreboard:
+		_draw_scoreboard()
+	if Settings.show_fps:
+		_text(Vector2(16, 22), "%.0f fps" % _fps, 13, UIStyle.DIM)
+
+
+func _ads_obscured(pawn: Pawn) -> bool:
+	return pawn.ads_frac() > 0.55
+
+
+## The crosshair is the only pointer during play, and it is hidden behind the optic.
+func crosshair_visible() -> bool:
+	var pawn := Game.local_pawn
+	return pawn != null and pawn.is_alive and not _ads_obscured(pawn)
+
+
+func _draw_top_bar() -> void:
+	var w := size.x
+	var center := Vector2(w * 0.5, 0)
+	# Round clock.
+	var t := int(ceil(Game.time_left()))
+	var clock := "%d:%02d" % [t / 60, t % 60]
+	var clock_color := UIStyle.TEXT
+	if Game.is_live() and t <= 20:
+		clock_color = UIStyle.WARN
+	_text_centered(center + Vector2(0, 44), clock, 40, clock_color)
+
+	# Round pips and score.
+	var scores: Array = Game.scores
+	var wins_a := int(scores[0])
+	var wins_b := int(scores[1])
+	_text_centered(center + Vector2(0, 70), "%s  %d  —  %d  %s" % [Game.team_name(0), wins_a, wins_b, Game.team_name(1)], 15, UIStyle.DIM)
+
+	var pip_w := 26.0
+	var gap := 6.0
+	var total := (Game.mode.rounds_to_win if Game.mode != null else 4) * (pip_w + gap)
+	var start_x := w * 0.5 - total * 0.5
+	var need: int = Game.mode.rounds_to_win if Game.mode != null else 4
+	for i in need:
+		var r := Rect2(Vector2(start_x + i * (pip_w + gap), 80), Vector2(pip_w, 5))
+		draw_rect(r, Color(0.2, 0.25, 0.3, 0.8), true)
+		if i < wins_a:
+			draw_rect(r, UIStyle.TEAM[0], true)
+	for i in need:
+		var r := Rect2(Vector2(start_x + total - (i + 1) * (pip_w + gap) + gap, 80), Vector2(pip_w, 5))
+		draw_rect(r, Color(0.2, 0.25, 0.3, 0.8), true)
+		if i < wins_b:
+			draw_rect(r, UIStyle.TEAM[1], true)
+
+	if Game.phase == Game.Phase.ROUND_END:
+		_text_centered(center + Vector2(0, 118), "ROUND OVER — %s" % Game.last_round_reason.to_upper(), 18, UIStyle.ACCENT)
+	elif Game.is_frozen():
+		_text_centered(center + Vector2(0, 118), "DEPLOYING IN %.0f" % maxf(0.0, floor(Game.phase_time) + 1.0), 18, UIStyle.ACCENT)
+
+
+func _draw_vitals(pawn: Pawn) -> void:
+	var origin := Vector2(28, size.y - 74)
+	if pawn == null:
+		return
+	var hp := pawn.health.hp
+	var max_hp := pawn.health.max_hp
+	var bonus := pawn.health.bonus
+	var frac := clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
+	var bar := Rect2(origin, Vector2(240, 12))
+	draw_rect(bar, Color(0.1, 0.12, 0.15, 0.85), true)
+	var fill := Color(0.35, 0.8, 0.65)
+	if frac < 0.3:
+		fill = UIStyle.WARN
+	elif frac < 0.6:
+		fill = UIStyle.ACCENT_WARM
+	draw_rect(Rect2(origin, Vector2(240 * frac, 12)), fill, true)
+	if bonus > 0.0:
+		var bonus_w := 240.0 * clampf(bonus / maxf(1.0, max_hp), 0.0, 0.3)
+		draw_rect(Rect2(origin + Vector2(240 * frac + 2, 0), Vector2(bonus_w, 12)), UIStyle.ACCENT, true)
+	draw_rect(bar, Color(0.25, 0.5, 0.62, 0.7), false, 1)
+	_text(origin + Vector2(0, -8), "%d / %d" % [int(ceil(hp)), int(max_hp)], 13, UIStyle.DIM)
+	_text(origin + Vector2(0, 34), "%s  ·  %s" % [pawn.class_def.display_name.to_upper(), pawn.loadout.passive.to_upper()], 12, UIStyle.DIM)
+
+
+func _draw_weapon(pawn: Pawn) -> void:
+	if pawn == null or pawn.weapon == null or pawn.weapon.stats == null:
+		return
+	var weapon := pawn.weapon
+	var right := Vector2(size.x - 28, size.y - 44)
+	var ammo_text := "%d" % weapon.ammo
+	var ammo_color := UIStyle.TEXT if weapon.ammo > 0 else UIStyle.WARN
+	_text_right(right, ammo_text, 40, ammo_color)
+	_text_right(right + Vector2(-72, 0), "/ %d" % weapon.reserve, 16, UIStyle.DIM)
+	_text_right(right + Vector2(0, 26), weapon.stats.display_name.to_upper(), 13, UIStyle.DIM)
+	if weapon.reloading:
+		var total := maxf(0.01, weapon.stats.reload_time)
+		var frac := 1.0 - weapon.reload_left / total
+		var r := Rect2(Vector2(right.x - 200, size.y - 16), Vector2(200, 4))
+		draw_rect(r, Color(0.15, 0.18, 0.22, 0.9), true)
+		draw_rect(Rect2(r.position, Vector2(200 * frac, 4)), UIStyle.ACCENT, true)
+	elif weapon.ammo == 0:
+		_text_right(Vector2(right.x, size.y - 84), "RELOAD [R]", 14, UIStyle.WARN)
+
+
+func _on_ultimate_ready(pawn: Node) -> void:
+	if Game.local_pawn != null and pawn == Game.local_pawn:
+		_on_toast("ULTIMATE READY — G")
+		Audio.play_local("ult_ready", -7.0)
+
+
+## The weapon slots and the ultimate meter are real nodes, not draw calls: their
+## text, highlight and fill are read by the layout harness, so the values the
+## player is shown are checked directly instead of being sampled from a frame.
+func _build_readouts() -> void:
+	_weapon_slots = Control.new()
+	_weapon_slots.name = "WeaponSlots"
+	_weapon_slots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weapon_slots.size = Vector2(300.0, 30.0)
+	_weapon_slots.visible = false
+	add_child(_weapon_slots)
+	for i in 2:
+		var row := Control.new()
+		row.name = "Slot%d" % [i + 1]
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.position = Vector2(0.0, 15.0 * float(i))
+		row.size = Vector2(300.0, 15.0)
+		_weapon_slots.add_child(row)
+		var bar := ColorRect.new()
+		bar.name = "Active"
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bar.position = Vector2(298.0, 2.0)
+		bar.size = Vector2(2.0, 11.0)
+		bar.color = UIStyle.ACCENT
+		row.add_child(bar)
+		var text := Label.new()
+		text.name = "Text"
+		text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		text.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		text.offset_right = -6.0
+		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		text.add_theme_font_override("font", UIStyle.font())
+		text.add_theme_font_size_override("font_size", 12)
+		row.add_child(text)
+		_slot_rows.append(row)
+		_slot_bars.append(bar)
+		_slot_labels.append(text)
+
+	_ult_root = Control.new()
+	_ult_root.name = "UltimateMeter"
+	_ult_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ult_root.size = Vector2(280.0, 26.0)
+	_ult_root.visible = false
+	add_child(_ult_root)
+	_ult_label = Label.new()
+	_ult_label.name = "Label"
+	_ult_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ult_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ult_label.offset_bottom = -12.0
+	_ult_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ult_label.add_theme_font_override("font", UIStyle.font())
+	_ult_label.add_theme_font_size_override("font_size", 11)
+	_ult_root.add_child(_ult_label)
+	var track := ColorRect.new()
+	track.name = "Track"
+	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.position = Vector2(0.0, 17.0)
+	track.size = Vector2(280.0, 7.0)
+	track.color = Color(0.08, 0.1, 0.13, 0.9)
+	_ult_root.add_child(track)
+	_ult_fill = ColorRect.new()
+	_ult_fill.name = "Fill"
+	_ult_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ult_fill.position = Vector2(0.0, 17.0)
+	_ult_fill.size = Vector2(0.0, 7.0)
+	_ult_fill.color = Color(0.32, 0.55, 0.72)
+	_ult_root.add_child(_ult_fill)
+	var border := Panel.new()
+	border.name = "Border"
+	border.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	border.position = Vector2(0.0, 17.0)
+	border.size = Vector2(280.0, 7.0)
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(0, 0, 0, 0)
+	box.border_color = Color(0.25, 0.5, 0.65, 0.7)
+	box.set_border_width_all(1)
+	border.add_theme_stylebox_override("panel", box)
+	_ult_root.add_child(border)
+
+
+func _update_readouts(pawn: Pawn) -> void:
+	var running := Game.has_match()
+	var show_slots := running and pawn != null and pawn.weapons.size() >= 2
+	_weapon_slots.visible = show_slots
+	if show_slots:
+		# Above the RELOAD [R] hint, which sits at size.y - 84 when the active gun is dry.
+		_weapon_slots.position = Vector2(size.x - 328.0, size.y - 132.0)
+		for i in 2:
+			var w: Weapon = pawn.weapons[i]
+			var row: Control = _slot_rows[i]
+			row.visible = w != null and w.stats != null
+			if not row.visible:
+				continue
+			var active: bool = i == pawn.active_weapon_index
+			var label: Label = _slot_labels[i]
+			label.text = "%d  %s   %d/%d" % [i + 1, w.stats.display_name.to_upper(), w.ammo, w.reserve]
+			label.modulate = UIStyle.ACCENT if active else UIStyle.DIM
+			_slot_bars[i].visible = active
+
+	var show_ult: bool = running and pawn != null and pawn.is_alive \
+		and pawn.ultimate != null and pawn.ultimate.def != null
+	_ult_root.visible = show_ult
+	if show_ult:
+		_ult_root.position = Vector2(size.x * 0.5 - 140.0, size.y - 125.0)
+		var ratio: float = clampf(pawn.ultimate.charge_ratio(), 0.0, 1.0)
+		var ready: bool = pawn.ultimate.is_ready()
+		_ult_fill.size = Vector2(280.0 * ratio, 7.0)
+		_ult_fill.color = UIStyle.ACCENT if ready else Color(0.32, 0.55, 0.72)
+		var suffix: String = "   READY [G]" if ready else "   %d%%" % int(ratio * 100.0)
+		_ult_label.text = pawn.ultimate.def.display_name.to_upper() + suffix
+		_ult_label.modulate = UIStyle.ACCENT if ready else UIStyle.DIM
+
+
+func _draw_crosshair(pawn: Pawn) -> void:
+	var center := size * 0.5
+	var gap := 6.0
+	if pawn.weapon != null:
+		gap = pawn.weapon.crosshair_pixels()
+	var color := Color(0.95, 0.98, 1.0, 0.9)
+	if pawn.is_sliding():
+		color.a = 0.35
+	var length := 7.0
+	var thickness := 2.0
+	draw_line(center + Vector2(-gap - length, 0), center + Vector2(-gap, 0), color, thickness)
+	draw_line(center + Vector2(gap, 0), center + Vector2(gap + length, 0), color, thickness)
+	draw_line(center + Vector2(0, -gap - length), center + Vector2(0, -gap), color, thickness)
+	draw_line(center + Vector2(0, gap), center + Vector2(0, gap + length), color, thickness)
+	draw_circle(center, 1.4, color)
+
+
+func _draw_hitmarker() -> void:
+	if _hitmarker <= 0.0:
+		return
+	var center := size * 0.5
+	var color := Color(1.0, 0.55, 0.4) if _hitmarker_kill else Color(1, 1, 1)
+	color.a = clampf(_hitmarker * 4.0, 0.0, 1.0)
+	var s := 12.0 + (0.3 - minf(_hitmarker, 0.3)) * 18.0
+	draw_line(center + Vector2(-s, -s), center + Vector2(-s * 0.45, -s * 0.45), color, 2.5)
+	draw_line(center + Vector2(s, -s), center + Vector2(s * 0.45, -s * 0.45), color, 2.5)
+	draw_line(center + Vector2(-s, s), center + Vector2(-s * 0.45, s * 0.45), color, 2.5)
+	draw_line(center + Vector2(s, s), center + Vector2(s * 0.45, s * 0.45), color, 2.5)
+
+
+func _draw_kill_feed() -> void:
+	var feed: Array = Game.recent_kills()
+	var y := 110.0
+	var i := 0
+	for entry in feed:
+		if i > 5:
+			break
+		var line := "%s  ▸  %s" % [str(entry["killer"]), str(entry["victim"])]
+		# Right-aligned to the screen edge: a long pair of names grows to the left
+		# instead of running off the right side of the frame.
+		_text_right(Vector2(size.x - 24, y), line, 13, UIStyle.TEXT)
+		_text_right(Vector2(size.x - 24, y + 14), str(entry["weapon"]), 11, UIStyle.DIM)
+		y += 34.0
+		i += 1
+
+
+## Minimap: teammates always, enemies only while revealed or marked.
+## Drawn procedurally from world positions, no texture involved.
+func _draw_radar(pawn: Pawn) -> void:
+	if pawn == null:
+		return
+	var center := Vector2(size.x - 116, 196)
+	var radius := 74.0
+	draw_circle(center, radius, Color(0.03, 0.05, 0.07, 0.72))
+	draw_arc(center, radius, 0.0, TAU, 48, Color(0.3, 0.62, 0.78, 0.5), 1.5)
+	draw_line(center + Vector2(-radius, 0), center + Vector2(radius, 0), Color(0.3, 0.62, 0.78, 0.16), 1.0)
+	draw_line(center + Vector2(0, -radius), center + Vector2(0, radius), Color(0.3, 0.62, 0.78, 0.16), 1.0)
+
+	var scale_px := radius / 34.0
+	var my_team := pawn.team
+	draw_circle(center, 3.0, UIStyle.ACCENT)
+	for mate in Game.pawns_of(my_team):
+		if mate == pawn or not mate.is_alive:
+			continue
+		_draw_radar_dot(center, radius, scale_px, pawn, mate.global_position, UIStyle.TEAM[my_team], 2.6)
+	for enemy in Game.enemies_of(my_team):
+		if not enemy.is_alive:
+			continue
+		if enemy.is_revealed_to(my_team) or enemy.is_marked():
+			var col: Color = UIStyle.WARN if enemy.is_marked() else (UIStyle.TEAM[enemy.team] as Color)
+			_draw_radar_dot(center, radius, scale_px, pawn, enemy.global_position, col, 3.2)
+
+	draw_string(UIStyle.font(), center + Vector2(-radius, radius + 16), "RADAR", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UIStyle.DIM)
+
+
+func _draw_radar_dot(center: Vector2, radius: float, scale_px: float, pawn: Pawn, world_pos: Vector3, color: Color, dot: float) -> void:
+	var flat := world_pos - pawn.global_position
+	var local := flat.rotated(Vector3.UP, -pawn.yaw)
+	var offset := Vector2(local.x, local.z) * scale_px
+	if offset.length() > radius - dot:
+		offset = offset.normalized() * (radius - dot)
+	draw_circle(center + offset, dot, color)
+
+
+func _draw_abilities(pawn: Pawn) -> void:
+	# Charges are unusable while spectating, and the pills would sit under the banner.
+	if pawn == null or pawn.abilities == null or not pawn.is_alive:
+		return
+	# Each pill is measured from its own label, and the pair is centred as a group, so a
+	# long gadget name widens its box instead of running out of a fixed 68 px slot.
+	const FS := 11
+	const GAP := 8.0
+	var names: Array[String] = []
+	var widths: Array[float] = []
+	var total := 0.0
+	for i in 2:
+		var g: GadgetDef = pawn.abilities.slot(i)
+		var nm := "" if g == null else g.display_name
+		names.append(nm)
+		var w := 0.0 if nm == "" else clampf(UIStyle.text_width(nm, FS) + 18.0, 78.0, 190.0)
+		widths.append(w)
+		total += w
+	if names[0] != "" and names[1] != "":
+		total += GAP
+	var x := size.x * 0.5 - total * 0.5
+	var y := size.y - 46.0
+	for i in 2:
+		if names[i] == "":
+			continue
+		var box := Rect2(Vector2(x, y), Vector2(widths[i], 34))
+		var charges: int = pawn.abilities.charges_left(i)
+		var ready := charges > 0
+		var col: Color = UIStyle.TEXT if ready else UIStyle.DIM
+		draw_rect(box, Color(0.08, 0.1, 0.13, 0.85), true)
+		draw_rect(box, UIStyle.ACCENT if ready else Color(0.25, 0.3, 0.35), false, 1)
+		# Width-limited so an unusually long name is clipped inside its own border.
+		draw_string(UIStyle.font(), box.position + Vector2(7, 15), names[i], HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 14.0, FS, col)
+		draw_string(UIStyle.font(), box.position + Vector2(7, 29), "%s · %d" % ["Q" if i == 0 else "E", charges], HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 14.0, FS, UIStyle.ACCENT if ready else UIStyle.DIM)
+		x += widths[i] + GAP
+
+
+func _draw_center_banners(pawn: Pawn) -> void:
+	var center := size * 0.5
+	if pawn == null or not pawn.is_alive:
+		if Game.spectator != null and Game.spectator.current:
+			var target: Pawn = Game.spectate_target
+			var name := target.display_name if target != null else "no one left"
+			# Bright trim strips run along the floor, so the banner needs its own backing.
+			draw_rect(Rect2(Vector2(center.x - 200, size.y - 132), Vector2(400, 62)), Color(0.02, 0.03, 0.05, 0.72), true)
+			_text_centered(Vector2(center.x, size.y - 110), "SPECTATING  %s" % name.to_upper(), 16, UIStyle.ACCENT)
+			_text_centered(Vector2(center.x, size.y - 88), "LEFT CLICK TO CYCLE", 11, UIStyle.DIM)
+	if _toast_t > 0.0:
+		var a := clampf(_toast_t, 0.0, 1.0)
+		_text_centered(Vector2(center.x, size.y * 0.32), _toast, 15, Color(UIStyle.ACCENT.r, UIStyle.ACCENT.g, UIStyle.ACCENT.b, a))
+
+
+func _draw_damage_vignette() -> void:
+	if _damage_flash <= 0.0:
+		return
+	var a := _damage_flash * 0.5
+	var w := size.x
+	var h := size.y
+	draw_rect(Rect2(0, 0, w, 90), Color(1, 0.1, 0.1, a * 0.5), true)
+	draw_rect(Rect2(0, h - 90, w, 90), Color(1, 0.1, 0.1, a * 0.5), true)
+	draw_rect(Rect2(0, 0, 90, h), Color(1, 0.1, 0.1, a * 0.4), true)
+	draw_rect(Rect2(w - 90, 0, 90, h), Color(1, 0.1, 0.1, a * 0.4), true)
+
+
+func _draw_scoreboard() -> void:
+	# Sized to the roster: a four-a-side match gets a tight panel instead of a mostly
+	# empty slab, and eight-a-side still fits.
+	var per_team := [0, 0]
+	for entry in Game.roster:
+		var t: int = clampi(int(entry.get("team", 0)), 0, 1)
+		per_team[t] += 1
+	var rows: int = maxi(4, maxi(int(per_team[0]), int(per_team[1])))
+	var panel_h := 150.0 + float(rows) * 24.0
+	var panel := Rect2(size * 0.5 - Vector2(380, panel_h * 0.5), Vector2(760, panel_h))
+	# Opaque: world nameplates ghosting through the rows read as smudged text.
+	draw_rect(panel, Color(0.04, 0.05, 0.07, 1.0), true)
+	draw_rect(panel, Color(0.25, 0.6, 0.8, 0.6), false, 1)
+	_text(panel.position + Vector2(20, 32), "MATCH — ROUND %d" % Game.round_index, 16, UIStyle.ACCENT)
+	for team in 2:
+		var col: Color = UIStyle.TEAM[team]
+		var x := panel.position.x + 20 + team * 380
+		var y := panel.position.y + 70
+		draw_rect(Rect2(x, y - 22, 340, 2), col, true)
+		_text(Vector2(x, y - 6), "%s  —  %d ROUNDS" % [Game.team_name(team), int(Game.scores[team])], 15, col)
+		y += 26
+		for entry in Game.roster:
+			if int(entry.get("team", 0)) != team:
+				continue
+			var p := Game.pawn_by_slot(int(entry["slot"]))
+			var alive := p != null and p.is_alive
+			var name := str(entry.get("name", "?"))
+			var state := "ALIVE" if alive else "DOWN"
+			var state_color := col if alive else Color(0.45, 0.48, 0.52)
+			_text(Vector2(x, y), name, 13, UIStyle.TEXT)
+			_text(Vector2(x + 170, y), str(entry.get("class_id", "")).to_upper(), 11, UIStyle.DIM)
+			_text(Vector2(x + 260, y), state, 11, state_color)
+			y += 24
+	_text(panel.position + Vector2(20, panel.size.y - 16), "ONE LIFE PER ROUND · NO RESPAWNS", 11, UIStyle.DIM)
+
+
+func _text(pos: Vector2, text: String, size_px: int, color: Color) -> void:
+	draw_string(UIStyle.font(), pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, color)
+
+
+## Right-aligned to `pos`: draw_string's alignment box starts at its position, so a
+## RIGHT-aligned call with a width would push the text past the screen edge.
+func _text_right(pos: Vector2, text: String, size_px: int, color: Color) -> void:
+	var width := UIStyle.text_width(text, size_px)
+	draw_string(UIStyle.font(), pos + Vector2(-width, 0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, color)
+
+
+func _text_centered(pos: Vector2, text: String, size_px: int, color: Color) -> void:
+	draw_string(UIStyle.font(), pos + Vector2(-400, 0), text, HORIZONTAL_ALIGNMENT_CENTER, 800, size_px, color)
