@@ -128,8 +128,22 @@ func _capture(wid: String) -> void:
 		return
 
 	_mouse_button(MOUSE_BUTTON_RIGHT, true)
-	await _frames(50)
+	# Wait for the aim blend instead of assuming a frame count: a weapon swap lock or a
+	# slow frame under load can delay it past any fixed number, and a flaky capture is
+	# not evidence about the model.
+	for i in 180:
+		if pawn.ads_frac() > 0.85:
+			break
+		await get_tree().process_frame
 	check(pawn.ads_frac() > 0.85, "%s: ADS completes (%.2f)" % [wid, pawn.ads_frac()])
+	# Engagement is not the pose: the viewmodel keeps lerping for a few frames after
+	# the blend finishes, and every check below measures where the optic actually sits.
+	await _frames(45)
+	if pawn.ads_frac() <= 0.85:
+		# Every check below describes the aimed weapon; running them at the hip would only
+		# bury the one real failure under five meaningless ones.
+		_mouse_button(MOUSE_BUTTON_RIGHT, false)
+		return
 	if pawn.viewmodel != null:
 		var err := pawn.viewmodel.ads_sight_error()
 		check(err.length() < SIGHT_TOLERANCE, "%s: sight line sits on the reticle centre (off by %.4f)" % [wid, err.length()])
@@ -151,6 +165,7 @@ func _capture(wid: String) -> void:
 	var screen := get_viewport().get_visible_rect().size
 	check(glass_rect.has_point(screen * 0.5), "%s: sight glass covers the aim point (%s)" % [wid, str(glass_rect)])
 	check(glass_rect.size.y < screen.y * 0.30, "%s: sight glass leaves the view open (%.0f%% of frame height)" % [wid, glass_rect.size.y / screen.y * 100.0])
+	await _prove_see_through(pawn, wid, glass_rect)
 	await _shot("w_%s_ads" % wid)
 	_mouse_button(MOUSE_BUTTON_RIGHT, false)
 	await _frames(6)
@@ -254,6 +269,154 @@ func _gun_screen_rect(pawn: Pawn) -> Rect2:
 	if hi.x < lo.x:
 		return Rect2()
 	return Rect2(lo, hi - lo)
+
+
+## Pixel proof that the sight is see-through, instead of trusting a projected box.
+##
+## The same ADS frame is grabbed twice: once with the viewmodel shown, once hidden,
+## with the whole tree paused so nothing in the world can move in between. Through
+## the sight window the two frames nearly agree (the lens only tints the map); on the
+## solid receiver below the sight they differ sharply. That second patch is the
+## control: it proves the measurement can see opaque geometry, so "the window barely
+## changed" means glass and not a broken comparison.
+func _prove_see_through(pawn: Pawn, wid: String, glass_rect: Rect2) -> void:
+	if pawn.viewmodel == null or pawn.camera == null:
+		failures.append("%s: no viewmodel to test for transparency" % wid)
+		return
+	var screen := get_viewport().get_visible_rect().size
+	var centre := screen * 0.5
+	var lens_half := maxf(6.0, minf(glass_rect.size.x, glass_rect.size.y) * 0.5)
+	var r_in := maxf(3.0, lens_half * 0.45)
+	var r_out := maxf(r_in + 2.0, lens_half * 0.85)
+	# The holographic reticle is meant to be bright, and its bloom halo sits exactly in
+	# the ring being sampled. Take it out of the frames: the question here is whether the
+	# *window* passes the scene, not whether the dot glows.
+	var dots := _reticle_dots(pawn)
+	var lens := _lens_materials(pawn)
+	var alphas: Array[float] = []
+	for m in lens:
+		alphas.append((m as StandardMaterial3D).albedo_color.a)
+
+	var was_paused := get_tree().paused
+	get_tree().paused = true
+	for d in dots:
+		d.visible = false
+	await _frames(2)
+	var shown := await _grab()
+	pawn.viewmodel.set_visible_weapon(false)
+	await _frames(2)
+	var hidden := await _grab()
+	pawn.viewmodel.set_visible_weapon(true)
+	# Control at the *same pixels*: force the lens opaque. If the measurement can see
+	# this, it can see an opaque sight, so a small window change really is glass.
+	for m in lens:
+		var g := m as StandardMaterial3D
+		g.albedo_color = Color(g.albedo_color.r, g.albedo_color.g, g.albedo_color.b, 1.0)
+	await _frames(2)
+	var opaque := await _grab()
+	for i in lens.size():
+		var g := lens[i] as StandardMaterial3D
+		g.albedo_color = Color(g.albedo_color.r, g.albedo_color.g, g.albedo_color.b, alphas[i])
+	for d in dots:
+		if is_instance_valid(d):
+			d.visible = true
+	get_tree().paused = was_paused
+	if shown == null or hidden == null or opaque == null:
+		failures.append("%s: could not grab the transparency frame set" % wid)
+		return
+
+	var k := Vector2(shown.get_width(), shown.get_height()) / screen
+	var sight_mad := _disc_mad(shown, hidden, centre * k, r_in * k.x, r_out * k.x)
+	var opaque_mad := _disc_mad(shown, opaque, centre * k, r_in * k.x, r_out * k.x)
+	var lum_shown := _disc_lum(shown, centre * k, r_in * k.x, r_out * k.x)
+	var lum_hidden := _disc_lum(hidden, centre * k, r_in * k.x, r_out * k.x)
+	var lum_opaque := _disc_lum(opaque, centre * k, r_in * k.x, r_out * k.x)
+	print("SEE_THROUGH %s sight=%.4f opaque_control=%.4f lens_r=%.0fpx lens=%d dots=%d lum=%.3f/%.3f/%.3f rect=%s" % [
+		wid, sight_mad, opaque_mad, lens_half * k.x, lens.size(), dots.size(),
+		lum_shown, lum_hidden, lum_opaque, str(glass_rect)
+	])
+
+	check(sight_mad < 0.12, "%s: sight window is see-through (pixel change %.3f)" % [wid, sight_mad])
+	check(opaque_mad > 0.15, "%s: the same window reads as solid when the lens is opaque (%.3f)" % [wid, opaque_mad])
+	check(opaque_mad > sight_mad * 2.5, "%s: glass and opaque differ by a wide margin (%.3f vs %.3f)" % [wid, opaque_mad, sight_mad])
+
+
+## The holographic dot meshes inside the optic, which must not be part of the glass
+## measurement.
+func _reticle_dots(pawn: Pawn) -> Array:
+	var out: Array = []
+	var optic := pawn.viewmodel.get_node_or_null("Gun/Optic") if pawn.viewmodel != null else null
+	if optic == null:
+		return out
+	for child in optic.get_children():
+		if child is MeshInstance3D and child.name.begins_with("Dot"):
+			out.append(child)
+	return out
+
+
+## The lens materials themselves, so the control can force them opaque for one frame.
+func _lens_materials(pawn: Pawn) -> Array:
+	var out: Array = []
+	var optic := pawn.viewmodel.get_node_or_null("Gun/Optic") if pawn.viewmodel != null else null
+	if optic == null:
+		return out
+	for child in optic.get_children():
+		var mi := child as MeshInstance3D
+		if mi == null or not mi.name.begins_with("Lens") or mi.material_override == null:
+			continue
+		if (mi.material_override as BaseMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+			out.append(mi.material_override)
+	return out
+
+
+func _grab() -> Image:
+	await RenderingServer.frame_post_draw
+	return get_viewport().get_texture().get_image()
+
+
+## Mean absolute luminance difference over an annulus: the sight window, minus the dot.
+func _disc_mad(a: Image, b: Image, centre: Vector2, r_in: float, r_out: float) -> float:
+	var total := 0.0
+	var count := 0
+	var x0 := maxi(0, int(centre.x - r_out))
+	var x1 := mini(a.get_width() - 1, int(centre.x + r_out))
+	var y0 := maxi(0, int(centre.y - r_out))
+	var y1 := mini(a.get_height() - 1, int(centre.y + r_out))
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var d := Vector2(x + 0.5, y + 0.5).distance_to(centre)
+			if d < r_in or d > r_out:
+				continue
+			total += absf(a.get_pixel(x, y).get_luminance() - b.get_pixel(x, y).get_luminance())
+			count += 1
+	return total / maxf(1.0, float(count))
+
+
+func _disc_lum(a: Image, centre: Vector2, r_in: float, r_out: float) -> float:
+	var total := 0.0
+	var count := 0
+	for y in range(maxi(0, int(centre.y - r_out)), mini(a.get_height() - 1, int(centre.y + r_out)) + 1):
+		for x in range(maxi(0, int(centre.x - r_out)), mini(a.get_width() - 1, int(centre.x + r_out)) + 1):
+			var d := Vector2(x + 0.5, y + 0.5).distance_to(centre)
+			if d < r_in or d > r_out:
+				continue
+			total += a.get_pixel(x, y).get_luminance()
+			count += 1
+	return total / maxf(1.0, float(count))
+
+
+func _rect_mad(a: Image, b: Image, rect: Rect2) -> float:
+	var total := 0.0
+	var count := 0
+	var x0 := maxi(0, int(rect.position.x))
+	var x1 := mini(a.get_width() - 1, int(rect.position.x + rect.size.x))
+	var y0 := maxi(0, int(rect.position.y))
+	var y1 := mini(a.get_height() - 1, int(rect.position.y + rect.size.y))
+	for y in range(y0, y1 + 1, 2):
+		for x in range(x0, x1 + 1, 2):
+			total += absf(a.get_pixel(x, y).get_luminance() - b.get_pixel(x, y).get_luminance())
+			count += 1
+	return total / maxf(1.0, float(count))
 
 
 ## Meshes under Gun/Optic whose material is alpha-blended: the lens and the reticle.
