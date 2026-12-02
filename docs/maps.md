@@ -1,0 +1,68 @@
+# Maps
+
+## Foundry (shipped)
+
+64 × 64 m arena, symmetric enough for two spawns and asymmetric enough to reward recon.
+Built by `map/foundry.gd` from a brush list, merged per material, with a `NavigationMesh`
+baked at boot from collision shapes.
+
+```
+        north spawn (Ember, z = -27)
+   ┌──────────────┬───┬──────────────┐
+   │  W tunnel    │pit│  E loading   │
+   │  (covered)   │cat│   bay        │
+   │              │walk│  containers │
+   ├──────────────┴───┴──────────────┤
+   │      south spawn (Azure, +27)   │
+   └─────────────────────────────────┘
+```
+
+Coordinates that matter:
+
+| Element | Position |
+|---|---|
+| Floor level | y = 0 |
+| Central pit | x ∈ [−12, 12], z ∈ [−8, 8], open to y = −8 (falling is death) |
+| Catwalk | x ∈ [−3.5, 3.5], top y = 2.4, stairs at |z| 8–12 |
+| West tunnel | x ≈ −22, roofed at y = 4.6, long cover box down the middle |
+| East loading bay | container stacks at x 19–28, one climbable tier |
+| Lane dividers | walls at x = ±13, gaps at |z| < 10 (the flank connectors) |
+| Spawn alcoves | short walls at x = ±9, |z| = 26 |
+
+Lane waypoints handed to the AI director: `(−20, 0, 0)`, `(0, 2.4, 0)`, `(20, 0, 2)`.
+
+### Design intent
+
+- Three routes with different risk: the tunnel is dark and close (shotgun/SMG), the catwalk
+  is exposed but central (DMR/sniper), the loading bay is cover-dense vertical play.
+- The pit punishes careless sliding and rewards barrier placement at the chokepoints.
+- Two flank connectors exist so a squad that holds one lane can still be broken from the side.
+
+## Relay Station (planned)
+
+56 × 56 m, two hard lanes, three floors. A comms tower in the middle with a breakable-feeling
+catwalk ring, server racks as cover, and one long drop shaft that connects all floors.
+Vertical play is the point: the Sentinel's recon pulse and the Warden's drone matter more than
+raw aim.
+
+Implementation needs: a new `map/relay_station.gd` builder (same `Kit` brush API), spawn
+transforms, three lane waypoints, and a nav bake. `map/map_catalog.gd` already lists it.
+
+## Dune Vault (planned)
+
+80 × 80 m, three lanes, open sky, long sightlines broken by half-buried containers and sand
+berms. The counter to Foundry's tightness: sniper duels and long rotations, so the round clock
+becomes the pressure.
+
+Implementation needs: builder, spawns, lanes, and either a baked directional light or a
+daylight environment override.
+
+## Adding a map
+
+1. Create `map/<name>.gd` extending `Node3D` with `build()`, `spawn_transform()`,
+   `spawn_center()` and `lane_points()` (Foundry is the reference).
+2. Reuse `Kit.build_brushes` for geometry so materials, collision and nav baking work
+   unchanged.
+3. Register the entry in `map/map_catalog.gd` and add it to the map picker when one exists.
+4. Bake check: `NavigationServer3D.map_get_path()` between both spawn centres must return at
+   least one path point — the test suite already does this for Foundry.

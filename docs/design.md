@@ -1,0 +1,131 @@
+# NULL SECTOR — game design
+
+## Intent
+
+A tactical shooter where a single life matters (Siege) but your operator has a fantasy
+(Destiny). 4v4, round-based last-team-standing, on tight industrial maps. The design problem
+is that one-life rules punish spectacle, so every ability is a *tool* that changes an angle
+or a timing, never a damage button that wins a duel for you.
+
+## Round loop
+
+```
+LOADOUT (choose kit) → FREEZE (3 s, frozen) → LIVE (2:30) → ROUND_END (4 s) → …
+                                    ↓
+                        MATCH_END at 4 round wins
+```
+
+- Elimination: a team with zero living players loses the round.
+- Clock expiry: more living players wins; then higher combined remaining HP; then a draw,
+  and the round replays (a draw awards nothing).
+- No respawns and no revives. Health does not regenerate.
+- Temporary armour (adrenaline, supply pod) is capped at +25 and never becomes permanent HP.
+
+## Movement
+
+| State | Speed |
+|---|---|
+| Walk | 5.5 m/s × class speed |
+| Sprint | 7.2 m/s × class speed (forward only, blocks ADS and fire) |
+| Crouch | 2.6 m/s × class speed |
+| ADS | 0.55× current speed |
+
+- Acceleration 58 m/s² on the ground, 14 m/s² in the air (limited air control).
+- Jump 5.2 m/s, gravity 22 m/s².
+- Slide: 0.55 s burst at 10.5 m/s decaying to crouch speed, 0.8 s cooldown, 4° camera roll,
+  blocks ADS, starts only above 4 m/s.
+- Camera: headbob scaled by speed (halved while aiming), 1.4° lean from strafing.
+- Standing capsule 1.8 m, crouched 1.2 m, eye height 1.62 → 1.02 m.
+
+## Aiming down sights
+
+- ADS blends over the weapon's `ads_time` (0.15 s pistol → 0.55 s sniper).
+- FOV: 70° hip → `min(70 / optic_zoom, 55)`; 1.5× irons ≈ 46°, 4× marksman ≈ 17°.
+- Mouse sensitivity scales with current FOV, so zoom does not change muscle memory.
+- Spread and bloom use the ADS values while aiming; movement bloom is reduced by stance.
+- The crosshair disappears behind the optic; spread drives its gap while hip-firing.
+
+## Classes
+
+| Class | Armour | Speed | Identity |
+|---|---|---|---|
+| Vanguard | 140 | 0.90× | Holds a lane; barrier and slam make space |
+| Ranger | 100 | 1.10× | Takes an angle and leaves before it collapses |
+| Warden | 110 | 1.00× | Sustain: supply pod, scout drone |
+| Sentinel | 90 | 1.05× | Fragile recon; sees the round first |
+
+Each class picks **2 of its 3 abilities** (one is the shared `Adrenaline`), and **1 of 3
+passives**: Reloader (−15% reload), Quickdraw (−20% ADS time), Ghost (−35% footstep noise).
+
+Abilities are **charges per round**: barrier ×2, slam ×2, adrenaline ×1, dash ×2, knife ×2,
+pod ×1, drone ×1, pulse ×2, stance ×2.
+
+Each class also picks **one of two ultimates**. The meter is per round and fills from the
+round clock (`charge_time` seconds alone) plus a bonus from damage actually applied
+(`charge_per_damage`), so a quiet round still reaches one late and a fighting round reaches
+it earlier. Casting spends the whole meter and resets with the next round.
+
+| Class | Ultimate | Effect | Charge (time / per damage) |
+|---|---|---|---|
+| Vanguard | Bulwark Protocol | three linked 8 m walls, 12 s | 140 s / 0.0011 |
+| Vanguard | Seismic Charge | 12 m shockwave, 90 damage, knockback | 120 s / 0.0015 |
+| Ranger | Breach Rush | 18 m dash into a 6 m detonation | 110 s / 0.0014 |
+| Ranger | Deadeye | 6 s: +30% damage, +0.4 headshot, no bloom | 130 s / 0.0012 |
+| Warden | Resupply Field | 8 m field, 24 s: ammo + 25 armour | 150 s / 0.0010 |
+| Warden | Recon Swarm | three scout drones, 12 s | 120 s / 0.0013 |
+| Sentinel | Oracle Sweep | reveals every enemy for 5 s | 140 s / 0.0010 |
+| Sentinel | Railshot | 90 m piercing beam, 85 damage | 110 s / 0.0016 |
+
+## Weapons
+
+| Weapon | Damage | RPM | Mag | Reload | ADS | Zoom | Falloff |
+|---|---|---|---|---|---|---|---|
+| MK4 Havoc (AR) | 30 | 440 | 30 | 2.2 s | 0.26 s | 1.5× | 15–45 m |
+| Sable-9 (SMG) | 18 | 900 | 32 | 1.9 s | 0.18 s | 1.5× | 8–25 m |
+| Breacher 12 (Shotgun) | 14×8 | 70 | 6 | 2.8 s | 0.30 s | 1.5× | 5–18 m |
+| Longline (DMR) | 45 | 260 | 12 | 2.4 s | 0.32 s | 1.5× | 25–60 m |
+| Vantage .50 (Sniper) | 95 | 55 | 5 | 3.0 s | 0.55 s | 1.5× | 60–120 m |
+| Bulwark (LMG) | 32 | 520 | 75 | 4.5 s | 0.42 s | 1.5× | 18–55 m |
+| SP-3 Sidearm | 26 | 380 | 12 | 1.6 s | 0.15 s | 1.5× | 10–30 m |
+| Arc Carbine | 24 | 700 | 40 | 2.0 s | 0.22 s | 1.5× | 12–40 m |
+
+Headshot multipliers run 1.5× (shotgun) to 2.5× (sniper). Damage falls off linearly to a
+weapon-specific floor. The AR's body TTK against 100 HP at 30 m is **0.55 s** (5 shots), and
+that number is asserted in `tests/run_tests.gd` so balance cannot drift silently.
+
+### Attachment slots
+
+`optic`, `muzzle`, `grip`, `mag`, `barrel` — 16 attachments. Modifiers apply
+multiplicatively first, then additively, then clamp. Examples: drum + extended mags stack to
+3× capacity at 1.55× reload; a suppressor costs 5% damage but raises the minimum falloff; a
+3× scope costs hip-fire accuracy.
+
+### Secondary weapons
+
+Every class carries a primary and a secondary, each with its own five attachment slots and
+its own magazine, reserve, bloom and reload — kept while holstered. `X` cycles and `1`/`2`
+select directly. A swap costs 0.35 s and cancels ADS, so it is a real decision rather than a
+free reload.
+
+## Bot design
+
+Bots are not a separate class of actor: they drive the same `Pawn` through a `BotIntent`,
+so their movement, weapon handling and damage path are identical to a human's.
+
+- **SquadDirector** (one per team) keeps a shared blackboard of contacts, team strength and
+  claims. Roles are assigned by distance to the last contact: entry, cover, flank, support.
+  Claims keep two bots from stacking the same metre of floor.
+- **Beats:** the entry pushes while cover lays down suppression; the flank takes the connector;
+  support holds the rear angle and drops a supply pod. Bots disengage below ~32% health,
+  crouch on holds, and stop pushing when outnumbered.
+- **Duels:** reaction delay 0.16–0.55 s by skill, aim error shrinks the longer a target is
+  tracked, burst windows for automatic weapons, headshots under 22 m depending on skill.
+- **One life matters to them too:** the last living bot holds cover instead of hunting.
+
+`F3` shows every bot's state, role, target and path remaining.
+
+## Progression (light RPG layer)
+
+Kills and round wins award XP; levels gate nothing in this build (all attachments are
+available), so balance testing is not blocked by unlocks. XP, K/D and saved loadouts persist
+in `user://profile.json`.

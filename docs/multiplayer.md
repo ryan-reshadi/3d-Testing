@@ -1,0 +1,84 @@
+# Multiplayer
+
+## Transport
+
+High-level Godot multiplayer over **ENet** (UDP, port `7777`). One peer hosts and acts as the
+server (peer id `1`); up to 8 peers connect. Offline play uses an `OfflineMultiplayerPeer`,
+which reports itself as the server, so the same code path runs in both cases.
+
+All RPCs live in **one script** (`core/net.gd`), because Godot checksums `@rpc` method names
+per script: keeping them in one place makes a checksum mismatch between builds impossible to
+introduce by accident.
+
+## Trust model
+
+| System | Authority |
+|---|---|
+| Match phase, round timer, scores | Server only |
+| Damage, kills, ability AoE, marks | Server only |
+| Pawn movement | Client simulates its own pawn; server sanity-checks |
+| Ability *effects* (barrier, drone, pod) | Local; their damage goes through the server |
+| Bot AI | Server only |
+
+Server checks on incoming fire: sender owns the pawn, the shot origin is within 3 m of that
+pawn's eye, and the raycast is done server-side from the supplied direction. Ability AoE is
+rejected if the centre is more than 12 m from the caster. There is **no lag compensation,
+rewind or movement prediction reconciliation** — this is a LAN-first implementation, which is
+stated plainly rather than implied.
+
+## What actually syncs
+
+- **Match state** (phase, clock, scores, roster) — server → clients, on change and every 0.5 s.
+- **Pawn spawns** — a payload per round with slot, team, peer id, name, loadout, position, yaw.
+- **Pawn transforms** — each controlling peer sends position/yaw/pitch at 20 Hz; the server
+  relays to the other peers; remote pawns interpolate at `delta * 14`.
+- **Damage** — server → all, so the victim's own health bar updates before the kill arrives.
+- **Kills and reveals** — server → all.
+
+## Joining, leaving, backfill
+
+- Joining during `LOADOUT` claims a bot slot immediately.
+- Joining mid-round reserves the slot and spectates; the pawn appears next round.
+- Disconnecting mid-round hands that exact pawn to a bot instantly, keeping position and
+  health. No pawn is despawned and no round is rewound.
+- Empty slots are always filled by bots, offline and online.
+
+## Running a match
+
+Host: menu → **HOST MATCH (LAN)**. The console prints `Hosting on port 7787`-style status in
+the menu.
+
+Client: menu → enter the host's LAN address → **JOIN**.
+
+Windows Firewall will ask to allow the host process on first listen; allow it on private
+networks. Both peers must run the same project build (same scripts, same `@rpc` set).
+
+## Testing it
+
+```bash
+bash tests/net_smoke.sh
+```
+
+Runs a headless server and a headless client in separate processes. Stage one asserts the
+handshake: the server sees a remote human slot and the client receives the full 8-slot roster.
+Stage two starts a round and asserts the client receives eight spawned pawns and controls a
+live pawn of its own (phase `LIVE`, HP 100, correct team), then lets the round run so any
+per-frame sync error lands in the log. Any engine error in either log fails the run.
+
+## Cross-device play
+
+Play from another device requires a **build** on that device:
+
+1. Install export templates once (Editor → Manage Export Templates, ~1 GB).
+2. Add an export preset for Windows/Linux and export.
+3. Copy the build to the other machine, run it, join the host by IP.
+
+A Web export would remove the install step — any laptop with a browser could join — but
+Forward+ cannot export to web: it needs a **Compatibility** renderer preset, COOP/COEP headers
+on the static host, and a plain static file host (Freebuff Sites cannot serve a Godot binary).
+
+## Compatible with
+
+Godot 4.7.2 (the project's `config/features` pin). ENet high-level multiplayer has been
+stable across 4.x, but `@rpc` checksums are per-script, so always ship both peers from the same
+commit.
