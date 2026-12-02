@@ -1,0 +1,585 @@
+class_name Pawn
+extends CharacterBody3D
+## The single pawn used by humans and bots alike. What differs is the IntentSource
+## attached to it. Movement, camera, weapon handling and damage are identical, so a
+## disconnected human can hand their pawn to a bot without a special case.
+
+signal died(pawn: Pawn, killer: Pawn, cause: String)
+
+const WALK_SPEED := 5.5
+const SPRINT_SPEED := 7.2
+const CROUCH_SPEED := 2.6
+const ADS_MULT := 0.55
+const SLIDE_SPEED := 10.5
+const SLIDE_DURATION := 0.55
+const SLIDE_COOLDOWN := 0.8
+const JUMP_VELOCITY := 5.2
+const GRAVITY := 22.0
+const ACCEL_GROUND := 58.0
+const ACCEL_AIR := 14.0
+const STAND_HEIGHT := 1.8
+const CROUCH_HEIGHT := 1.2
+const CAPSULE_RADIUS := 0.4
+const EYE_STAND := 1.62
+const EYE_CROUCH := 1.02
+const VOID_Y := -8.0
+const SWAP_TIME := 0.35
+
+var slot: int = 0
+var team: int = 0
+var peer_id: int = 1
+var is_bot: bool = false
+var is_local: bool = false
+var display_name: String = "Operator"
+
+var loadout: Loadout
+var class_def: ClassDef
+var stats_primary: ComputedStats
+var stats_secondary: ComputedStats
+var stats: ComputedStats          ## the active weapon's stats (movement, damage, sound)
+var intent: IntentSource
+var health: Health
+var weapons: Array = []           ## [primary Weapon, secondary Weapon]
+var weapon: Weapon                ## the active Weapon node
+var active_weapon_index: int = 0
+var swap_lock: float = 0.0
+var viewmodels: Array = []        ## local only, one per weapon
+var abilities: Abilities
+var ultimate: Ultimate
+var model: PawnModel
+var head: Node3D
+var camera: PawnCamera
+var viewmodel: Viewmodel          ## the active viewmodel
+
+var yaw: float = 0.0
+var pitch: float = 0.0
+var is_alive: bool = true
+var crouch_frac: float = 0.0
+var sprinting: bool = false
+var slide_timer: float = 0.0
+var slide_cooldown: float = 0.0
+var slide_dir := Vector3.ZERO
+var stance_until: float = 0.0
+var marked_until: float = 0.0
+var revealed_until: float = 0.0
+
+var kills: int = 0
+var deaths: int = 0
+var damage_dealt: float = 0.0
+
+var _shape: CapsuleShape3D
+var _collider: CollisionShape3D
+var _jump_down: bool = false
+var _slide_down: bool = false
+var _recoil_recover := Vector2.ZERO
+var _step_accum: float = 0.0
+var _was_on_floor: bool = true
+var _fall_speed: float = 0.0
+var _current_speed: float = 0.0
+
+## Debug/overlay hook set by the bot brain.
+var aim_debug: Pawn = null
+## Replication target for pawns simulated by another peer.
+var net_target := Vector3.ZERO
+var net_target_yaw: float = 0.0
+var net_target_pitch: float = 0.0
+var net_has_target: bool = false
+
+
+func configure(p: Dictionary) -> void:
+	slot = int(p.get("slot", 0))
+	team = int(p.get("team", 0))
+	peer_id = int(p.get("peer_id", 1))
+	is_bot = bool(p.get("is_bot", true))
+	display_name = str(p.get("display_name", "Operator"))
+	loadout = p.get("loadout", Db.default_loadout("ranger"))
+	intent = p.get("intent", null)
+
+
+func is_controlled_here() -> bool:
+	if is_bot:
+		return multiplayer.is_server()
+	return is_local
+
+
+func _ready() -> void:
+	set_multiplayer_authority(peer_id)
+	name = "pawn_%d" % slot
+	if loadout == null:
+		loadout = Db.default_loadout("ranger")
+	class_def = Db.classes.get(loadout.class_id, null)
+	if class_def == null and not Db.class_order.is_empty():
+		class_def = Db.classes[Db.class_order[0]]
+	stats_primary = loadout.computed(false)
+	stats_secondary = loadout.computed(true)
+	if stats_primary == null:
+		stats_primary = ComputedStats.build(Db.weapons[Db.weapon_order[0]], [], "reloader")
+	if stats_secondary == null:
+		stats_secondary = stats_primary
+	stats = stats_primary
+
+	_build_body()
+
+	health = Health.new()
+	health.name = "Health"
+	add_child(health)
+	health.setup(float(class_def.armor))
+	health.died.connect(_on_health_died)
+
+	model = PawnModel.new()
+	model.name = "Model"
+	add_child(model)
+	model.build(class_def, Game.team_color(team), loadout, display_name)
+
+	head = Node3D.new()
+	head.name = "Head"
+	head.position = Vector3(0, EYE_STAND, 0)
+	add_child(head)
+
+	camera = PawnCamera.new()
+	camera.name = "Camera"
+	camera.pawn = self
+	head.add_child(camera)
+	camera.current = false
+
+	is_local = not is_bot and peer_id == multiplayer.get_unique_id()
+
+	if is_local:
+		# Both viewmodels exist from the start: a swap only toggles visibility, so it
+		# cannot hitch on building a new gun in the middle of a fight.
+		for i in 2:
+			var vm := Viewmodel.new()
+			vm.name = "Viewmodel%d" % i
+			camera.add_child(vm)
+			vm.build(self, stats_primary if i == 0 else stats_secondary)
+			vm.visible = i == 0
+			viewmodels.append(vm)
+		viewmodel = viewmodels[0]
+
+	for i in 2:
+		var w := Weapon.new()
+		w.name = "Weapon%d" % i
+		add_child(w)
+		w.setup(self, stats_primary if i == 0 else stats_secondary)
+		weapons.append(w)
+	weapon = weapons[0]
+
+	abilities = Abilities.new()
+	abilities.name = "Abilities"
+	add_child(abilities)
+	abilities.setup(self)
+
+	ultimate = Ultimate.new()
+	ultimate.name = "Ultimate"
+	add_child(ultimate)
+	ultimate.setup(self)
+
+	model.set_name_tag_visible(not is_local)
+
+
+func _build_body() -> void:
+	collision_layer = Kit.PAWN_LAYER
+	collision_mask = Kit.MOVE_MASK
+	floor_snap_length = 0.4
+	floor_max_angle = deg_to_rad(50.0)
+	_shape = CapsuleShape3D.new()
+	_shape.radius = CAPSULE_RADIUS
+	_shape.height = STAND_HEIGHT
+	_collider = CollisionShape3D.new()
+	_collider.name = "Collider"
+	_collider.shape = _shape
+	_collider.position = Vector3(0, STAND_HEIGHT * 0.5, 0)
+	add_child(_collider)
+
+
+func apply_net_state(pos: Vector3, yaw_in: float, pitch_in: float) -> void:
+	net_target = pos
+	net_target_yaw = yaw_in
+	net_target_pitch = pitch_in
+	net_has_target = true
+
+
+func _process(delta: float) -> void:
+	if is_controlled_here() or not net_has_target:
+		return
+	var k := clampf(delta * 14.0, 0.0, 1.0)
+	global_position = global_position.lerp(net_target, k)
+	yaw = lerp_angle(yaw, net_target_yaw, k)
+	rotation.y = yaw
+	if head != null:
+		head.rotation.x = lerpf(head.rotation.x, net_target_pitch, k)
+	if model != null:
+		model.set_aim_pitch(net_target_pitch)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_local or not is_alive:
+		return
+	if event is InputEventMouseMotion and Settings.is_mouse_captured():
+		var motion := event as InputEventMouseMotion
+		# `relative` is in canvas units, so it scales inversely with the window's
+		# stretch transform: the same physical hand movement would turn faster in
+		# a small window than in a large one. `screen_relative` is DPI-scaled screen
+		# pixels, which keeps sensitivity constant across window sizes and displays.
+		var look: Vector2 = motion.screen_relative
+		if look == Vector2.ZERO:
+			look = motion.relative
+		if intent is HumanIntent:
+			(intent as HumanIntent).feed_mouse(look)
+		if viewmodel != null:
+			viewmodel.add_look(look)
+
+
+func _physics_process(delta: float) -> void:
+	if not is_alive:
+		return
+	if not is_controlled_here():
+		return
+	if intent != null:
+		intent.update(delta)
+	else:
+		intent = IntentSource.new()
+
+	swap_lock = maxf(0.0, swap_lock - delta)
+	_apply_look(delta)
+	_apply_movement(delta)
+	_update_pose(delta)
+	_handle_round_gates()
+	_recover_recoil(delta)
+
+	if global_position.y < VOID_Y:
+		die(null, "void")
+
+
+func _apply_look(delta: float) -> void:
+	if intent.absolute_aim:
+		var k := clampf(delta * maxf(0.5, intent.aim_speed), 0.0, 1.0)
+		yaw = lerp_angle(yaw, intent.aim_yaw, k)
+		pitch = lerpf(pitch, intent.aim_pitch, k)
+	else:
+		var fov_scale := 1.0
+		if camera != null and camera.fov > 1.0:
+			fov_scale = camera.fov / maxf(1.0, Settings.fov_base)
+		var sens := Settings.sensitivity * fov_scale
+		yaw -= intent.look_delta.x * sens
+		var dy := intent.look_delta.y * sens
+		if Settings.invert_y:
+			pitch += dy
+		else:
+			pitch -= dy
+		pitch = clampf(pitch, -1.45, 1.45)
+	rotation.y = yaw
+	if head != null:
+		head.rotation.x = pitch
+
+
+func _apply_movement(delta: float) -> void:
+	var frozen := Game.is_frozen()
+	var move_input: Vector2 = Vector2.ZERO if frozen else intent.move_dir
+	var wish := Vector3(move_input.x, 0.0, move_input.y).rotated(Vector3.UP, yaw)
+	if wish.length() > 1.0:
+		wish = wish.normalized()
+
+	var want_crouch := (intent.wish_crouch and not frozen) or is_sliding()
+	var ads := ads_frac()
+	sprinting = (intent.wish_sprint and move_input.y < -0.1 and not want_crouch and ads < 0.4
+		and is_on_floor() and not is_sliding() and not frozen)
+
+	if not frozen and intent.wish_slide and not _slide_down and is_on_floor() and slide_cooldown <= 0.0:
+		var hs := Vector2(velocity.x, velocity.z).length()
+		if hs > 4.0 or sprinting:
+			_start_slide()
+	_slide_down = intent.wish_slide
+
+	if slide_timer > 0.0:
+		slide_timer = maxf(0.0, slide_timer - delta)
+		var t := clampf(1.0 - slide_timer / SLIDE_DURATION, 0.0, 1.0)
+		var spd := lerpf(SLIDE_SPEED, CROUCH_SPEED, t)
+		velocity.x = slide_dir.x * spd
+		velocity.z = slide_dir.z * spd
+	else:
+		var target := WALK_SPEED * class_def.speed_mult * stats.move_mult
+		if sprinting:
+			target = SPRINT_SPEED * class_def.speed_mult * stats.move_mult
+		elif want_crouch:
+			target = CROUCH_SPEED * class_def.speed_mult * stats.move_mult
+		if ads > 0.2:
+			target *= ADS_MULT
+		var accel := ACCEL_GROUND if is_on_floor() else ACCEL_AIR
+		var horiz := Vector3(velocity.x, 0.0, velocity.z)
+		horiz = horiz.move_toward(wish * target, accel * delta)
+		velocity.x = horiz.x
+		velocity.z = horiz.z
+	slide_cooldown = maxf(0.0, slide_cooldown - delta)
+
+	if not frozen and intent.wish_jump and not _jump_down and is_on_floor() and not want_crouch:
+		velocity.y = JUMP_VELOCITY
+		if slide_timer > 0.0:
+			slide_timer = 0.0
+	_jump_down = intent.wish_jump
+
+	if not is_on_floor():
+		velocity.y -= GRAVITY * delta
+		_fall_speed = maxf(_fall_speed, -velocity.y)
+
+	move_and_slide()
+
+	if is_on_floor() and not _was_on_floor:
+		if _fall_speed > 5.0 and camera != null:
+			camera.add_trauma(clampf(_fall_speed * 0.02, 0.0, 0.3))
+		if _fall_speed > 3.5:
+			Audio.play_3d("land", global_position, -10.0)
+		_fall_speed = 0.0
+	_was_on_floor = is_on_floor()
+
+	_current_speed = Vector2(velocity.x, velocity.z).length()
+	if is_on_floor() and _current_speed > 0.6 and slide_timer <= 0.0:
+		_step_accum += _current_speed * delta
+		var stride := 2.4 if sprinting else 3.2
+		if _step_accum >= stride:
+			_step_accum = 0.0
+			_play_footstep()
+
+
+func _start_slide() -> void:
+	slide_timer = SLIDE_DURATION
+	slide_cooldown = SLIDE_DURATION + SLIDE_COOLDOWN
+	slide_dir = Vector3(velocity.x, 0.0, velocity.z).normalized()
+	if slide_dir.length() < 0.1:
+		slide_dir = -global_transform.basis.z
+	velocity.x = slide_dir.x * SLIDE_SPEED
+	velocity.z = slide_dir.z * SLIDE_SPEED
+	Audio.play_3d("slide", global_position, -8.0)
+
+
+func _update_pose(delta: float) -> void:
+	var want := 1.0 if (intent.wish_crouch or is_sliding()) else 0.0
+	crouch_frac = move_toward(crouch_frac, want, delta * 6.0)
+	if _shape != null:
+		_shape.height = lerpf(STAND_HEIGHT, CROUCH_HEIGHT, crouch_frac)
+	if _collider != null:
+		_collider.position.y = _shape.height * 0.5
+	if head != null:
+		head.position.y = lerpf(EYE_STAND, EYE_CROUCH, crouch_frac)
+	if model != null:
+		model.set_crouch(crouch_frac)
+		model.set_aim_pitch(pitch)
+
+
+func _handle_round_gates() -> void:
+	if Game.is_frozen():
+		return
+	if intent.wish_ability >= 0:
+		if abilities != null:
+			abilities.use(intent.wish_ability)
+		intent.wish_ability = -1
+	if intent.wish_weapon >= 0:
+		var index := int(intent.wish_weapon)
+		if index == IntentSource.WEAPON_SWAP:
+			index = 1 - active_weapon_index
+		if equip(index) and Net.online and not multiplayer.is_server():
+			Net.send_weapon(slot, index)
+		intent.wish_weapon = -1
+	if intent.wish_ultimate:
+		if ultimate != null:
+			ultimate.request()
+		intent.wish_ultimate = false
+
+
+func _recover_recoil(delta: float) -> void:
+	if _recoil_recover.length() <= 0.01:
+		return
+	var step := _recoil_recover * minf(1.0, delta * 4.0)
+	pitch = clampf(pitch - deg_to_rad(step.x), -1.45, 1.45)
+	yaw -= deg_to_rad(step.y)
+	_recoil_recover -= step
+
+
+## Swaps the active weapon. Ammo, bloom and reload state belong to each Weapon, so
+## holstering never refills or resets the gun you will come back to.
+func equip(index: int) -> bool:
+	if index < 0 or index >= weapons.size() or index == active_weapon_index:
+		return false
+	if not is_alive or Game.is_frozen():
+		return false
+	active_weapon_index = index
+	stats = stats_primary if index == 0 else stats_secondary
+	weapon = weapons[index]
+	if weapon != null:
+		weapon.ads_frac = 0.0
+	swap_lock = SWAP_TIME
+	for i in viewmodels.size():
+		(viewmodels[i] as Node3D).visible = i == index
+	if index < viewmodels.size():
+		viewmodel = viewmodels[index]
+	if model != null:
+		model.set_weapon(stats)
+	Events.weapon_swapped.emit(self, index)
+	return true
+
+
+func _play_footstep() -> void:
+	var radius := 8.0
+	if crouch_frac > 0.5:
+		radius = 3.0
+	elif sprinting:
+		radius = 12.0
+	if loadout != null and loadout.passive == "ghost":
+		radius *= 0.65
+	Game.report_noise(global_position, radius, self)
+	Audio.play_3d("footstep", global_position, -18.0 if crouch_frac > 0.5 else -13.0, randf_range(0.9, 1.1))
+
+
+# --- public interface used by weapons, abilities, AI and UI -------------------
+
+func ads_frac() -> float:
+	if weapon == null:
+		return 0.0
+	return weapon.ads_frac
+
+
+func is_sliding() -> bool:
+	return slide_timer > 0.0
+
+
+func is_sprinting() -> bool:
+	return sprinting
+
+
+func is_crouching() -> bool:
+	return crouch_frac > 0.5
+
+
+func lateral_input() -> float:
+	return intent.move_dir.x if intent != null else 0.0
+
+
+func can_aim() -> bool:
+	return is_alive and not is_sliding()
+
+
+func stance_active() -> bool:
+	return abilities != null and abilities.stance_active()
+
+
+func get_eye_position() -> Vector3:
+	if head != null:
+		return head.global_position
+	return global_position + Vector3.UP * EYE_STAND
+
+
+func get_head_position() -> Vector3:
+	if head != null:
+		return head.global_position
+	return global_position + Vector3.UP * EYE_STAND
+
+
+func get_chest_position() -> Vector3:
+	return global_position + Vector3.UP * (1.2 * lerpf(1.0, 0.72, crouch_frac))
+
+
+func get_aim_direction() -> Vector3:
+	if is_local and camera != null and camera.is_inside_tree():
+		return -camera.global_transform.basis.z.normalized()
+	if head != null:
+		return -head.global_transform.basis.z.normalized()
+	return -global_transform.basis.z.normalized()
+
+
+func get_camera() -> Camera3D:
+	return camera
+
+
+func apply_recoil(vertical_deg: float, horizontal_deg: float) -> void:
+	pitch = clampf(pitch + deg_to_rad(vertical_deg), -1.45, 1.45)
+	yaw += deg_to_rad(horizontal_deg)
+	_recoil_recover += Vector2(vertical_deg, horizontal_deg)
+	if camera != null:
+		camera.add_kick(clampf(vertical_deg * 0.08, 0.0, 0.6))
+
+
+func on_fired() -> void:
+	Game.report_noise(global_position, 26.0, self)
+	if viewmodel != null:
+		viewmodel.trigger_fire()
+	Audio.play_3d(stats.fire_sound, get_eye_position(), -2.0, randf_range(0.95, 1.06))
+	if model != null:
+		model.flash_team_color()
+
+
+func refill_ammo() -> void:
+	for w in weapons:
+		if w != null:
+			w.refill()
+
+
+func take_damage(amount: float, source: Pawn, headshot: bool = false, _hit_pos: Vector3 = Vector3.ZERO) -> void:
+	if not is_alive:
+		return
+	var applied := health.apply_damage(amount, source, headshot)
+	if applied <= 0.0:
+		return
+	if source != null and source != self:
+		source.damage_dealt += applied
+		if source.ultimate != null:
+			source.ultimate.add_damage(applied)
+	if camera != null and is_local:
+		camera.add_trauma(0.28 if headshot else 0.16)
+	Events.pawn_damaged.emit(self, applied, headshot)
+
+
+func _on_health_died(killer: Node) -> void:
+	die(killer as Pawn, "shot")
+
+
+func die(killer: Pawn, cause: String = "shot") -> void:
+	if not is_alive:
+		return
+	is_alive = false
+	deaths += 1
+	if camera != null:
+		camera.current = false
+	if viewmodel != null:
+		viewmodel.visible = false
+	if model != null:
+		model.set_dead()
+	for w in weapons:
+		if w != null:
+			w.set_process(false)
+	if abilities != null:
+		abilities.set_process(false)
+	if ultimate != null:
+		ultimate.set_process(false)
+	collision_layer = 0
+	collision_mask = Kit.WORLD_LAYER
+	velocity = Vector3.ZERO
+	if health != null and health.is_alive():
+		health.kill(killer)
+	if killer != null and killer != self:
+		killer.kills += 1
+	died.emit(self, killer, cause)
+	Events.pawn_died.emit(self, killer)
+	Game.on_pawn_died(self, killer, cause)
+
+
+func set_camera_active(active: bool) -> void:
+	if camera == null:
+		return
+	var first_person := active and is_alive
+	camera.current = first_person
+	for i in viewmodels.size():
+		(viewmodels[i] as Node3D).visible = first_person and i == active_weapon_index
+	if model != null:
+		# Otherwise the owner sees the inside of their own helmet and chest, which
+		# floods the screen with the visor's emissive material.
+		model.visible = not first_person
+
+
+func is_revealed_to(viewer_team: int) -> bool:
+	if team == viewer_team:
+		return false
+	return Time.get_ticks_msec() / 1000.0 < revealed_until
+
+
+func is_marked() -> bool:
+	return Time.get_ticks_msec() / 1000.0 < marked_until
