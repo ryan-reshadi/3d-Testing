@@ -1,0 +1,107 @@
+[gd_resource type="Resource" load_steps=12 format=3]
+
+[ext_resource type="Script" path="res://core/resources/resource_collection.gd" id="1_col"]
+[ext_resource type="Script" path="res://core/resources/gadget_def.gd" id="2_gd"]
+
+[sub_resource type="Resource" id="g_barrier"]
+script = ExtResource("2_gd")
+id = "barrier"
+display_name = "Contact Barrier"
+kind = "barrier"
+charges = 2
+radius = 2.4
+duration = 12.0
+power = 400.0
+description = "Deploys a hard-light wall. Blocks sightlines and bullets."
+
+[sub_resource type="Resource" id="g_slam"]
+script = ExtResource("2_gd")
+id = "slam"
+display_name = "Shock Slam"
+kind = "slam"
+charges = 2
+radius = 5.5
+duration = 0.4
+power = 45.0
+description = "Ground slam. Damages and shoves everyone in the radius."
+
+[sub_resource type="Resource" id="g_adrenaline"]
+script = ExtResource("2_gd")
+id = "adrenaline"
+display_name = "Adrenaline"
+kind = "adrenaline"
+charges = 1
+radius = 0.0
+duration = 8.0
+power = 30.0
+description = "Temporary armour that decays. One charge, one all-in."
+
+[sub_resource type="Resource" id="g_dash"]
+script = ExtResource("2_gd")
+id = "dash"
+display_name = "Combat Dash"
+kind = "dash"
+charges = 2
+radius = 0.0
+duration = 0.18
+power = 14.0
+description = "Burst of speed in your movement direction."
+
+[sub_resource type="Resource" id="g_knife"]
+script = ExtResource("2_gd")
+id = "knife"
+display_name = "Marking Knife"
+kind = "knife"
+charges = 2
+radius = 25.0
+duration = 5.0
+power = 35.0
+description = "Throws a blade that damages and marks the target for the squad."
+
+[sub_resource type="Resource" id="g_pod"]
+script = ExtResource("2_gd")
+id = "pod"
+display_name = "Supply Pod"
+kind = "pod"
+charges = 2
+radius = 4.0
+duration = 20.0
+power = 25.0
+description = "Allies nearby refill ammo and gain up to 25 bonus armour."
+
+[sub_resource type="Resource" id="g_drone"]
+script = ExtResource("2_gd")
+id = "drone"
+display_name = "Scout Drone"
+kind = "drone"
+charges = 2
+radius = 14.0
+duration = 10.0
+power = 1.0
+description = "Orbits you and pings every enemy it sees."
+
+[sub_resource type="Resource" id="g_pulse"]
+script = ExtResource("2_gd")
+id = "pulse"
+display_name = "Recon Pulse"
+kind = "pulse"
+charges = 2
+radius = 16.0
+duration = 3.0
+power = 1.0
+description = "Reveals nearby enemies to the whole team, through walls."
+
+[sub_resource type="Resource" id="g_stance"]
+script = ExtResource("2_gd")
+id = "stance"
+display_name = "Marksman Stance"
+kind = "stance"
+charges = 2
+radius = 0.0
+duration = 4.0
+power = 1.0
+description = "Steadies the rifle: no sway, no bloom growth."
+
+[resource]
+script = ExtResource("1_col")
+items = [SubResource("g_barrier"), SubResource("g_slam"), SubResource("g_adrenaline"), SubResource("g_dash"), SubResource("g_knife"), SubResource("g_pod"), SubResource("g_drone"), SubResource("g_pulse"), SubResource("g_stance")]

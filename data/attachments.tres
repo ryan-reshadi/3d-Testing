@@ -1,0 +1,148 @@
+[gd_resource type="Resource" load_steps=19 format=3]
+
+[ext_resource type="Script" path="res://core/resources/resource_collection.gd" id="1_col"]
+[ext_resource type="Script" path="res://core/resources/attachment_def.gd" id="2_at"]
+
+[sub_resource type="Resource" id="a_iron"]
+script = ExtResource("2_at")
+id = "optic_iron"
+display_name = "Iron Sights"
+slot = "optic"
+zoom = 1.5
+mult = { "ads_time": 0.95 }
+description = "Baseline sights. Fastest to bring up."
+
+[sub_resource type="Resource" id="a_holo"]
+script = ExtResource("2_at")
+id = "optic_holo"
+display_name = "Holo Sight"
+slot = "optic"
+zoom = 2.0
+mult = { "ads_time": 1.05 }
+description = "Open reticle, 2x magnification."
+
+[sub_resource type="Resource" id="a_scope"]
+script = ExtResource("2_at")
+id = "optic_scope"
+display_name = "3x Scope"
+slot = "optic"
+zoom = 3.0
+mult = { "ads_time": 1.15 }
+add = { "hip_spread": 0.4 }
+description = "Mid-range optic. Hip fire suffers."
+
+[sub_resource type="Resource" id="a_long"]
+script = ExtResource("2_at")
+id = "optic_long"
+display_name = "4x Marksman"
+slot = "optic"
+zoom = 4.0
+mult = { "ads_time": 1.25 }
+add = { "hip_spread": 0.8 }
+description = "Long-range optic for lane control."
+
+[sub_resource type="Resource" id="a_comp"]
+script = ExtResource("2_at")
+id = "muzzle_comp"
+display_name = "Compensator"
+slot = "muzzle"
+mult = { "recoil_vertical": 0.82 }
+add = { "hip_spread": 0.15 }
+description = "Vertical recoil down, bloom up."
+
+[sub_resource type="Resource" id="a_supp"]
+script = ExtResource("2_at")
+id = "muzzle_suppressor"
+display_name = "Suppressor"
+slot = "muzzle"
+mult = { "damage": 0.95, "recoil_vertical": 0.9 }
+add = { "falloff_min": 0.05 }
+description = "Muffled report. Bots hear you from further away without it."
+
+[sub_resource type="Resource" id="a_brake"]
+script = ExtResource("2_at")
+id = "muzzle_brake"
+display_name = "Muzzle Brake"
+slot = "muzzle"
+mult = { "recoil_horizontal": 0.7 }
+add = { "ads_time": 0.02 }
+description = "Kills side-to-side kick."
+
+[sub_resource type="Resource" id="a_angled"]
+script = ExtResource("2_at")
+id = "grip_angled"
+display_name = "Angled Grip"
+slot = "grip"
+mult = { "ads_time": 0.9 }
+add = { "hip_spread": 0.1 }
+description = "Faster aim-down-sights."
+
+[sub_resource type="Resource" id="a_vert"]
+script = ExtResource("2_at")
+id = "grip_vertical"
+display_name = "Vertical Grip"
+slot = "grip"
+mult = { "recoil_vertical": 0.85 }
+description = "Steadier sustained fire."
+
+[sub_resource type="Resource" id="a_laser"]
+script = ExtResource("2_at")
+id = "grip_laser"
+display_name = "Laser Grip"
+slot = "grip"
+mult = { "hip_spread": 0.7, "move_mult": 0.98 }
+description = "Tight hip fire, slightly heavier."
+
+[sub_resource type="Resource" id="a_ext"]
+script = ExtResource("2_at")
+id = "mag_extended"
+display_name = "Extended Mag"
+slot = "mag"
+mult = { "mag_size": 1.5, "reload_time": 1.15 }
+description = "Half again the rounds."
+
+[sub_resource type="Resource" id="a_quick"]
+script = ExtResource("2_at")
+id = "mag_quick"
+display_name = "Quick Mag"
+slot = "mag"
+mult = { "reload_time": 0.75, "mag_size": 0.8 }
+description = "Faster reload, smaller capacity."
+
+[sub_resource type="Resource" id="a_drum"]
+script = ExtResource("2_at")
+id = "mag_drum"
+display_name = "Drum Mag"
+slot = "mag"
+mult = { "mag_size": 2.0, "reload_time": 1.35, "move_mult": 0.95 }
+description = "Double capacity, slow reload."
+
+[sub_resource type="Resource" id="a_longb"]
+script = ExtResource("2_at")
+id = "barrel_long"
+display_name = "Long Barrel"
+slot = "barrel"
+mult = { "move_mult": 0.97 }
+add = { "falloff_start": 8.0, "falloff_end": 15.0, "ads_time": 0.05 }
+description = "Holds damage further out."
+
+[sub_resource type="Resource" id="a_shortb"]
+script = ExtResource("2_at")
+id = "barrel_short"
+display_name = "Short Barrel"
+slot = "barrel"
+mult = { "recoil_vertical": 1.1 }
+add = { "falloff_start": -5.0, "ads_time": -0.05, "hip_spread": -0.2 }
+description = "Snappier in tight rooms."
+
+[sub_resource type="Resource" id="a_heavyb"]
+script = ExtResource("2_at")
+id = "barrel_heavy"
+display_name = "Heavy Barrel"
+slot = "barrel"
+mult = { "damage": 1.08, "recoil_vertical": 1.15, "move_mult": 0.95 }
+description = "Harder hitting, harder to hold."
+
+[resource]
+script = ExtResource("1_col")
+items = [SubResource("a_iron"), SubResource("a_holo"), SubResource("a_scope"), SubResource("a_long"), SubResource("a_comp"), SubResource("a_supp"), SubResource("a_brake"), SubResource("a_angled"), SubResource("a_vert"), SubResource("a_laser"), SubResource("a_ext"), SubResource("a_quick"), SubResource("a_drum"), SubResource("a_longb"), SubResource("a_shortb"), SubResource("a_heavyb")]

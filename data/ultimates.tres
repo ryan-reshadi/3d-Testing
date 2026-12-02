@@ -1,0 +1,122 @@
+[gd_resource type="Resource" load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://core/resources/resource_collection.gd" id="1_col"]
+[ext_resource type="Script" path="res://core/resources/ultimate_def.gd" id="2_ult"]
+
+[sub_resource type="Resource" id="u_bulwark"]
+script = ExtResource("2_ult")
+id = "ult_bulwark"
+display_name = "Bulwark Protocol"
+class_id = "vanguard"
+description = "Three linked hard-light walls hold a lane for the squad."
+kind = "bastion"
+charge_time = 140.0
+charge_per_damage = 0.0011
+duration = 12.0
+radius = 8.0
+power = 600.0
+color = Color(1, 0.55, 0.1, 1)
+
+[sub_resource type="Resource" id="u_quake"]
+script = ExtResource("2_ult")
+id = "ult_quake"
+display_name = "Seismic Charge"
+class_id = "vanguard"
+description = "A ground shockwave that damages and throws everyone in range."
+kind = "quake"
+charge_time = 120.0
+charge_per_damage = 0.0015
+duration = 0.4
+radius = 12.0
+power = 90.0
+color = Color(1, 0.6, 0.2, 1)
+
+[sub_resource type="Resource" id="u_rush"]
+script = ExtResource("2_ult")
+id = "ult_rush"
+display_name = "Breach Rush"
+class_id = "ranger"
+description = "A long dash that detonates on arrival, breaking a held angle."
+kind = "rush"
+charge_time = 110.0
+charge_per_damage = 0.0014
+duration = 0.2
+radius = 6.0
+power = 50.0
+speed = 22.0
+color = Color(0.2, 1, 0.65, 1)
+
+[sub_resource type="Resource" id="u_deadeye"]
+script = ExtResource("2_ult")
+id = "ult_deadeye"
+display_name = "Deadeye"
+class_id = "ranger"
+description = "Six seconds of harder hits, better headshots and no bloom."
+kind = "deadeye"
+charge_time = 130.0
+charge_per_damage = 0.0012
+duration = 6.0
+power = 0.3
+bonus = 0.4
+color = Color(0.35, 0.85, 0.55, 1)
+
+[sub_resource type="Resource" id="u_resupply"]
+script = ExtResource("2_ult")
+id = "ult_resupply"
+display_name = "Resupply Field"
+class_id = "warden"
+description = "A large field that refills ammo and keeps armour topped up."
+kind = "resupply"
+charge_time = 150.0
+charge_per_damage = 0.001
+duration = 24.0
+radius = 8.0
+power = 25.0
+color = Color(0.35, 0.7, 1, 1)
+
+[sub_resource type="Resource" id="u_swarm"]
+script = ExtResource("2_ult")
+id = "ult_swarm"
+display_name = "Recon Swarm"
+class_id = "warden"
+description = "Three drones orbit you and paint every enemy they see."
+kind = "swarm"
+charge_time = 120.0
+charge_per_damage = 0.0013
+duration = 12.0
+radius = 14.0
+power = 1.0
+color = Color(0.2, 0.85, 1, 1)
+
+[sub_resource type="Resource" id="u_oracle"]
+script = ExtResource("2_ult")
+id = "ult_oracle"
+display_name = "Oracle Sweep"
+class_id = "sentinel"
+description = "Reveals every living enemy to the whole team, through walls."
+kind = "oracle"
+charge_time = 140.0
+charge_per_damage = 0.001
+duration = 5.0
+radius = 0.0
+power = 1.0
+color = Color(1, 0.35, 0.9, 1)
+
+[sub_resource type="Resource" id="u_rail"]
+script = ExtResource("2_ult")
+id = "ult_rail"
+display_name = "Railshot"
+class_id = "sentinel"
+description = "A piercing beam that punches through everyone in a line."
+kind = "rail"
+charge_time = 110.0
+charge_per_damage = 0.0016
+duration = 0.0
+radius = 0.0
+power = 85.0
+reach = 90.0
+color = Color(0.85, 0.45, 0.9, 1)
+
+[resource]
+script = ExtResource("1_col")
+items = [SubResource("u_bulwark"), SubResource("u_quake"), SubResource("u_rush"), SubResource("u_deadeye"), SubResource("u_resupply"), SubResource("u_swarm"), SubResource("u_oracle"), SubResource("u_rail")]

@@ -1,0 +1,21 @@
+[gd_resource type="Resource" load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://core/resources/resource_collection.gd" id="1_col"]
+[ext_resource type="Script" path="res://core/resources/game_mode_def.gd" id="2_md"]
+
+[sub_resource type="Resource" id="m_elim"]
+script = ExtResource("2_md")
+id = "elimination"
+display_name = "Last Team Standing"
+rounds_to_win = 4
+max_rounds = 7
+round_time = 150.0
+freeze_time = 3.0
+round_end_time = 4.0
+team_size = 4
+bot_fill = true
+description = "One life per round. Wipe the other team or hold the clock."
+
+[resource]
+script = ExtResource("1_col")
+items = [SubResource("m_elim")]
