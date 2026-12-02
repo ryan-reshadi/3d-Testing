@@ -1,0 +1,314 @@
+extends Node
+## Transport + the only RPC surface in the project.
+## Keeping every @rpc in one script means Godot's RPC checksum can never diverge
+## between builds, and the trust model is auditable in one place.
+##
+## Trust model (documented in docs/multiplayer.md):
+##   - match flow, damage, kills and ability AoE: server authoritative
+##   - each client simulates its own pawn and reports state; server sanity-checks
+##   - ability *effects* cast locally, but their damage/marks go through the server
+
+signal status(text: String)
+signal joined_server()
+
+const DEFAULT_PORT := 7777
+const MAX_CLIENTS := 8
+
+var online: bool = false
+var hosting: bool = false
+
+
+func start_offline() -> void:
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	online = false
+	hosting = true
+
+
+func host(port: int = DEFAULT_PORT) -> int:
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_server(port, MAX_CLIENTS)
+	if err != OK:
+		status.emit("Host failed: %s" % error_string(err))
+		return err
+	multiplayer.multiplayer_peer = peer
+	online = true
+	hosting = true
+	status.emit("Hosting on port %d" % port)
+	if not multiplayer.peer_connected.is_connected(_on_peer_connected):
+		multiplayer.peer_connected.connect(_on_peer_connected)
+	if not multiplayer.peer_disconnected.is_connected(_on_peer_disconnected):
+		multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	return OK
+
+
+func join(address: String, port: int = DEFAULT_PORT) -> int:
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_client(address, port)
+	if err != OK:
+		status.emit("Join failed: %s" % error_string(err))
+		return err
+	multiplayer.multiplayer_peer = peer
+	online = true
+	hosting = false
+	status.emit("Connecting to %s:%d" % [address, port])
+	if not multiplayer.connected_to_server.is_connected(_on_connected):
+		multiplayer.connected_to_server.connect(_on_connected)
+	if not multiplayer.connection_failed.is_connected(_on_connection_failed):
+		multiplayer.connection_failed.connect(_on_connection_failed)
+	if not multiplayer.server_disconnected.is_connected(_on_server_disconnected):
+		multiplayer.server_disconnected.connect(_on_server_disconnected)
+	return OK
+
+
+func leave() -> void:
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	online = false
+	hosting = true
+
+
+func is_server() -> bool:
+	return multiplayer.is_server()
+
+
+func _on_connected() -> void:
+	status.emit("Connected")
+	joined_server.emit()
+	_register.rpc_id(1, Game.local_loadout.to_dict(), Game.local_player_name)
+
+
+func _on_connection_failed() -> void:
+	status.emit("Connection failed")
+	Game.leave_to_menu("Connection failed")
+
+
+func _on_server_disconnected() -> void:
+	status.emit("Host closed the match")
+	Game.leave_to_menu("Host closed the match")
+
+
+func _on_peer_connected(id: int) -> void:
+	status.emit("Peer %d connected" % id)
+	Game.push_match_state()
+
+
+func _on_peer_disconnected(id: int) -> void:
+	status.emit("Peer %d left" % id)
+	Game.on_peer_left(id)
+
+
+# --- RPCs -------------------------------------------------------------------
+
+@rpc("any_peer", "call_remote", "reliable")
+func _register(loadout_dict: Dictionary, player_name: String) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.register_remote_player(multiplayer.get_remote_sender_id(), loadout_dict, player_name)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _loadout(loadout_dict: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.register_remote_loadout(multiplayer.get_remote_sender_id(), loadout_dict)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _shot(slot: int, origin: Vector3, dir: Vector3) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.resolve_remote_shot(slot, origin, dir, multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _aoe(slot: int, center: Vector3, radius: float, damage: float) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.resolve_remote_aoe(slot, center, radius, damage, multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _direct(attacker_slot: int, target_slot: int, amount: float, headshot: bool) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.resolve_remote_direct(attacker_slot, target_slot, amount, headshot, multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _mark(slot: int, target_slot: int, duration: float) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.resolve_remote_mark(slot, target_slot, duration, multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _weapon(slot: int, index: int) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.resolve_remote_weapon(multiplayer.get_remote_sender_id(), slot, index)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _weapon_applied(slot: int, index: int) -> void:
+	Game.apply_remote_weapon(slot, index)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _ult(slot: int, ult_id: String) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.resolve_remote_ultimate(multiplayer.get_remote_sender_id(), slot, ult_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ult_used(slot: int, ult_id: String) -> void:
+	Game.apply_remote_ult(slot, ult_id)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _state(slot: int, pos: Vector3, yaw: float, pitch: float) -> void:
+	Game.apply_remote_pawn_state(slot, pos, yaw, pitch)
+	if multiplayer.is_server():
+		var sender := multiplayer.get_remote_sender_id()
+		for id in multiplayer.get_peers():
+			if id != sender:
+				_state.rpc_id(id, slot, pos, yaw, pitch)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _match_state(state: Dictionary) -> void:
+	Game.apply_remote_state(state)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _spawns(payload: Array) -> void:
+	Game.apply_remote_spawns(payload)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _despawn() -> void:
+	Game.apply_remote_despawn()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _hurt(slot: int, amount: float, headshot: bool) -> void:
+	Game.apply_remote_hurt(slot, amount, headshot)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _kill(victim_slot: int, killer_slot: int, cause: String) -> void:
+	Game.apply_remote_kill(victim_slot, killer_slot, cause)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _reveal(team: int, target_slot: int, duration: float) -> void:
+	Game.apply_remote_reveal(team, target_slot, duration)
+
+
+# --- senders ----------------------------------------------------------------
+
+func send_match_state(state: Dictionary) -> void:
+	if online and multiplayer.is_server():
+		_match_state.rpc(state)
+
+
+func send_spawns(payload: Array) -> void:
+	if online and multiplayer.is_server():
+		_spawns.rpc(payload)
+
+
+func send_despawn() -> void:
+	if online and multiplayer.is_server():
+		_despawn.rpc()
+
+
+func send_hurt(slot: int, amount: float, headshot: bool) -> void:
+	if online and multiplayer.is_server():
+		_hurt.rpc(slot, amount, headshot)
+
+
+func send_kill(victim_slot: int, killer_slot: int, cause: String) -> void:
+	if online and multiplayer.is_server():
+		_kill.rpc(victim_slot, killer_slot, cause)
+
+
+func send_reveal(team: int, target_slot: int, duration: float) -> void:
+	if online and multiplayer.is_server():
+		_reveal.rpc(team, target_slot, duration)
+
+
+func send_shot(slot: int, origin: Vector3, dir: Vector3) -> void:
+	if not online:
+		return
+	if multiplayer.is_server():
+		_shot(slot, origin, dir)
+	else:
+		_shot.rpc_id(1, slot, origin, dir)
+
+
+func send_aoe(slot: int, center: Vector3, radius: float, damage: float) -> void:
+	if not online:
+		return
+	if multiplayer.is_server():
+		_aoe(slot, center, radius, damage)
+	else:
+		_aoe.rpc_id(1, slot, center, radius, damage)
+
+
+func send_direct(attacker_slot: int, target_slot: int, amount: float, headshot: bool) -> void:
+	if not online:
+		return
+	if multiplayer.is_server():
+		_direct(attacker_slot, target_slot, amount, headshot)
+	else:
+		_direct.rpc_id(1, attacker_slot, target_slot, amount, headshot)
+
+
+func send_mark(slot: int, target_slot: int, duration: float) -> void:
+	if not online:
+		return
+	if multiplayer.is_server():
+		_mark(slot, target_slot, duration)
+	else:
+		_mark.rpc_id(1, slot, target_slot, duration)
+
+
+func send_state(slot: int, pos: Vector3, yaw: float, pitch: float) -> void:
+	if not online:
+		return
+	if multiplayer.is_server():
+		_state.rpc(slot, pos, yaw, pitch)
+	else:
+		_state.rpc_id(1, slot, pos, yaw, pitch)
+
+
+func send_loadout(loadout_dict: Dictionary) -> void:
+	if online and not multiplayer.is_server():
+		_loadout.rpc_id(1, loadout_dict)
+
+
+func send_weapon(slot: int, index: int) -> void:
+	if not online:
+		return
+	if multiplayer.is_server():
+		_weapon(slot, index)
+	else:
+		_weapon.rpc_id(1, slot, index)
+
+
+func send_weapon_applied(slot: int, index: int) -> void:
+	if online and multiplayer.is_server():
+		_weapon_applied.rpc(slot, index)
+
+
+func send_ult(slot: int, ult_id: String) -> void:
+	if not online:
+		return
+	if multiplayer.is_server():
+		_ult(slot, ult_id)
+	else:
+		_ult.rpc_id(1, slot, ult_id)
+
+
+func send_ult_used(slot: int, ult_id: String) -> void:
+	if online and multiplayer.is_server():
+		_ult_used.rpc(slot, ult_id)

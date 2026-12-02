@@ -1,0 +1,1100 @@
+extends Node
+## Match orchestration: roster, round state machine, spawning, damage resolution,
+## spectating and the network glue. This is the only place that decides a round.
+
+enum Phase { MENU, LOADOUT, FREEZE, LIVE, ROUND_END, MATCH_END }
+
+const BOT_NAMES_A := ["Rook", "Kestrel", "Anvil", "Moth"]
+const BOT_NAMES_B := ["Vulture", "Sable", "Cinder", "Drift"]
+const TEAM_NAMES := ["AZURE", "EMBER"]
+const TEAM_COLORS := [Color(0.28, 0.62, 1.0), Color(1.0, 0.42, 0.28)]
+
+var world: Node3D = null
+var pawns_root: Node3D = null
+var effects_root: Node3D = null
+var map: Foundry = null
+
+var mode: GameModeDef = null
+var roster: Array = []
+var pawns: Array = []
+var directors: Dictionary = {}
+var local_pawn: Pawn = null
+var local_loadout: Loadout = null
+var local_player_name: String = "Operator"
+
+var phase: int = Phase.MENU
+var phase_time: float = 0.0
+var round_index: int = 0
+var scores: Array = [0, 0]
+var last_round_winner: int = -1
+var last_round_reason: String = ""
+var match_winner: int = -1
+
+var ui_blocks_gameplay: bool = true
+var debug_enabled: bool = false
+var spectator: Camera3D = null
+var spectate_target: Pawn = null
+
+var _state_timer: float = 0.0
+var _pawn_timer: float = 0.0
+var _director_timer: float = 0.0
+var _feed_log: Array = []
+
+
+func _ready() -> void:
+	process_priority = 0
+
+
+func attach_world(w: Node3D, p_root: Node3D, e_root: Node3D, f_map: Foundry) -> void:
+	world = w
+	pawns_root = p_root
+	effects_root = e_root
+	map = f_map
+
+
+# --- lifecycle --------------------------------------------------------------
+
+func has_match() -> bool:
+	return phase != Phase.MENU and mode != null
+
+
+func is_frozen() -> bool:
+	return phase == Phase.FREEZE
+
+
+func is_live() -> bool:
+	return phase == Phase.LIVE
+
+
+func is_server() -> bool:
+	return multiplayer.is_server()
+
+
+func time_left() -> float:
+	return maxf(0.0, phase_time)
+
+
+func phase_name() -> String:
+	match phase:
+		Phase.MENU:
+			return "MENU"
+		Phase.LOADOUT:
+			return "LOADOUT"
+		Phase.FREEZE:
+			return "DEPLOY"
+		Phase.LIVE:
+			return "LIVE"
+		Phase.ROUND_END:
+			return "ROUND OVER"
+		Phase.MATCH_END:
+			return "MATCH OVER"
+	return "?"
+
+
+func team_color(team: int) -> Color:
+	return TEAM_COLORS[clampi(team, 0, 1)]
+
+
+func team_name(team: int) -> String:
+	return TEAM_NAMES[clampi(team, 0, 1)]
+
+
+func start_offline(player_name: String = "Operator") -> void:
+	Net.start_offline()
+	local_player_name = player_name
+	_prepare_local_loadout()
+	_begin_match()
+
+
+func host_match(port: int = Net.DEFAULT_PORT) -> int:
+	var err := Net.host(port)
+	if err != OK:
+		return err
+	local_player_name = "Host"
+	_prepare_local_loadout()
+	_begin_match()
+	push_match_state()
+	return OK
+
+
+func join_match(address: String, port: int = Net.DEFAULT_PORT) -> int:
+	var err := Net.join(address, port)
+	if err != OK:
+		return err
+	local_player_name = "Operator"
+	_prepare_local_loadout()
+	phase = Phase.LOADOUT
+	ui_blocks_gameplay = true
+	return OK
+
+
+func _prepare_local_loadout() -> void:
+	if local_loadout == null:
+		local_loadout = Profile.saved_loadout("ranger")
+	if local_loadout == null:
+		local_loadout = Db.default_loadout("ranger")
+	local_loadout.sanitize()
+
+
+func _begin_match() -> void:
+	mode = Db.mode("elimination")
+	round_index = 0
+	scores = [0, 0]
+	last_round_winner = -1
+	last_round_reason = ""
+	match_winner = -1
+	_feed_log.clear()
+	_build_roster()
+	_ensure_directors()
+	phase = Phase.LOADOUT
+	phase_time = 0.0
+	ui_blocks_gameplay = true
+	Settings.release_mouse()
+	Audio.start_ambient()
+	Events.match_started.emit(mode.id)
+	Events.loadout_requested.emit()
+	push_match_state()
+
+
+func leave_to_menu(reason: String = "") -> void:
+	_despawn_all()
+	phase = Phase.MENU
+	phase_time = 0.0
+	roster.clear()
+	scores = [0, 0]
+	round_index = 0
+	match_winner = -1
+	ui_blocks_gameplay = true
+	Settings.release_mouse()
+	Audio.stop_ambient()
+	if Net.online:
+		Net.leave()
+	if reason != "":
+		Events.hud_toast.emit(reason)
+
+
+# --- roster -----------------------------------------------------------------
+
+func _build_roster() -> void:
+	roster.clear()
+	var size := mode.team_size
+	for team in 2:
+		for i in size:
+			var slot := team * 100 + i
+			var class_id := _bot_class(i)
+			var entry := {
+				"slot": slot,
+				"team": team,
+				"peer_id": 1,
+				"is_bot": true,
+				"pending_peer": 0,
+				"name": _bot_name(team, i),
+				"class_id": class_id,
+				"loadout": Db.default_loadout(class_id),
+				"pending_loadout": null,
+			}
+			if team == 0 and i == 0:
+				entry["is_bot"] = false
+				entry["peer_id"] = multiplayer.get_unique_id()
+				entry["name"] = local_player_name
+				entry["class_id"] = local_loadout.class_id
+				entry["loadout"] = local_loadout
+			roster.append(entry)
+	Events.roster_changed.emit()
+
+
+func _bot_class(i: int) -> String:
+	var order := ["vanguard", "ranger", "warden", "sentinel"]
+	return order[i % order.size()]
+
+
+func _bot_name(team: int, i: int) -> String:
+	var list: Array = BOT_NAMES_A if team == 0 else BOT_NAMES_B
+	return str(list[i % list.size()])
+
+
+func _find_open_slot() -> Dictionary:
+	var best: Dictionary = {}
+	for entry in roster:
+		if not entry["is_bot"] and int(entry.get("pending_peer", 0)) == 0:
+			continue
+		if int(entry.get("pending_peer", 0)) != 0:
+			continue
+		best = entry
+		if int(entry["team"]) == 1:
+			break
+	return best
+
+
+func register_remote_player(peer_id: int, loadout_dict: Dictionary, player_name: String) -> void:
+	if not multiplayer.is_server():
+		return
+	if phase == Phase.MENU:
+		mode = Db.mode("elimination")
+		_build_roster()
+		_ensure_directors()
+		phase = Phase.LOADOUT
+	var entry := _find_open_slot()
+	if entry.is_empty():
+		Events.hud_toast.emit("Match is full")
+		return
+	var lo := Loadout.from_dict(loadout_dict)
+	lo.sanitize()
+	entry["pending_peer"] = peer_id
+	entry["pending_loadout"] = lo
+	entry["pending_name"] = player_name
+	entry["class_id"] = lo.class_id
+	if phase == Phase.LOADOUT:
+		_commit_pending()
+	Events.hud_toast.emit("%s joined" % player_name)
+	Events.roster_changed.emit()
+	push_match_state()
+
+
+func register_remote_loadout(peer_id: int, loadout_dict: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	var lo := Loadout.from_dict(loadout_dict)
+	lo.sanitize()
+	for entry in roster:
+		if int(entry.get("pending_peer", 0)) == peer_id:
+			entry["pending_loadout"] = lo
+			entry["class_id"] = lo.class_id
+		elif int(entry["peer_id"]) == peer_id and not entry["is_bot"]:
+			entry["loadout"] = lo
+			entry["class_id"] = lo.class_id
+	push_match_state()
+
+
+func on_peer_left(peer_id: int) -> void:
+	if not multiplayer.is_server():
+		return
+	for entry in roster:
+		if int(entry.get("pending_peer", 0)) == peer_id:
+			entry["pending_peer"] = 0
+			entry["pending_loadout"] = null
+		if int(entry["peer_id"]) == peer_id and not entry["is_bot"]:
+			var p := pawn_by_slot(int(entry["slot"]))
+			entry["is_bot"] = true
+			entry["peer_id"] = 1
+			var team := int(entry["team"])
+			var idx := int(entry["slot"]) % 100
+			entry["name"] = _bot_name(team, idx)
+			if p != null and p.is_alive:
+				p.is_bot = true
+				p.peer_id = 1
+				p.intent = BotIntent.new(p, director_for(p.team))
+			Events.hud_toast.emit("A player left — bot took over")
+	Events.roster_changed.emit()
+	push_match_state()
+
+
+func _commit_pending() -> void:
+	for entry in roster:
+		var pending := int(entry.get("pending_peer", 0))
+		if pending == 0:
+			continue
+		entry["peer_id"] = pending
+		entry["is_bot"] = false
+		entry["name"] = str(entry.get("pending_name", "Player"))
+		if entry.get("pending_loadout") != null:
+			entry["loadout"] = entry["pending_loadout"]
+		entry["pending_peer"] = 0
+		entry["pending_loadout"] = null
+
+
+# --- round flow -------------------------------------------------------------
+
+func request_deploy(loadout: Loadout) -> void:
+	if loadout != null:
+		loadout.sanitize()
+		local_loadout = loadout
+		Profile.save_loadout(loadout)
+	if Net.online and not multiplayer.is_server():
+		Net.send_loadout(loadout.to_dict())
+		return
+	if phase != Phase.LOADOUT:
+		return
+	for entry in roster:
+		if int(entry["peer_id"]) == multiplayer.get_unique_id() and not entry["is_bot"]:
+			entry["loadout"] = loadout
+			entry["class_id"] = loadout.class_id
+			break
+	_start_round()
+
+
+func _start_round() -> void:
+	_commit_pending()
+	round_index += 1
+	_despawn_all()
+	_spawn_round()
+	_set_phase(Phase.FREEZE, mode.freeze_time)
+	Events.round_started.emit(round_index)
+	Audio.play_local("round_start", -4.0)
+	if Net.online and multiplayer.is_server():
+		Net.send_spawns(_spawn_payload())
+
+
+func _spawn_round() -> void:
+	_ensure_directors()
+	var payload := _spawn_payload()
+	_instantiate_payload(payload)
+	if Net.online and multiplayer.is_server():
+		Net.send_spawns(payload)
+
+
+func _spawn_payload() -> Array:
+	var payload: Array = []
+	var per_team := { 0: 0, 1: 0 }
+	for entry in roster:
+		var team := int(entry["team"])
+		var idx: int = per_team[team]
+		per_team[team] = idx + 1
+		var tr := map.spawn_transform(team, idx) if map != null else Transform3D(Basis.IDENTITY, Vector3(idx * 2.0, 1.0, 0))
+		var lo: Loadout = entry.get("loadout", null)
+		if lo == null:
+			lo = Db.default_loadout(str(entry.get("class_id", "ranger")))
+		payload.append({
+			"slot": int(entry["slot"]),
+			"team": team,
+			"peer_id": int(entry["peer_id"]),
+			"is_bot": bool(entry["is_bot"]),
+			"name": str(entry["name"]),
+			"loadout": lo.to_dict(),
+			"pos": tr.origin,
+			"yaw": tr.basis.get_euler().y,
+		})
+	return payload
+
+
+func _instantiate_payload(payload: Array) -> void:
+	_despawn_all()
+	if pawns_root == null:
+		return
+	for e in payload:
+		var lo := Loadout.from_dict(e.get("loadout", {}))
+		lo.sanitize()
+		var p := Pawn.new()
+		p.configure({
+			"slot": int(e["slot"]),
+			"team": int(e["team"]),
+			"peer_id": int(e["peer_id"]),
+			"is_bot": bool(e["is_bot"]),
+			"display_name": str(e["name"]),
+			"loadout": lo,
+		})
+		pawns_root.add_child(p)
+		p.global_position = e["pos"]
+		p.yaw = float(e["yaw"])
+		p.rotation.y = p.yaw
+		if bool(e["is_bot"]):
+			if multiplayer.is_server():
+				p.intent = BotIntent.new(p, director_for(p.team))
+		elif int(e["peer_id"]) == multiplayer.get_unique_id():
+			p.intent = HumanIntent.new()
+			local_pawn = p
+		pawns.append(p)
+		Events.pawn_spawned.emit(p)
+	if local_pawn != null:
+		local_pawn.set_camera_active(true)
+	_update_cameras()
+
+
+func _despawn_all() -> void:
+	for p in pawns:
+		if is_instance_valid(p):
+			p.queue_free()
+	pawns.clear()
+	local_pawn = null
+	if effects_root != null:
+		for c in effects_root.get_children():
+			c.queue_free()
+	if spectator != null and is_instance_valid(spectator):
+		spectator.queue_free()
+	spectator = null
+	spectate_target = null
+	for d in directors.values():
+		d.contacts.clear()
+
+
+func _set_phase(next: int, time: float) -> void:
+	phase = next
+	phase_time = time
+	Events.phase_changed.emit(phase, phase_time)
+	_update_cameras()
+	push_match_state()
+
+
+func _tick_phase(delta: float) -> void:
+	if not multiplayer.is_server() or not has_match():
+		return
+	match phase:
+		Phase.FREEZE:
+			phase_time -= delta
+			if phase_time <= 0.0:
+				_set_phase(Phase.LIVE, mode.round_time)
+		Phase.LIVE:
+			phase_time = maxf(0.0, phase_time - delta)
+			_tick_ultimates(delta)
+			_check_elimination()
+			if phase == Phase.LIVE and phase_time <= 0.0:
+				_resolve_timeout()
+		Phase.ROUND_END:
+			phase_time -= delta
+			if phase_time <= 0.0:
+				_after_round()
+		_:
+			pass
+
+
+func _check_elimination() -> void:
+	if phase != Phase.LIVE:
+		return
+	var a := alive_count(0)
+	var b := alive_count(1)
+	if a == 0 and b == 0:
+		_end_round(-1, "mutual elimination")
+	elif a == 0:
+		_end_round(1, "team eliminated")
+	elif b == 0:
+		_end_round(0, "team eliminated")
+
+
+func _resolve_timeout() -> void:
+	var a := alive_count(0)
+	var b := alive_count(1)
+	if a > b:
+		_end_round(0, "time — more players alive")
+	elif b > a:
+		_end_round(1, "time — more players alive")
+	else:
+		var ha := team_hp(0)
+		var hb := team_hp(1)
+		if ha > hb:
+			_end_round(0, "time — health tiebreak")
+		elif hb > ha:
+			_end_round(1, "time — health tiebreak")
+		else:
+			_end_round(-1, "time — draw")
+
+
+func _end_round(winner: int, reason: String) -> void:
+	last_round_winner = winner
+	last_round_reason = reason
+	if winner >= 0:
+		scores[winner] = int(scores[winner]) + 1
+	Events.round_ended.emit(round_index, winner, reason)
+	Events.scores_changed.emit(int(scores[0]), int(scores[1]))
+	if winner >= 0:
+		Events.hud_toast.emit("%s takes the round — %s" % [team_name(winner), reason])
+	else:
+		Events.hud_toast.emit("Round drawn — %s" % reason)
+	_set_phase(Phase.ROUND_END, mode.round_end_time)
+	Audio.play_local("round_end", -5.0)
+
+
+func _after_round() -> void:
+	var decided := -1
+	for t in 2:
+		if int(scores[t]) >= mode.rounds_to_win:
+			decided = t
+	if decided >= 0 or round_index >= mode.max_rounds:
+		_end_match(decided)
+	else:
+		_despawn_all()
+		phase = Phase.LOADOUT
+		phase_time = 0.0
+		ui_blocks_gameplay = true
+		Settings.release_mouse()
+		Events.phase_changed.emit(phase, phase_time)
+		Events.loadout_requested.emit()
+		push_match_state()
+
+
+func _end_match(winner: int) -> void:
+	match_winner = winner
+	_set_phase(Phase.MATCH_END, 0.0)
+	Events.match_ended.emit(winner)
+	ui_blocks_gameplay = true
+	Settings.release_mouse()
+	var winner_next := winner
+	Events.hud_toast.emit("%s wins the match" % team_name(winner_next) if winner >= 0 else "Match drawn")
+	if local_pawn != null:
+		Profile.add_match_result(local_pawn.kills, local_pawn.deaths, local_pawn.team == winner)
+	push_match_state()
+
+
+# --- simulation -------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	if world == null:
+		return
+	_tick_phase(delta)
+	# Non-hosts predict their own ultimate meter locally; the server value arrives
+	# through the roster sync and can only raise it within a round.
+	if not multiplayer.is_server() and phase == Phase.LIVE and local_pawn != null \
+			and is_instance_valid(local_pawn) and local_pawn.is_alive and local_pawn.ultimate != null:
+		local_pawn.ultimate.add_time(delta)
+	_update_directors(delta)
+	_update_spectator(delta)
+	_sync_net(delta)
+	_update_mouse()
+
+
+func _update_directors(delta: float) -> void:
+	if not has_match() or not multiplayer.is_server():
+		return
+	_director_timer += delta
+	if _director_timer < 0.2:
+		return
+	_director_timer = 0.0
+	for team in [0, 1]:
+		var d := director_for(team)
+		d.tick(0.2, pawns_of(team), enemies_of(team))
+
+
+func _sync_net(delta: float) -> void:
+	if not Net.online or world == null:
+		return
+	_pawn_timer += delta
+	if _pawn_timer >= 0.05:
+		_pawn_timer = 0.0
+		if local_pawn != null and is_instance_valid(local_pawn) and local_pawn.is_alive and local_pawn.is_controlled_here():
+			Net.send_state(local_pawn.slot, local_pawn.global_position, local_pawn.yaw, local_pawn.pitch)
+	_state_timer += delta
+	if _state_timer >= 0.5 and multiplayer.is_server():
+		_state_timer = 0.0
+		push_match_state()
+
+
+func _update_mouse() -> void:
+	var capture := (has_match() and (phase == Phase.FREEZE or phase == Phase.LIVE)
+		and local_pawn != null and is_instance_valid(local_pawn) and local_pawn.is_alive
+		and not ui_blocks_gameplay)
+	if capture:
+		if not Settings.is_mouse_captured():
+			Settings.capture_mouse()
+	else:
+		if Settings.is_mouse_captured():
+			Settings.release_mouse()
+
+
+func _update_cameras() -> void:
+	var active := phase == Phase.FREEZE or phase == Phase.LIVE
+	if local_pawn != null and is_instance_valid(local_pawn):
+		var show_cam := active and local_pawn.is_alive and not ui_blocks_gameplay
+		local_pawn.set_camera_active(show_cam)
+		if show_cam and spectator != null:
+			spectator.current = false
+		if not local_pawn.is_alive and active:
+			_ensure_spectator()
+	_update_mouse()
+
+
+func set_ui_open(open: bool) -> void:
+	ui_blocks_gameplay = open
+	_update_cameras()
+
+
+# --- pawn queries -----------------------------------------------------------
+
+func all_pawns() -> Array:
+	var out: Array = []
+	for p in pawns:
+		if is_instance_valid(p):
+			out.append(p)
+	return out
+
+
+func pawns_of(team: int) -> Array:
+	var out: Array = []
+	for p in all_pawns():
+		if p.team == team:
+			out.append(p)
+	return out
+
+
+func enemies_of(team: int) -> Array:
+	var out: Array = []
+	for p in all_pawns():
+		if p.team != team:
+			out.append(p)
+	return out
+
+
+func alive_count(team: int) -> int:
+	var n := 0
+	for p in pawns_of(team):
+		if p.is_alive:
+			n += 1
+	return n
+
+
+func team_hp(team: int) -> float:
+	var total := 0.0
+	for p in pawns_of(team):
+		if p.is_alive:
+			total += p.health.total()
+	return total
+
+
+func pawn_by_slot(slot: int) -> Pawn:
+	for p in all_pawns():
+		if p.slot == slot:
+			return p
+	return null
+
+
+func spawn_position_for(team: int) -> Vector3:
+	if map != null:
+		return map.spawn_center(team)
+	return Vector3(0, 1, 0)
+
+
+func director_for(team: int) -> SquadDirector:
+	if directors.has(team):
+		return directors[team]
+	var d := SquadDirector.new()
+	var lanes: Array = map.lane_points() if map != null else []
+	d.setup(team, lanes)
+	directors[team] = d
+	return d
+
+
+func _ensure_directors() -> void:
+	director_for(0)
+	director_for(1)
+
+
+func report_noise(pos: Vector3, radius: float, source: Pawn) -> void:
+	if not multiplayer.is_server():
+		return
+	for team in directors.keys():
+		directors[team].hear_noise(pos, radius, source.team if source != null else -1)
+
+
+func reveal_enemy(team: int, target: Pawn, duration: float) -> void:
+	if target == null:
+		return
+	var until := Time.get_ticks_msec() / 1000.0 + duration
+	target.revealed_until = maxf(target.revealed_until, until)
+	Events.reveal_changed.emit()
+	if Net.online and multiplayer.is_server():
+		Net.send_reveal(team, target.slot, duration)
+
+
+func apply_remote_reveal(_team: int, target_slot: int, duration: float) -> void:
+	var p := pawn_by_slot(target_slot)
+	if p != null:
+		p.revealed_until = maxf(p.revealed_until, Time.get_ticks_msec() / 1000.0 + duration)
+		Events.reveal_changed.emit()
+
+
+# --- combat -----------------------------------------------------------------
+
+func request_shot(shooter: Pawn, origin: Vector3, dir: Vector3) -> void:
+	if shooter == null or not shooter.is_alive:
+		return
+	if Net.online and not multiplayer.is_server():
+		Net.send_shot(shooter.slot, origin, dir)
+		return
+	_resolve_shot(shooter, origin, dir)
+
+
+func resolve_remote_shot(slot: int, origin: Vector3, dir: Vector3, sender_peer: int) -> void:
+	var p := pawn_by_slot(slot)
+	if p == null or not p.is_alive:
+		return
+	if sender_peer != 1 and p.peer_id != sender_peer:
+		return
+	if origin.distance_to(p.get_eye_position()) > 3.0:
+		return
+	_resolve_shot(p, origin, dir)
+
+
+func _resolve_shot(shooter: Pawn, origin: Vector3, dir: Vector3) -> void:
+	var space := world.get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir.normalized() * 160.0, Kit.AIM_MASK, [shooter.get_rid()])
+	var hit := space.intersect_ray(q)
+	if hit.is_empty():
+		return
+	var collider: Variant = hit.get("collider")
+	var pos: Vector3 = hit.get("position")
+	if collider is Pawn:
+		var victim := collider as Pawn
+		if victim.team == shooter.team or not victim.is_alive:
+			return
+		var dist := origin.distance_to(pos)
+		var headshot := pos.distance_to(victim.get_head_position()) < 0.32
+		var headshot_mult := shooter.stats.headshot_mult
+		var damage_mult := 1.0
+		if shooter.ultimate != null:
+			headshot_mult += shooter.ultimate.headshot_bonus()
+			damage_mult = shooter.ultimate.damage_multiplier()
+		var dmg := shooter.stats.damage_at(dist) * (headshot_mult if headshot else 1.0) * damage_mult
+		_apply_damage(shooter, victim, dmg, headshot, pos)
+	elif collider != null and collider.has_method("take_damage"):
+		collider.take_damage(shooter.stats.damage_at(origin.distance_to(pos)))
+		Audio.play_3d("impact", pos, -8.0)
+	else:
+		Audio.play_3d("impact", pos, -12.0)
+
+
+func request_damage(attacker: Pawn, target: Pawn, amount: float, headshot: bool) -> void:
+	if attacker == null or target == null:
+		return
+	if Net.online and not multiplayer.is_server():
+		Net.send_direct(attacker.slot, target.slot, amount, headshot)
+		return
+	_apply_damage(attacker, target, amount, headshot, target.get_chest_position())
+
+
+func resolve_remote_direct(attacker_slot: int, target_slot: int, amount: float, headshot: bool, sender_peer: int) -> void:
+	var a := pawn_by_slot(attacker_slot)
+	var t := pawn_by_slot(target_slot)
+	if a == null or t == null:
+		return
+	if sender_peer != 1 and a.peer_id != sender_peer:
+		return
+	if a.team == t.team:
+		return
+	_apply_damage(a, t, amount, headshot, t.get_chest_position())
+
+
+func request_aoe(attacker: Pawn, center: Vector3, radius: float, damage: float) -> void:
+	if attacker == null:
+		return
+	if Net.online and not multiplayer.is_server():
+		Net.send_aoe(attacker.slot, center, radius, damage)
+		return
+	_resolve_aoe(attacker, center, radius, damage)
+
+
+func resolve_remote_aoe(slot: int, center: Vector3, radius: float, damage: float, sender_peer: int) -> void:
+	var a := pawn_by_slot(slot)
+	if a == null:
+		return
+	if sender_peer != 1 and a.peer_id != sender_peer:
+		return
+	if center.distance_to(a.global_position) > 12.0:
+		return
+	_resolve_aoe(a, center, radius, damage)
+
+
+func _resolve_aoe(attacker: Pawn, center: Vector3, radius: float, damage: float) -> void:
+	for p in all_pawns():
+		if p.team == attacker.team or not p.is_alive:
+			continue
+		var d: float = p.global_position.distance_to(center)
+		if d > radius:
+			continue
+		var falloff := lerpf(1.0, 0.45, clampf(d / maxf(0.1, radius), 0.0, 1.0))
+		var push_dir: Vector3 = (p.global_position - center)
+		push_dir.y = 0.0
+		if push_dir.length() < 0.1:
+			push_dir = Vector3.FORWARD
+		p.velocity += push_dir.normalized() * 7.0 + Vector3.UP * 2.0
+		_apply_damage(attacker, p, damage * falloff, false, p.get_chest_position())
+
+
+func _apply_damage(attacker: Pawn, victim: Pawn, amount: float, headshot: bool, hit_pos: Vector3) -> void:
+	if victim == null or not victim.is_alive:
+		return
+	victim.take_damage(amount, attacker, headshot, hit_pos)
+	if multiplayer.is_server() and Net.online:
+		Net.send_hurt(victim.slot, amount, headshot)
+
+
+func apply_remote_hurt(slot: int, amount: float, headshot: bool) -> void:
+	if multiplayer.is_server():
+		return
+	var p := pawn_by_slot(slot)
+	if p != null and p.is_alive:
+		p.take_damage(amount, null, headshot)
+
+
+func on_pawn_died(pawn: Pawn, killer: Pawn, cause: String) -> void:
+	var weapon_name := killer.stats.display_name if killer != null and killer.stats != null else cause
+	Events.kill_feed.emit(killer.display_name if killer != null else "The Foundry", pawn.display_name, weapon_name, false)
+	_feed_log.append({ "killer": killer.display_name if killer != null else "—", "victim": pawn.display_name, "weapon": weapon_name })
+	if _feed_log.size() > 8:
+		_feed_log.pop_front()
+	if killer != null and killer == local_pawn:
+		Events.local_hit_confirmed.emit(false, true)
+	if pawn.is_local:
+		enter_spectate()
+	if multiplayer.is_server():
+		if Net.online:
+			Net.send_kill(pawn.slot, killer.slot if killer != null else -1, cause)
+		_check_elimination()
+
+
+func apply_remote_kill(victim_slot: int, killer_slot: int, cause: String) -> void:
+	var victim := pawn_by_slot(victim_slot)
+	if victim == null or not victim.is_alive:
+		return
+	var killer := pawn_by_slot(killer_slot) if killer_slot >= 0 else null
+	victim.die(killer, cause)
+
+
+func resolve_remote_mark(slot: int, target_slot: int, duration: float, sender_peer: int) -> void:
+	var a := pawn_by_slot(slot)
+	var t := pawn_by_slot(target_slot)
+	if a == null or t == null:
+		return
+	if sender_peer != 1 and a.peer_id != sender_peer:
+		return
+	t.marked_until = Time.get_ticks_msec() / 1000.0 + duration
+	reveal_enemy(a.team, t, duration)
+
+
+# --- ultimates and weapon swaps ---------------------------------------------
+
+func _tick_ultimates(delta: float) -> void:
+	for p in all_pawns():
+		if p.is_alive and p.ultimate != null:
+			p.ultimate.add_time(delta)
+
+
+func request_ultimate(attacker: Pawn) -> void:
+	if attacker == null or attacker.ultimate == null:
+		return
+	if Net.online and not multiplayer.is_server():
+		if not attacker.ultimate.is_ready():
+			return
+		# Predict the spend and the visual locally; damage still resolves on the server.
+		attacker.ultimate.spend_local()
+		attacker.ultimate.execute(false, true)
+		Net.send_ult(attacker.slot, attacker.ultimate.def.id)
+		return
+	resolve_ultimate(attacker)
+
+
+func resolve_ultimate(attacker: Pawn) -> bool:
+	if attacker == null or not attacker.is_alive or phase != Phase.LIVE:
+		return false
+	if attacker.ultimate == null or not attacker.ultimate.try_consume():
+		return false
+	attacker.ultimate.execute(true, true)
+	if Net.online and multiplayer.is_server():
+		Net.send_ult_used(attacker.slot, attacker.ultimate.def.id)
+	return true
+
+
+func resolve_remote_ultimate(sender_peer: int, slot: int, ult_id: String) -> void:
+	var p := pawn_by_slot(slot)
+	if p == null or not p.is_alive:
+		return
+	if sender_peer != 1 and p.peer_id != sender_peer:
+		return
+	if p.loadout == null or p.loadout.ultimate_id != ult_id:
+		return
+	resolve_ultimate(p)
+
+
+func apply_remote_ult(slot: int, ult_id: String) -> void:
+	if multiplayer.is_server():
+		return
+	var p := pawn_by_slot(slot)
+	if p == null or p == local_pawn or p.ultimate == null or p.ultimate.def == null:
+		return
+	if p.ultimate.def.id != ult_id:
+		return
+	# Visuals only: the server already resolved damage and reveals.
+	p.ultimate.execute(false, false)
+
+
+func resolve_remote_weapon(sender_peer: int, slot: int, index: int) -> void:
+	var p := pawn_by_slot(slot)
+	if p == null or not p.is_alive or index < 0 or index > 1:
+		return
+	if sender_peer != 1 and p.peer_id != sender_peer:
+		return
+	if p.equip(index) and Net.online:
+		Net.send_weapon_applied(slot, index)
+
+
+func apply_remote_weapon(slot: int, index: int) -> void:
+	var p := pawn_by_slot(slot)
+	if p != null:
+		p.equip(index)
+
+
+func request_rail(attacker: Pawn, origin: Vector3, dir: Vector3, length: float, damage: float) -> void:
+	if attacker == null or world == null:
+		return
+	_resolve_rail(attacker, origin, dir, length, damage)
+
+
+## A piercing shot: every enemy whose chest lies close to the ray takes damage,
+## with the nearest wall ending the line. Resolved only on the server.
+func _resolve_rail(attacker: Pawn, origin: Vector3, dir: Vector3, length: float, damage: float) -> void:
+	var forward := dir.normalized()
+	var end := origin + forward * length
+	var space := world.get_world_3d().direct_space_state
+	var wall := space.intersect_ray(PhysicsRayQueryParameters3D.create(origin, end, Kit.WORLD_LAYER))
+	if not wall.is_empty():
+		end = wall["position"]
+	var segment := end - origin
+	var seg_len := segment.length()
+	if seg_len < 0.1:
+		return
+	var flat := segment / seg_len
+	for p in all_pawns():
+		if p.team == attacker.team or not p.is_alive:
+			continue
+		var chest: Vector3 = p.get_chest_position()
+		var t: float = (chest - origin).dot(flat)
+		if t < 0.0 or t > seg_len:
+			continue
+		var closest: Vector3 = origin + flat * t
+		if closest.distance_to(chest) > 0.8:
+			continue
+		var falloff := lerpf(1.0, 0.7, clampf(t / seg_len, 0.0, 1.0))
+		_apply_damage(attacker, p, damage * falloff, false, chest)
+
+
+# --- spectating -------------------------------------------------------------
+
+func enter_spectate() -> void:
+	_ensure_spectator()
+	Events.hud_toast.emit("Eliminated — spectating squad")
+
+
+func _ensure_spectator() -> void:
+	if world == null:
+		return
+	if spectator == null or not is_instance_valid(spectator):
+		spectator = Camera3D.new()
+		spectator.name = "SpectatorCamera"
+		spectator.fov = Settings.fov_base
+		spectator.far = 300.0
+		world.add_child(spectator)
+	spectate_target = _next_spectate_target()
+	if local_pawn != null:
+		local_pawn.set_camera_active(false)
+	spectator.current = true
+	Settings.release_mouse()
+
+
+func _next_spectate_target() -> Pawn:
+	var candidates: Array = []
+	for p in all_pawns():
+		if p.is_alive and (local_pawn == null or p.team == local_pawn.team) and not p.is_local:
+			candidates.append(p)
+	if candidates.is_empty():
+		for p in all_pawns():
+			if p.is_alive:
+				candidates.append(p)
+	if candidates.is_empty():
+		return null
+	var idx := 0
+	if spectate_target != null:
+		idx = (candidates.find(spectate_target) + 1) % candidates.size()
+	return candidates[idx]
+
+
+func cycle_spectate() -> void:
+	if spectator == null:
+		return
+	spectate_target = _next_spectate_target()
+
+
+func _update_spectator(delta: float) -> void:
+	if spectator == null or not is_instance_valid(spectator) or not spectator.current:
+		return
+	if spectate_target == null or not is_instance_valid(spectate_target) or not spectate_target.is_alive:
+		spectate_target = _next_spectate_target()
+	if spectate_target == null:
+		return
+	var eye := spectate_target.get_eye_position()
+	var back := -spectate_target.get_aim_direction() * 3.2 + Vector3.UP * 0.7
+	var desired := eye + back
+	spectator.global_position = spectator.global_position.lerp(desired, clampf(delta * 6.0, 0.0, 1.0))
+	var look_at_point := eye + spectate_target.get_aim_direction() * 14.0
+	if spectator.global_position.distance_to(look_at_point) > 0.5:
+		spectator.look_at(look_at_point, Vector3.UP)
+
+
+# --- network glue -----------------------------------------------------------
+
+func _public_roster() -> Array:
+	var out: Array = []
+	for entry in roster:
+		var p := pawn_by_slot(int(entry["slot"]))
+		out.append({
+			"ult": p.ultimate.charge_ratio() if p != null and p.ultimate != null else 0.0,
+			"slot": int(entry["slot"]),
+			"team": int(entry["team"]),
+			"peer_id": int(entry.get("pending_peer", 0)) if int(entry.get("pending_peer", 0)) != 0 else int(entry["peer_id"]),
+			"is_bot": bool(entry["is_bot"]) and int(entry.get("pending_peer", 0)) == 0,
+			"name": str(entry["name"]),
+			"class_id": str(entry.get("class_id", "ranger")),
+			"kills": 0,
+			"deaths": 0,
+		})
+	return out
+
+
+func push_match_state() -> void:
+	if not Net.online or not multiplayer.is_server():
+		return
+	Net.send_match_state({
+		"phase": phase,
+		"time": phase_time,
+		"round": round_index,
+		"scores": scores.duplicate(),
+		"winner": last_round_winner,
+		"reason": last_round_reason,
+		"match_winner": match_winner,
+		"roster": _public_roster(),
+	})
+
+
+func apply_remote_state(state: Dictionary) -> void:
+	phase = int(state.get("phase", Phase.LOADOUT))
+	phase_time = float(state.get("time", 0.0))
+	round_index = int(state.get("round", 0))
+	scores = (state.get("scores", [0, 0]) as Array).duplicate()
+	last_round_winner = int(state.get("winner", -1))
+	last_round_reason = str(state.get("reason", ""))
+	match_winner = int(state.get("match_winner", -1))
+	roster.clear()
+	for r in state.get("roster", []):
+		roster.append({
+			"slot": int(r.get("slot", 0)),
+			"team": int(r.get("team", 0)),
+			"peer_id": int(r.get("peer_id", 1)),
+			"is_bot": bool(r.get("is_bot", true)),
+			"pending_peer": 0,
+			"name": str(r.get("name", "Operator")),
+			"class_id": str(r.get("class_id", "ranger")),
+			"loadout": Db.default_loadout(str(r.get("class_id", "ranger"))),
+			"pending_loadout": null,
+		})
+		var synced := pawn_by_slot(int(r.get("slot", 0)))
+		if synced != null and synced.ultimate != null:
+			synced.ultimate.sync_charge(float(r.get("ult", 0.0)), round_index)
+	if mode == null:
+		mode = Db.mode("elimination")
+	Events.phase_changed.emit(phase, phase_time)
+	_update_cameras()
+
+
+func apply_remote_spawns(payload: Array) -> void:
+	_instantiate_payload(payload)
+
+
+func apply_remote_despawn() -> void:
+	_despawn_all()
+
+
+func apply_remote_pawn_state(slot: int, pos: Vector3, yaw: float, pitch: float) -> void:
+	var p := pawn_by_slot(slot)
+	if p == null or p.is_controlled_here():
+		return
+	p.apply_net_state(pos, yaw, pitch)
+
+
+func recent_kills() -> Array:
+	return _feed_log.duplicate()

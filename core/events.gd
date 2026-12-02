@@ -1,0 +1,31 @@
+extends Node
+## Global signal bus. Gameplay code emits here; UI and audio subscribe.
+## Kept deliberately dumb: no state, no logic, so it is safe in every build.
+
+signal match_started(mode_id: String)
+signal match_ended(winning_team: int)
+signal phase_changed(phase: int, seconds_left: float)
+signal round_started(round_index: int)
+signal round_ended(round_index: int, winning_team: int, reason: String)
+signal scores_changed(team_a: int, team_b: int)
+signal roster_changed()
+
+signal pawn_spawned(pawn: Node)
+signal pawn_despawned(pawn: Node)
+signal pawn_died(victim: Node, killer: Node)
+signal pawn_damaged(victim: Node, amount: float, headshot: bool)
+
+signal shot_traced(from: Vector3, to: Vector3, color: Color)
+signal local_hit_confirmed(headshot: bool, killed: bool)
+signal kill_feed(killer_name: String, victim_name: String, weapon: String, headshot: bool)
+signal ability_used(pawn: Node, gadget_name: String)
+signal ultimate_used(pawn: Node, ultimate_name: String)
+signal ultimate_ready(pawn: Node)
+signal weapon_swapped(pawn: Node, index: int)
+signal reveal_changed()
+
+signal mouse_capture_requested()
+signal mouse_release_requested()
+signal loadout_requested()
+signal hud_toast(text: String)
+signal debug_toggled()
