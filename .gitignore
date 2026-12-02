@@ -1,3 +1,16 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+/build/
+/exports/
+/export/
+*.exe
+*.pck
+*.zip
+
+# Test run artifacts
+tests/logs/
+
+# OS noise
+.DS_Store
+Thumbs.db

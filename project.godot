@@ -1,28 +1,53 @@
 ; Engine configuration file.
-; It's best edited using the editor UI and not directly,
-; since the parameters that go here are not all obvious.
-;
-; Format:
-;   [section] ; section goes between []
-;   param=value ; assign values to parameters
+; Null Sector — 4v4 one-life tactical shooter/RPG.
 
 config_version=5
 
 [application]
 
-config/name="3d Shoot"
+config/name="Null Sector"
+config/description="4v4 one-life tactical shooter/RPG. Round-based last-team-standing with class abilities, weapon customization and squad bots."
+run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.svg"
 
+[autoload]
+
+Db="*res://core/db.gd"
+Events="*res://core/events.gd"
+Audio="*res://core/audio.gd"
+Settings="*res://core/settings.gd"
+Profile="*res://core/profile.gd"
+Net="*res://core/net.gd"
+Game="*res://core/game.gd"
+
 [display]
 
+window/size/viewport_width=1600
+window/size/viewport_height=900
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=false
+
+[layer_names]
+
+3d_physics/layer_1="world"
+3d_physics/layer_2="pawns"
+3d_physics/layer_3="barriers"
+3d_physics/layer_4="interactables"
+3d_physics/layer_5="killzone"
 
 [physics]
 
 3d/physics_engine="Jolt Physics"
+common/physics_ticks_per_second=60
 
 [rendering]
 
 rendering_device/driver.windows="d3d12"
+anti_aliasing/quality/msaa_3d=2
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=2
+environment/defaults/default_clear_color=Color(0.03, 0.035, 0.05, 1)
