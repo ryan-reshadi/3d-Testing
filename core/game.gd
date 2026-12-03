@@ -501,7 +501,12 @@ func _after_round() -> void:
 	for t in 2:
 		if int(scores[t]) >= mode.rounds_to_win:
 			decided = t
-	if decided >= 0 or round_index >= mode.max_rounds:
+	var out_of_rounds := round_index >= mode.max_rounds
+	if decided < 0 and out_of_rounds and int(scores[0]) != int(scores[1]):
+		# A best-of-seven that reaches the cap with nobody on four still has a leader:
+		# drawn rounds are replayed, so this is a shorter-than-planned match, not a tie.
+		decided = 0 if int(scores[0]) > int(scores[1]) else 1
+	if decided >= 0 or out_of_rounds:
 		_end_match(decided)
 	else:
 		_despawn_all()

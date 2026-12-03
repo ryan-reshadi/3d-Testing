@@ -1422,6 +1422,17 @@ func _test_match_flow() -> void:
 	check(Game.phase == Game.Phase.MATCH_END, "match must end in MATCH_END (phase=%s)" % Game.phase_name())
 	check(Game.round_index == 4, "a sweep should take four rounds (got %d)" % Game.round_index)
 
+	# A best-of-seven can hit its round cap without anyone reaching four when rounds have
+	# been drawn (drawn rounds replay, so the cap can land mid-series). The leader still
+	# has to be named; only a level score is a drawn match.
+	Game.scores = [3, 2]
+	Game.round_index = Game.mode.max_rounds
+	Game._after_round()
+	check(Game.match_winner == 0, "a cap reached at 3-2 is won by the leader (winner=%d)" % Game.match_winner)
+	Game.scores = [2, 2]
+	Game._after_round()
+	check(Game.match_winner == -1, "a cap reached level is a drawn match (winner=%d)" % Game.match_winner)
+
 	mode.freeze_time = saved_freeze
 	mode.round_end_time = saved_end
 	Game.leave_to_menu("")
