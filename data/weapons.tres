@@ -1,4 +1,4 @@
-[gd_resource type="Resource" load_steps=11 format=3]
+[gd_resource type="Resource" load_steps=14 format=3]
 
 [ext_resource type="Script" path="res://core/resources/resource_collection.gd" id="1_col"]
 [ext_resource type="Script" path="res://core/resources/weapon_def.gd" id="2_wd"]
@@ -262,6 +262,109 @@ barrel_len = 0.5
 body_scale = Vector3(0.07, 0.1, 0.45)
 emissive = Color(0.1, 0.8, 1, 1)
 
+[sub_resource type="Resource" id="w_healbeam"]
+script = ExtResource("2_wd")
+id = "healbeam"
+display_name = "Mender Beam"
+archetype = "beam"
+damage = 1.0
+headshot_mult = 1.0
+rpm = 300.0
+automatic = true
+pellets = 1
+penetration = 0
+falloff_start = 12.0
+falloff_end = 34.0
+falloff_min = 0.45
+heal = 7.0
+mag_size = 40
+reserve_ammo = 160
+reload_time = 2.3
+ads_time = 0.24
+hip_spread = 2.6
+ads_spread = 0.5
+bloom_per_shot = 0.22
+bloom_max = 4.0
+bloom_recovery = 6.5
+recoil_vertical = 0.35
+recoil_horizontal = 0.2
+recoil_recovery = 12.0
+move_mult = 1.05
+classes = ["support"]
+fire_sound = "shot_energy"
+barrel_len = 0.42
+body_scale = Vector3(0.07, 0.1, 0.4)
+emissive = Color(0.35, 1, 0.7, 1)
+
+[sub_resource type="Resource" id="w_healburst"]
+script = ExtResource("2_wd")
+id = "healburst"
+display_name = "Triage Burst"
+archetype = "burst"
+damage = 1.0
+headshot_mult = 1.0
+rpm = 95.0
+automatic = false
+pellets = 3
+penetration = 0
+falloff_start = 6.0
+falloff_end = 20.0
+falloff_min = 0.35
+heal = 5.5
+mag_size = 9
+reserve_ammo = 54
+reload_time = 2.6
+ads_time = 0.28
+hip_spread = 3.4
+ads_spread = 1.1
+bloom_per_shot = 0.5
+bloom_max = 5.0
+bloom_recovery = 7.0
+recoil_vertical = 1.1
+recoil_horizontal = 0.6
+recoil_recovery = 9.0
+move_mult = 1.0
+classes = ["support"]
+fire_sound = "shot_shotgun"
+barrel_len = 0.34
+body_scale = Vector3(0.085, 0.115, 0.4)
+emissive = Color(0.3, 1, 0.65, 1)
+
+[sub_resource type="Resource" id="w_healdart"]
+script = ExtResource("2_wd")
+id = "healdart"
+display_name = "Suture Dart"
+archetype = "dart"
+damage = 1.0
+headshot_mult = 1.0
+rpm = 60.0
+automatic = false
+pellets = 1
+penetration = 0
+falloff_start = 30.0
+falloff_end = 70.0
+falloff_min = 0.7
+heal = 40.0
+mag_size = 4
+reserve_ammo = 16
+reload_time = 2.9
+ads_time = 0.38
+hip_spread = 3.0
+ads_spread = 0.12
+bloom_per_shot = 0.6
+bloom_max = 3.0
+bloom_recovery = 6.0
+recoil_vertical = 1.8
+recoil_horizontal = 0.4
+recoil_recovery = 7.0
+move_mult = 0.98
+classes = ["support"]
+fire_sound = "shot_dmr"
+zoom = 2.2
+barrel_len = 0.62
+body_scale = Vector3(0.055, 0.095, 0.55)
+emissive = Color(0.4, 1, 0.75, 1)
+
 [resource]
 script = ExtResource("1_col")
-items = [SubResource("w_ar"), SubResource("w_smg"), SubResource("w_shotgun"), SubResource("w_dmr"), SubResource("w_sniper"), SubResource("w_lmg"), SubResource("w_pistol"), SubResource("w_arc")]
+items = [SubResource("w_ar"), SubResource("w_smg"), SubResource("w_shotgun"), SubResource("w_dmr"), SubResource("w_sniper"), SubResource("w_lmg"), SubResource("w_pistol"), SubResource("w_arc"), SubResource("w_healbeam"), SubResource("w_healburst"), SubResource("w_healdart")]

@@ -17,6 +17,11 @@ extends Resource
 @export var falloff_end: float = 45.0
 @export var falloff_min: float = 0.6
 
+@export_group("Support")
+## Hit points restored per pellet when the shot lands on a living teammate. Above
+## zero the weapon is a healing weapon: it mends allies and deals no damage at all.
+@export var heal: float = 0.0
+
 @export_group("Handling")
 @export var mag_size: int = 30
 @export var reserve_ammo: int = 180

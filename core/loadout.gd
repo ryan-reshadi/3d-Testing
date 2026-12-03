@@ -94,16 +94,27 @@ func to_dict() -> Dictionary:
 	}
 
 
+## Serialised loadouts from before secondaries and ultimates existed carry neither
+## key. They fall back to the *loaded class's* own defaults rather than to the
+## ranger's, so an old profile still loads as the operator it was saved as.
 static func from_dict(d: Dictionary) -> Loadout:
 	var l := Loadout.new()
 	l.class_id = str(d.get("class_id", "ranger"))
 	l.weapon_id = str(d.get("weapon_id", "ar"))
 	l.attachments = (d.get("attachments", {}) as Dictionary).duplicate()
-	l.secondary_id = str(d.get("secondary_id", l.secondary_id))
-	l.secondary_attachments = (d.get("secondary_attachments", {}) as Dictionary).duplicate()
 	l.passive = str(d.get("passive", "reloader"))
 	l.ability_ids = (d.get("ability_ids", []) as Array).duplicate()
-	l.ultimate_id = str(d.get("ultimate_id", l.ultimate_id))
+
+	var cls: ClassDef = Db.classes.get(l.class_id, null)
+	l.secondary_id = str(d.get("secondary_id", ""))
+	if l.secondary_id == "":
+		l.secondary_id = Db.default_secondary(l.class_id, l.weapon_id)
+	l.secondary_attachments = (d.get("secondary_attachments", {}) as Dictionary).duplicate()
+	l.ultimate_id = str(d.get("ultimate_id", ""))
+	if l.ultimate_id == "":
+		l.ultimate_id = Db.default_ultimate(l.class_id)
+	if l.ability_ids.is_empty() and cls != null:
+		l.ability_ids = cls.abilities.slice(0, 2)
 	return l
 
 

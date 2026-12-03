@@ -45,8 +45,12 @@ A round ends when one team is eliminated, or on the 2:30 clock: most players ali
 then combined remaining health, then the round replays. Three-second deploy freeze at the
 start of each round. Abilities are per-round charges (two each), not cooldowns. Each class also picks one of two
 ultimates: the meter fills from the round clock and gains extra from damage actually dealt,
-and it resets at the start of every round. Each class carries a primary and a secondary
-weapon, each with its own attachment set and its own reserve of ammo.
+and it resets at the start of every round. The Support class fires heals instead of bullets:
+its weapons mend teammates and cannot hurt anyone, and healing charges its ultimate the way
+damage charges everyone else's. Each class carries a primary and a secondary
+weapon, each with its own attachment set and its own reserve of ammo. Five health packs sit
+around the arena (tunnel, loading bay, centre catwalk, and one per flank): walking over one
+restores 50 HP, and it returns after 25 seconds. Health still does not regenerate.
 
 Death puts you in a spectator camera on your squad until the round ends. Joining mid-round
 spectates until the next round; disconnecting hands your pawn to a bot instantly, keeping
@@ -70,7 +74,7 @@ GODOT="/c/Users/ryanr/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stabl
 # the three timeout resolutions. Fixed 60 fps so the 2:30 clock costs no wall time.
 "$GODOT" --headless --path . --fixed-fps 60 res://tests/match_run.tscn
 
-# All eight weapons in the live viewmodel, hip and aimed, through the shipping HUD.
+# Every weapon in the live viewmodel, hip and aimed, through the shipping HUD.
 # Asserts the sight line lands on the reticle and writes artifacts/render/w_*.png.
 # Needs a display, so do not pass --headless.
 "$GODOT" --path . res://tests/weapon_live_capture.tscn --resolution 1280x720

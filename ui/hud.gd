@@ -162,7 +162,10 @@ func _draw_weapon(pawn: Pawn) -> void:
 	var ammo_color := UIStyle.TEXT if weapon.ammo > 0 else UIStyle.WARN
 	_text_right(right, ammo_text, 40, ammo_color)
 	_text_right(right + Vector2(-72, 0), "/ %d" % weapon.reserve, 16, UIStyle.DIM)
-	_text_right(right + Vector2(0, 26), weapon.stats.display_name.to_upper(), 13, UIStyle.DIM)
+	var name_text := weapon.stats.display_name.to_upper()
+	if weapon.stats.is_healing():
+		name_text += "  ·  HEAL"
+	_text_right(right + Vector2(0, 26), name_text, 13, UIStyle.DIM)
 	if weapon.reloading:
 		var total := maxf(0.01, weapon.stats.reload_time)
 		var frac := 1.0 - weapon.reload_left / total
@@ -291,6 +294,9 @@ func _draw_crosshair(pawn: Pawn) -> void:
 	if pawn.weapon != null:
 		gap = pawn.weapon.crosshair_pixels()
 	var color := Color(0.95, 0.98, 1.0, 0.9)
+	# A support weapon mends whoever it lands on, so the reticle says so up front.
+	if pawn.stats != null and pawn.stats.is_healing():
+		color = Color(0.45, 1.0, 0.75, 0.95)
 	if pawn.is_sliding():
 		color.a = 0.35
 	var length := 7.0

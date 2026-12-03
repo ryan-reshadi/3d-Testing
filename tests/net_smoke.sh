@@ -6,10 +6,12 @@ set -uo pipefail
 GODOT="${1:-/c/Users/ryanr/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64_console.exe}"
 mkdir -p tests/logs
 
-"$GODOT" --headless --path . res://tests/net_smoke.tscn --quit-after 4200 -- --server > tests/logs/net_server.log 2>&1 &
+# The pickup stages wait out a real 25 s respawn, so the frame cap is generous;
+# each process quits itself when its assertions finish.
+"$GODOT" --headless --path . res://tests/net_smoke.tscn --quit-after 60000 -- --server > tests/logs/net_server.log 2>&1 &
 SERVER_PID=$!
 sleep 4
-"$GODOT" --headless --path . res://tests/net_smoke.tscn --quit-after 4200 -- --client > tests/logs/net_client.log 2>&1
+"$GODOT" --headless --path . res://tests/net_smoke.tscn --quit-after 60000 -- --client > tests/logs/net_client.log 2>&1
 CLIENT_STATUS=$?
 wait $SERVER_PID
 SERVER_STATUS=$?
@@ -29,4 +31,35 @@ if [ -n "$ENGINE_ERRORS" ]; then
   echo "NET_SMOKE_FAIL (engine errors in log)"
   exit 1
 fi
+
+# Every observable consequence of the pickup round trip must be present, not
+# just a successful process exit.
+REQUIRED=(
+  "PACK_NODE_OK role=server"
+  "CLIENT_WEAPON_REQUEST"
+  "SERVER_WEAPON_SWAPPED"
+  "CLIENT_WEAPON_APPLIED"
+  "SERVER_WEAPON_REJECTED"
+  "PACK_NODE_OK role=client"
+  "CLIENT_PICKUP_HEAL"
+  "SERVER_PICKUP_CONSUMED"
+  "CLIENT_PICKUP_NO_DOUBLE"
+  "SERVER_PICKUP_NO_DOUBLE"
+  "CLIENT_PICKUP_AVAILABLE"
+  "SERVER_PICKUP_RESPAWNED"
+  "CLIENT_PICKUP_REJECTED"
+  "SERVER_PICKUP_REJECTED"
+)
+MISSING=0
+for marker in "${REQUIRED[@]}"; do
+  if ! grep -q "$marker" tests/logs/net_server.log tests/logs/net_client.log; then
+    echo "NET_SMOKE_FAIL missing: $marker"
+    MISSING=1
+  fi
+done
+if [ "$MISSING" -ne 0 ]; then
+  exit 1
+fi
+echo "NET_SMOKE_WEAPONS_OK"
+echo "NET_SMOKE_PICKUPS_OK"
 echo "NET_SMOKE_PASS"

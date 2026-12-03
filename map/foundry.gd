@@ -13,6 +13,7 @@ var nav_region: NavigationRegion3D
 var geo_root: Node3D
 var spawns: Dictionary = { 0: [], 1: [] }
 var lanes: Array = []
+var pickups: Array = []
 
 
 func build() -> void:
@@ -23,6 +24,7 @@ func build() -> void:
 	_build_arena()
 	_build_spawns()
 	_build_decor()
+	_build_health_pickups()
 	_bake_navigation()
 	_lights()
 	lanes = [
@@ -139,6 +141,36 @@ func _build_decor() -> void:
 			var lamp := Kit.make_box(Vector3(0.6, 0.12, 0.6), Kit.material("trim"))
 			lamp.position = Vector3(x, 2.85, z)
 			add_child(lamp)
+
+
+## Fixed health-pack spots: west tunnel, east loading bay, the contested centre
+## catwalk, and one flank on each lane. Kept static so placement is testable.
+static func health_pickup_positions() -> Array:
+	return [
+		Vector3(-22.0, 0.0, 0.0),
+		Vector3(22.0, 0.0, 10.0),
+		Vector3(0.0, BRIDGE_Y, 0.0),
+		Vector3(-20.0, 0.0, 14.0),
+		Vector3(18.0, 0.0, -4.0),
+	]
+
+
+func _build_health_pickups() -> void:
+	var root := Node3D.new()
+	root.name = "HealthPickups"
+	add_child(root)
+	var spots := health_pickup_positions()
+	for i in spots.size():
+		var pack := HealthPickup.new()
+		pack.name = "HealthPickup%d" % i
+		pack.index = i
+		pack.position = spots[i]
+		root.add_child(pack)
+		pickups.append(pack)
+
+
+func health_pickups() -> Array:
+	return pickups
 
 
 func _bake_navigation() -> void:

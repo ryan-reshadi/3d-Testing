@@ -30,6 +30,8 @@ var recoil_horizontal: float = 0.35
 var recoil_recovery: float = 9.0
 var move_mult: float = 1.0
 var zoom: float = 1.5
+## Hit points restored per pellet on a teammate. 0 means an ordinary damaging weapon.
+var heal: float = 0.0
 
 var fire_sound: String = "shot_ar"
 var barrel_len: float = 0.55
@@ -43,6 +45,7 @@ static func build(def: WeaponDef, attachments: Array, passive: String = "") -> C
 	s.display_name = def.display_name
 	s.archetype = def.archetype
 	s.damage = def.damage
+	s.heal = def.heal
 	s.headshot_mult = def.headshot_mult
 	s.rpm = def.rpm
 	s.automatic = def.automatic
@@ -111,6 +114,7 @@ static func build(def: WeaponDef, attachments: Array, passive: String = "") -> C
 
 	# Clamps keep a stack of modifiers from producing unusable weapons.
 	s.damage = maxf(1.0, s.damage)
+	s.heal = maxf(0.0, s.heal)
 	s.rpm = clampf(s.rpm, 30.0, 1400.0)
 	s.mag_size = maxi(1, s.mag_size)
 	s.reserve_ammo = maxi(0, s.reserve_ammo)
@@ -137,6 +141,23 @@ func damage_at(distance: float) -> float:
 		return damage * falloff_min
 	var t := (distance - falloff_start) / maxf(0.01, falloff_end - falloff_start)
 	return damage * lerpf(1.0, falloff_min, t)
+
+
+## True for a support weapon: its shots mend teammates and never hurt anyone.
+func is_healing() -> bool:
+	return heal > 0.0
+
+
+## Healing of a single pellet at a distance, after the same range falloff as damage.
+func heal_at(distance: float) -> float:
+	if not is_healing():
+		return 0.0
+	if distance <= falloff_start:
+		return heal
+	if distance >= falloff_end:
+		return heal * falloff_min
+	var t := (distance - falloff_start) / maxf(0.01, falloff_end - falloff_start)
+	return heal * lerpf(1.0, falloff_min, t)
 
 
 func shots_to_kill(hp: float, distance: float, headshot := false) -> int:

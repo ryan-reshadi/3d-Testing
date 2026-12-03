@@ -524,6 +524,145 @@ static func _build_styles() -> void:
 		],
 	}
 
+	# --- Beam: the power cell drops out of the seat and a fresh one rises -------
+	_styles["beam"] = {
+		"gun_pos": [
+			[0.0, Vector3.ZERO],
+			[0.14, Vector3(-0.015, -0.06, 0.01)],
+			[0.34, Vector3(-0.02, -0.075, 0.02)],
+			[0.66, Vector3(-0.015, -0.055, 0.012)],
+			[0.90, Vector3(-0.004, -0.015, 0.0)],
+			[1.0, Vector3.ZERO],
+		],
+		"gun_rot": [
+			[0.0, Vector3.ZERO],
+			[0.14, Vector3(0.08, 0.14, -0.22)],
+			[0.34, Vector3(0.12, 0.20, -0.285)],
+			[0.66, Vector3(0.06, 0.10, -0.18)],
+			[0.90, Vector3(0.01, 0.02, -0.03)],
+			[1.0, Vector3.ZERO],
+		],
+		"mag_pos": [
+			[0.0, Vector3.ZERO],
+			[0.10, Vector3.ZERO],
+			[0.20, Vector3(0, -0.12, 0.02)],
+			[0.32, Vector3(0.01, -0.46, 0.04)],
+			[0.34, Vector3(0.01, -0.52, 0.04)],
+			[0.50, Vector3(0.01, -0.52, 0.04)],
+			[0.66, Vector3(0, -0.005, 0)],
+			[0.70, Vector3(0, 0.012, 0)],
+			[0.80, Vector3.ZERO],
+			[1.0, Vector3.ZERO],
+		],
+		"mag_rot": [
+			[0.0, Vector3.ZERO],
+			[0.20, Vector3.ZERO],
+			[0.34, Vector3(0.20, 0.0, 0.10)],
+			[0.50, Vector3(0.25, 0.0, 0.12)],
+			[0.70, Vector3.ZERO],
+			[1.0, Vector3.ZERO],
+		],
+		"mag_visible": [[0.0, true], [0.335, true], [0.34, false], [0.50, false], [0.505, true], [1.0, true]],
+	}
+
+	# --- Burst: a short rip and slap, the fastest reload on the roster ----------
+	_styles["burst"] = {
+		"gun_pos": [
+			[0.0, Vector3.ZERO],
+			[0.10, Vector3(-0.02, -0.07, 0.02)],
+			[0.26, Vector3(-0.025, -0.09, 0.03)],
+			[0.44, Vector3(-0.02, -0.08, 0.025)],
+			[0.62, Vector3(-0.01, -0.04, 0.01)],
+			[0.85, Vector3.ZERO],
+			[1.0, Vector3.ZERO],
+		],
+		"gun_rot": [
+			[0.0, Vector3.ZERO],
+			[0.10, Vector3(0.10, 0.18, -0.34)],
+			[0.26, Vector3(0.16, 0.24, -0.435)],
+			[0.44, Vector3(0.10, 0.16, -0.32)],
+			[0.62, Vector3(0.04, 0.06, -0.14)],
+			[0.85, Vector3.ZERO],
+			[1.0, Vector3.ZERO],
+		],
+		"mag_pos": [
+			[0.0, Vector3.ZERO],
+			[0.08, Vector3.ZERO],
+			[0.16, Vector3(0, -0.06, -0.02)],
+			[0.28, Vector3(0.01, -0.38, -0.06)],
+			[0.30, Vector3(0.01, -0.56, -0.08)],
+			[0.44, Vector3(0.01, -0.56, -0.08)],
+			[0.46, Vector3(0, -0.58, -0.02)],
+			[0.66, Vector3(0, -0.006, 0)],
+			[0.70, Vector3(0, 0.012, 0)],
+			[0.78, Vector3.ZERO],
+			[1.0, Vector3.ZERO],
+		],
+		"mag_rot": [
+			[0.0, Vector3.ZERO],
+			[0.12, Vector3.ZERO],
+			[0.28, Vector3(0.28, 0.0, 0.06)],
+			[0.44, Vector3(0.36, 0.0, 0.09)],
+			[0.60, Vector3(-0.06, 0.0, -0.03)],
+			[0.70, Vector3.ZERO],
+			[1.0, Vector3.ZERO],
+		],
+		"mag_visible": [[0.0, true], [0.295, true], [0.30, false], [0.455, false], [0.46, true], [1.0, true]],
+	}
+
+	# --- Dart: deep cant, a slow seat, then the bolt handle is worked -------------
+	_styles["dart"] = {
+		"gun_pos": [
+			[0.0, Vector3.ZERO],
+			[0.12, Vector3(-0.015, -0.05, 0.015)],
+			[0.30, Vector3(-0.02, -0.07, 0.025)],
+			[0.60, Vector3(-0.02, -0.065, 0.02)],
+			[0.78, Vector3(-0.01, -0.03, 0)],
+			[0.92, Vector3.ZERO],
+			[1.0, Vector3.ZERO],
+		],
+		"gun_rot": [
+			[0.0, Vector3.ZERO],
+			[0.12, Vector3(0.12, 0.20, -0.45)],
+			[0.30, Vector3(0.18, 0.26, -0.65)],
+			[0.60, Vector3(0.16, 0.22, -0.60)],
+			[0.78, Vector3(0.06, 0.10, -0.30)],
+			[0.92, Vector3.ZERO],
+			[1.0, Vector3.ZERO],
+		],
+		"mag_pos": [
+			[0.0, Vector3.ZERO],
+			[0.08, Vector3.ZERO],
+			[0.16, Vector3(0, -0.03, 0)],
+			[0.30, Vector3(0.02, -0.20, -0.03)],
+			[0.34, Vector3(0.02, -0.62, -0.05)],
+			[0.50, Vector3(0.02, -0.62, -0.05)],
+			[0.52, Vector3(0, -0.60, 0.02)],
+			[0.72, Vector3(0, -0.006, 0)],
+			[0.78, Vector3(0, 0.016, 0)],
+			[0.86, Vector3.ZERO],
+			[1.0, Vector3.ZERO],
+		],
+		"mag_rot": [
+			[0.0, Vector3.ZERO],
+			[0.16, Vector3.ZERO],
+			[0.32, Vector3(0.36, 0.0, 0.12)],
+			[0.50, Vector3(0.44, 0.0, 0.16)],
+			[0.66, Vector3(-0.08, 0.0, -0.04)],
+			[0.74, Vector3.ZERO],
+			[1.0, Vector3.ZERO],
+		],
+		"mag_visible": [[0.0, true], [0.335, true], [0.34, false], [0.505, false], [0.51, true], [1.0, true]],
+		"part_pos": [
+			[0.0, Vector3.ZERO],
+			[0.84, Vector3.ZERO],
+			[0.92, Vector3(0, 0, 0.07)],
+			[0.96, Vector3(0, 0, 0.07)],
+			[0.99, Vector3(0, 0, 0.01)],
+			[1.0, Vector3.ZERO],
+		],
+	}
+
 
 static func _vec(t: float, keys: Array) -> Vector3:
 	if keys.is_empty():

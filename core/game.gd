@@ -8,6 +8,7 @@ const BOT_NAMES_A := ["Rook", "Kestrel", "Anvil", "Moth"]
 const BOT_NAMES_B := ["Vulture", "Sable", "Cinder", "Drift"]
 const TEAM_NAMES := ["AZURE", "EMBER"]
 const TEAM_COLORS := [Color(0.28, 0.62, 1.0), Color(1.0, 0.42, 0.28)]
+const HEAL_COLOR := Color(0.35, 1.0, 0.7)
 
 var world: Node3D = null
 var pawns_root: Node3D = null
@@ -327,6 +328,7 @@ func _start_round() -> void:
 	_commit_pending()
 	round_index += 1
 	_despawn_all()
+	reset_health_pickups()
 	_spawn_round()
 	_set_phase(Phase.FREEZE, mode.freeze_time)
 	Events.round_started.emit(round_index)
@@ -720,9 +722,18 @@ func _resolve_shot(shooter: Pawn, origin: Vector3, dir: Vector3) -> void:
 		return
 	var collider: Variant = hit.get("collider")
 	var pos: Vector3 = hit.get("position")
+	var healing: bool = shooter.stats != null and shooter.stats.is_healing()
 	if collider is Pawn:
 		var victim := collider as Pawn
-		if victim.team == shooter.team or not victim.is_alive:
+		if not victim.is_alive:
+			return
+		if victim.team == shooter.team:
+			if healing:
+				_apply_heal_shot(shooter, victim, origin.distance_to(pos), pos)
+			return
+		if healing:
+			# Support weapons are inert against enemies: the shot lands and does nothing.
+			Audio.play_3d("impact", pos, -8.0)
 			return
 		var dist := origin.distance_to(pos)
 		var headshot := pos.distance_to(victim.get_head_position()) < 0.32
@@ -733,11 +744,35 @@ func _resolve_shot(shooter: Pawn, origin: Vector3, dir: Vector3) -> void:
 			damage_mult = shooter.ultimate.damage_multiplier()
 		var dmg := shooter.stats.damage_at(dist) * (headshot_mult if headshot else 1.0) * damage_mult
 		_apply_damage(shooter, victim, dmg, headshot, pos)
+	elif healing:
+		# A support weapon only ever mends pawns; props and walls just take the hit.
+		Audio.play_3d("impact", pos, -8.0)
 	elif collider != null and collider.has_method("take_damage"):
 		collider.take_damage(shooter.stats.damage_at(origin.distance_to(pos)))
 		Audio.play_3d("impact", pos, -8.0)
 	else:
 		Audio.play_3d("impact", pos, -12.0)
+
+
+## A support weapon's hit on a teammate. The heal takes the weapon's range falloff,
+## feeds the healer's ultimate meter the way damage does, and is broadcast so every
+## client shows the same health on the patient.
+func _apply_heal_shot(healer: Pawn, target: Pawn, dist: float, pos: Vector3) -> void:
+	if healer == null or target == null or not target.is_alive or healer.stats == null:
+		return
+	var healed := target.heal(healer.stats.heal_at(dist))
+	if healed <= 0.0:
+		return
+	AbilityFx.spawn_ring(target, pos, 0.7, HEAL_COLOR)
+	Audio.play_3d("ability_buff", pos, -13.0)
+	if healer.ultimate != null:
+		healer.ultimate.add_damage(healed)
+	if healer.is_local:
+		Events.local_hit_confirmed.emit(false, false)
+	if target.is_local:
+		Events.hud_toast.emit("+%d HEAL" % int(healed))
+	if Net.online and multiplayer.is_server():
+		Net.send_heal(target.slot, healed)
 
 
 func request_damage(attacker: Pawn, target: Pawn, amount: float, headshot: bool) -> void:
@@ -811,6 +846,20 @@ func apply_remote_hurt(slot: int, amount: float, headshot: bool) -> void:
 	var p := pawn_by_slot(slot)
 	if p != null and p.is_alive:
 		p.take_damage(amount, null, headshot)
+
+
+func apply_remote_heal(slot: int, amount: float) -> void:
+	if multiplayer.is_server():
+		return
+	var p := pawn_by_slot(slot)
+	if p == null or not p.is_alive:
+		return
+	var healed := p.heal(amount)
+	if healed <= 0.0:
+		return
+	AbilityFx.spawn_ring(p, p.global_position, 1.1, HealthPickup.COLOR)
+	if p.is_local:
+		Events.hud_toast.emit("+%d HEALTH" % int(healed))
 
 
 func on_pawn_died(pawn: Pawn, killer: Pawn, cause: String) -> void:
@@ -1016,6 +1065,56 @@ func _update_spectator(delta: float) -> void:
 		spectator.look_at(look_at_point, Vector3.UP)
 
 
+# --- health pickups ----------------------------------------------------------
+
+func health_pickups() -> Array:
+	if map != null and is_instance_valid(map):
+		return map.health_pickups()
+	return []
+
+
+func reset_health_pickups() -> void:
+	for pack in health_pickups():
+		pack.set_available(true)
+
+
+func _health_pickup(index: int) -> HealthPickup:
+	for pack in health_pickups():
+		if pack.index == index:
+			return pack
+	return null
+
+
+func _public_pickups() -> Array:
+	var out: Array = []
+	for pack in health_pickups():
+		out.append(pack.available)
+	return out
+
+
+func _pawn_for_peer(peer: int) -> Pawn:
+	for p in all_pawns():
+		if p.peer_id == peer and not p.is_bot:
+			return p
+	return null
+
+
+## Server-only: a client found a pack under its pawn. Validate ownership and
+## proximity against the server copy, then consume it authoritatively.
+func resolve_health_pickup(index: int, sender_peer: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var pack := _health_pickup(index)
+	if pack == null or not pack.available:
+		return
+	var p := _pawn_for_peer(sender_peer)
+	if p == null or not p.is_alive:
+		return
+	if p.global_position.distance_to(pack.global_position) > HealthPickup.PICK_RANGE:
+		return
+	pack.consume(p)
+
+
 # --- network glue -----------------------------------------------------------
 
 func _public_roster() -> Array:
@@ -1048,6 +1147,7 @@ func push_match_state() -> void:
 		"reason": last_round_reason,
 		"match_winner": match_winner,
 		"roster": _public_roster(),
+		"pickups": _public_pickups(),
 	})
 
 
@@ -1075,6 +1175,10 @@ func apply_remote_state(state: Dictionary) -> void:
 		var synced := pawn_by_slot(int(r.get("slot", 0)))
 		if synced != null and synced.ultimate != null:
 			synced.ultimate.sync_charge(float(r.get("ult", 0.0)), round_index)
+	var pickup_states: Array = state.get("pickups", [])
+	var packs := health_pickups()
+	for i in mini(pickup_states.size(), packs.size()):
+		(packs[i] as HealthPickup).set_available(bool(pickup_states[i]))
 	if mode == null:
 		mode = Db.mode("elimination")
 	Events.phase_changed.emit(phase, phase_time)

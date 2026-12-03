@@ -22,6 +22,11 @@ var _shoulder_r: Node3D
 var _tag: Label3D
 var _tag_color: Color = Color.WHITE
 var _tag_enabled: bool = false
+var _hp_bar: Node3D
+var _hp_bg: MeshInstance3D
+var _hp_fill: MeshInstance3D
+var _hp_bg_mat: StandardMaterial3D
+var _hp_fill_mat: StandardMaterial3D
 
 var _walk_cycle: float = 0.0
 var _crouch: float = 0.0
@@ -32,6 +37,11 @@ var display_name: String = ""
 var is_visible_enemy: bool = true
 
 const HIP := 0.95
+
+## The teammate health bar is drawn screen-constant, like the name tag above it.
+const HP_BAR_WIDTH := 0.9
+const HP_BAR_HEIGHT := 0.058
+const HP_BAR_PIXELS := 96.0
 
 
 func build(class_def: ClassDef, p_team_color: Color, loadout: Loadout, p_name: String) -> void:
@@ -108,6 +118,7 @@ func build(class_def: ClassDef, p_team_color: Color, loadout: Loadout, p_name: S
 	_tag.position = Vector3(0, 2.15, 0)
 	add_child(_tag)
 	_tag.visible = false
+	_build_health_bar()
 
 
 func _limb(size: Vector3, mat: Material, pivot: Vector3, radius: float = -1.0) -> Node3D:
@@ -151,6 +162,96 @@ func set_name_tag_visible(value: bool) -> void:
 	_tag_enabled = value
 	if _tag != null:
 		_tag.visible = value
+	if not value and _hp_bar != null:
+		_hp_bar.visible = false
+
+
+## Teammates carry their health over their head. The backing and fill are quads whose
+## frame is rebuilt against the camera each frame, so the bar stays level and square
+## to the screen even though the body underneath it turns.
+func _build_health_bar() -> void:
+	_hp_bar = Node3D.new()
+	_hp_bar.name = "HealthBar"
+	_hp_bar.visible = false
+	add_child(_hp_bar)
+
+	_hp_bg_mat = _bar_material(Color(0.02, 0.03, 0.05, 0.8), 0)
+	_hp_bg = _bar_mesh(_hp_bg_mat, Vector2(HP_BAR_WIDTH + 0.028, HP_BAR_HEIGHT * 1.7))
+	_hp_bg.position = Vector3(0, 0, -0.002)
+	_hp_bar.add_child(_hp_bg)
+
+	_hp_fill_mat = _bar_material(Color(0.35, 0.8, 0.65, 0.95), 1)
+	_hp_fill = _bar_mesh(_hp_fill_mat, Vector2(HP_BAR_WIDTH, HP_BAR_HEIGHT))
+	_hp_bar.add_child(_hp_fill)
+
+
+func _bar_material(color: Color, priority: int) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Depth-tested like the tag: a teammate behind a wall keeps their bar behind it.
+	mat.no_depth_test = false
+	mat.albedo_color = color
+	mat.render_priority = priority
+	return mat
+
+
+func _bar_mesh(mat: StandardMaterial3D, quad: Vector2) -> MeshInstance3D:
+	var mesh := QuadMesh.new()
+	mesh.size = quad
+	mesh.material = mat
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	return node
+
+
+func _update_health_bar(alpha: float, point: Vector3, dist: float) -> void:
+	if _hp_bar == null:
+		return
+	var body := get_parent() as Pawn
+	var local := Game.local_pawn
+	# Only the local player's own squad, and never over their own head.
+	if body == null or body.health == null or not body.is_alive or local == null \
+			or body == local or body.team != local.team or alpha <= 0.02:
+		_hp_bar.visible = false
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		_hp_bar.visible = false
+		return
+	var frac := clampf(body.health.hp / maxf(1.0, body.health.max_hp), 0.0, 1.0)
+	# Shrinks toward its left edge instead of from the middle.
+	_hp_fill.scale = Vector3(frac, 1.0, 1.0)
+	_hp_fill.position = Vector3(-HP_BAR_WIDTH * (1.0 - frac) * 0.5, 0.0, 0.001)
+	var col := Color(0.35, 0.8, 0.65)
+	if frac < 0.3:
+		col = UIStyle.WARN
+	elif frac < 0.6:
+		col = UIStyle.ACCENT_WARM
+	_hp_fill_mat.albedo_color = Color(col.r, col.g, col.b, 0.95 * alpha)
+	_hp_bg_mat.albedo_color = Color(0.02, 0.03, 0.05, 0.8 * alpha)
+	# 96 px wide at any distance, so a teammate across the yard is still readable.
+	var vp_h := maxf(64.0, get_viewport().get_visible_rect().size.y)
+	var world_per_px := 2.0 * dist * tan(deg_to_rad(cam.fov) * 0.5) / vp_h
+	var s := world_per_px * HP_BAR_PIXELS / HP_BAR_WIDTH
+	var basis := cam.global_transform.basis.scaled(Vector3.ONE * s)
+	# Clear of the name tag's 28 px text, which is centred on `point`.
+	_hp_bar.global_transform = Transform3D(basis, point - cam.global_transform.basis.y * (world_per_px * 22.0))
+	_hp_bar.visible = true
+
+
+## What the bar is actually showing, for the harness: visible, fill fraction and colour.
+func teammate_bar_visible() -> bool:
+	return _hp_bar != null and _hp_bar.visible
+
+
+func teammate_bar_fraction() -> float:
+	return _hp_fill.scale.x if _hp_fill != null else 0.0
+
+
+func teammate_bar_color() -> Color:
+	return _hp_fill_mat.albedo_color if _hp_fill_mat != null else Color.BLACK
 
 
 ## Nameplates are decluttered per frame: gone under 2.5 m, faded in by 18 m and out by
@@ -176,6 +277,7 @@ func _update_tag() -> void:
 			alpha = 0.0
 	_tag.visible = alpha > 0.02
 	_tag.modulate = Color(_tag_color.r, _tag_color.g, _tag_color.b, alpha)
+	_update_health_bar(alpha, point, dist)
 
 
 func set_aim_pitch(pitch: float) -> void:
@@ -197,6 +299,8 @@ func set_dead() -> void:
 		_visor_plate.visible = false
 	if _tag != null:
 		_tag.visible = false
+	if _hp_bar != null:
+		_hp_bar.visible = false
 
 
 func is_dead() -> bool:

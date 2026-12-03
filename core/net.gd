@@ -195,6 +195,18 @@ func _hurt(slot: int, amount: float, headshot: bool) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
+func _heal(slot: int, amount: float) -> void:
+	Game.apply_remote_heal(slot, amount)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _health_pickup(index: int) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.resolve_health_pickup(index, multiplayer.get_remote_sender_id())
+
+
+@rpc("authority", "call_remote", "reliable")
 func _kill(victim_slot: int, killer_slot: int, cause: String) -> void:
 	Game.apply_remote_kill(victim_slot, killer_slot, cause)
 
@@ -224,6 +236,16 @@ func send_despawn() -> void:
 func send_hurt(slot: int, amount: float, headshot: bool) -> void:
 	if online and multiplayer.is_server():
 		_hurt.rpc(slot, amount, headshot)
+
+
+func send_heal(slot: int, amount: float) -> void:
+	if online and multiplayer.is_server():
+		_heal.rpc(slot, amount)
+
+
+func send_health_pickup(index: int) -> void:
+	if online and not multiplayer.is_server():
+		_health_pickup.rpc_id(1, index)
 
 
 func send_kill(victim_slot: int, killer_slot: int, cause: String) -> void:

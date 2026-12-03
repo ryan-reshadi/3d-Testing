@@ -105,8 +105,12 @@ func fill_result() -> void:
 		_result_title.add_theme_color_override("font_color", UIStyle.TEAM[Game.match_winner])
 	_result_score.text = "%s  %d  —  %d  %s" % [Game.team_name(0), int(Game.scores[0]), int(Game.scores[1]), Game.team_name(1)]
 	if pawn != null:
-		_result_stats.text = "%d kills · %d deaths · %d damage dealt\nLevel %d · %d XP" % [
-			pawn.kills, pawn.deaths, int(pawn.damage_dealt), Profile.level, Profile.xp
+		var kills: int = pawn.kills
+		var deaths: int = pawn.deaths
+		_result_stats.text = "%d %s · %d %s · %d damage dealt\nLevel %d · %d XP" % [
+			kills, "kill" if kills == 1 else "kills",
+			deaths, "death" if deaths == 1 else "deaths",
+			int(pawn.damage_dealt), Profile.level, Profile.xp,
 		]
 	else:
 		_result_stats.text = "No local operator this match."

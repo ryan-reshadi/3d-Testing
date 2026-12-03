@@ -1,4 +1,4 @@
-[gd_resource type="Resource" load_steps=7 format=3]
+[gd_resource type="Resource" load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://core/resources/resource_collection.gd" id="1_col"]
 [ext_resource type="Script" path="res://core/resources/class_def.gd" id="2_cls"]
@@ -59,6 +59,20 @@ ultimates = ["ult_oracle", "ult_rail"]
 weapons = ["sniper", "dmr", "pistol"]
 secondaries = ["pistol", "dmr"]
 
+[sub_resource type="Resource" id="c_support"]
+script = ExtResource("2_cls")
+id = "support"
+display_name = "Support"
+description = "Sustain. Fires heals instead of bullets: their weapons mend teammates and cannot hurt anyone."
+armor = 105
+speed_mult = 1.02
+color = Color(0.4, 0.95, 0.75, 1)
+accent = Color(0.55, 1, 0.85, 1)
+abilities = ["pod", "adrenaline", "stance"]
+ultimates = ["ult_sanctuary", "ult_vigil"]
+weapons = ["healbeam", "healburst", "healdart"]
+secondaries = ["healdart", "healburst"]
+
 [resource]
 script = ExtResource("1_col")
-items = [SubResource("c_vanguard"), SubResource("c_ranger"), SubResource("c_warden"), SubResource("c_sentinel")]
+items = [SubResource("c_vanguard"), SubResource("c_ranger"), SubResource("c_warden"), SubResource("c_sentinel"), SubResource("c_support")]

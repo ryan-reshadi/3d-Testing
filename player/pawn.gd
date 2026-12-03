@@ -513,6 +513,13 @@ func refill_ammo() -> void:
 			w.refill()
 
 
+## Restores hit points and returns the amount actually healed.
+func heal(amount: float) -> float:
+	if health == null or not is_alive:
+		return 0.0
+	return health.heal(amount)
+
+
 func take_damage(amount: float, source: Pawn, headshot: bool = false, _hit_pos: Vector3 = Vector3.ZERO) -> void:
 	if not is_alive:
 		return

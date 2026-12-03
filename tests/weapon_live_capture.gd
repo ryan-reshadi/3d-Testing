@@ -60,6 +60,11 @@ func _ready() -> void:
 		var wid := str(id)
 		if only != "" and wid != only:
 			continue
+		# This file covers the eight primary weapons. Support tools added to the weapon
+		# order later (the healing line) have no carrier or optic here; they need their
+		# own capture rather than being shot as a rifle fallback.
+		if only == "" and not CARRIER.has(wid):
+			continue
 		await _capture(wid)
 
 	print("--- %d checks, %d failures, %d shots ---" % [checks, failures.size(), shots])
@@ -263,11 +268,11 @@ func _assert_weapon_identity(wid: String, pawn: Pawn) -> void:
 	var vm: Viewmodel = pawn.viewmodel
 	var vm_id: String = vm.stats.weapon_id if vm != null and vm.stats != null else "none"
 	var gun: GunModel = vm.get_node_or_null("Gun") as GunModel if vm != null else null
-	# Mirrors the builder's contract (GunModel.build): receiver at least 0.24 m, barrel at
-	# least 0.12 m, and the reported length is receiver + barrel.
+	# Mirrors the builder's intent, not its code: a pistol keeps its barrel inside the
+	# slide, so its length is the slide plus a crown, not slide + authored barrel.
 	var want := -1.0
 	if def != null:
-		want = maxf(0.24, def.body_scale.z) + maxf(0.12, def.barrel_len)
+		want = maxf(0.24, def.body_scale.z) + (0.045 if def.archetype == "pistol" else maxf(0.12, def.barrel_len))
 	var got := gun.overall_length if gun != null else -1.0
 	var visible_slot := -1
 	for i in pawn.viewmodels.size():
@@ -282,9 +287,7 @@ func _assert_weapon_identity(wid: String, pawn: Pawn) -> void:
 	check(visible_slot == pawn.active_weapon_index,
 		"%s: only the active slot's viewmodel is on screen (visible %d, active %d)" % [wid, visible_slot, pawn.active_weapon_index])
 	if def != null and def.archetype == "pistol":
-		# The solid slide and short barrel are what make the sidearm read compact next to
-		# the rifles; a pistol built at carbine length would pass every check above.
-		check(got < 0.55, "%s: the sidearm stays carbine-short (%.2f m)" % [wid, got])
+		check(got <= 0.35, "%s: the sidearm is pistol-length, not a carbine (%.2f m)" % [wid, got])
 		check(gun != null and gun.rear.get_child_count() == 0, "%s: the sidearm has no stock" % wid)
 
 
@@ -672,7 +675,6 @@ func _check_lit(wid: String, img: Image, rect: Rect2) -> void:
 	if lums.size() > 8:
 		surface = lums[mini(lums.size() - 1, int(float(lums.size()) * 0.92))]
 	var coverage := float(hot) / maxf(1.0, float(sampled))
-	print("LIT %s coverage=%.3f surface=%.3f blown=%d/%d" % [wid, coverage, surface, blown, sampled])
 	check(coverage > 0.06, "%s: weapon covers a lit area (%.0f%% of frame box above 0.30)" % [wid, coverage * 100.0])
 	check(surface > 0.35, "%s: weapon surface is lit, not a dark shape (92nd pct luminance %.2f)" % [wid, surface])
 	check(blown <= maxi(2, sampled / 80), "%s: no blown-out face (%d of %d samples over 0.95)" % [wid, blown, sampled])

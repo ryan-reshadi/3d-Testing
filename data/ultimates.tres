@@ -1,4 +1,4 @@
-[gd_resource type="Resource" load_steps=11 format=3]
+[gd_resource type="Resource" load_steps=13 format=3]
 
 [ext_resource type="Script" path="res://core/resources/resource_collection.gd" id="1_col"]
 [ext_resource type="Script" path="res://core/resources/ultimate_def.gd" id="2_ult"]
@@ -117,6 +117,34 @@ power = 85.0
 reach = 90.0
 color = Color(0.85, 0.45, 0.9, 1)
 
+[sub_resource type="Resource" id="u_sanctuary"]
+script = ExtResource("2_ult")
+id = "ult_sanctuary"
+display_name = "Sanctuary Field"
+class_id = "support"
+description = "A wide field that refills ammo and mends armour for twenty seconds."
+kind = "resupply"
+charge_time = 150.0
+charge_per_damage = 0.001
+duration = 20.0
+radius = 9.0
+power = 25.0
+color = Color(0.4, 1, 0.75, 1)
+
+[sub_resource type="Resource" id="u_vigil"]
+script = ExtResource("2_ult")
+id = "ult_vigil"
+display_name = "Vigil Sweep"
+class_id = "support"
+description = "Reveals every living enemy to the squad for six seconds."
+kind = "oracle"
+charge_time = 130.0
+charge_per_damage = 0.0012
+duration = 6.0
+radius = 0.0
+power = 1.0
+color = Color(0.55, 1, 0.85, 1)
+
 [resource]
 script = ExtResource("1_col")
-items = [SubResource("u_bulwark"), SubResource("u_quake"), SubResource("u_rush"), SubResource("u_deadeye"), SubResource("u_resupply"), SubResource("u_swarm"), SubResource("u_oracle"), SubResource("u_rail")]
+items = [SubResource("u_bulwark"), SubResource("u_quake"), SubResource("u_rush"), SubResource("u_deadeye"), SubResource("u_resupply"), SubResource("u_swarm"), SubResource("u_oracle"), SubResource("u_rail"), SubResource("u_sanctuary"), SubResource("u_vigil")]

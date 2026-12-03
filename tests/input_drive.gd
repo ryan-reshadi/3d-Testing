@@ -164,8 +164,15 @@ func _ready() -> void:
 
 	# --- reload ---------------------------------------------------------------
 	_key(KEY_R, true)
-	await _physics(3)
+	await _physics(2)
 	_key(KEY_R, false)
+	# The press is latched and acted on by the weapon's next unfrozen frame; a round can
+	# flip into its freeze right between the press and the read, so poll a few frames
+	# instead of sampling one instant.
+	for i in 30:
+		if pawn.weapon.reloading:
+			break
+		await get_tree().physics_frame
 	if not pawn.weapon.reloading:
 		print("RELOAD_DEBUG ammo=%d reserve=%d alive=%s frozen=%s phase=%d ui_block=%s intent=%s wish=%s cooldown=%.2f" % [
 			pawn.weapon.ammo, pawn.weapon.reserve, str(pawn.is_alive), str(Game.is_frozen()), Game.phase,
@@ -174,6 +181,39 @@ func _ready() -> void:
 	await _physics(150)
 	check(not pawn.weapon.reloading, "the reload finishes")
 	check(pawn.weapon.ammo == pawn.weapon.stats.mag_size, "reload refills the magazine (%d/%d)" % [pawn.weapon.ammo, pawn.weapon.stats.mag_size])
+
+	# --- weapon swap -----------------------------------------------------------
+	# 2 draws the secondary and X cycles back, through HumanIntent's weapon wishes
+	# into Pawn.equip: the swap locks fire and ADS for 0.35 s and each gun keeps its
+	# own magazine while it is holstered.
+	await _wait_live()
+	var primary_ammo: int = pawn.weapons[0].ammo
+	_key(KEY_2, true)
+	await _physics(3)
+	_key(KEY_2, false)
+	await _physics(2)
+	check(pawn.active_weapon_index == 1, "2 draws the secondary (index=%d)" % pawn.active_weapon_index)
+	check(pawn.stats == pawn.stats_secondary, "the secondary becomes the active stats")
+	check(pawn.weapon == pawn.weapons[1], "the secondary becomes the active weapon")
+	check(pawn.swap_lock > 0.0, "drawing a weapon locks it briefly")
+	var secondary_ammo: int = pawn.weapon.ammo
+	_mouse_button(MOUSE_BUTTON_LEFT, true)
+	await _physics(2)
+	_mouse_button(MOUSE_BUTTON_LEFT, false)
+	check(pawn.weapon.ammo == secondary_ammo, "the swap lockout blocks fire")
+	_mouse_button(MOUSE_BUTTON_RIGHT, true)
+	await _physics(2)
+	check(pawn.ads_frac() < 0.05, "the swap lockout blocks ADS (ads=%.2f)" % pawn.ads_frac())
+	_mouse_button(MOUSE_BUTTON_RIGHT, false)
+	await _physics(30)
+	_key(KEY_X, true)
+	await _physics(2)
+	_key(KEY_X, false)
+	await _physics(3)
+	check(pawn.active_weapon_index == 0, "X cycles back to the primary")
+	check(pawn.stats == pawn.stats_primary, "the primary becomes the active stats again")
+	check(pawn.weapons[0].ammo == primary_ammo, "the holstered primary kept its magazine (%d -> %d)" % [primary_ammo, pawn.weapons[0].ammo])
+	await _physics(25)
 
 	# --- ADS: FOV, optic zoom, speed, reticle ----------------------------------
 	var hip_fov := pawn.camera.fov

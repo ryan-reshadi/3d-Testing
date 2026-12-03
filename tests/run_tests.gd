@@ -18,6 +18,31 @@ class StubIntent:
 		pass
 
 
+## The real bot brain driving a pawn that is not allowed to walk. Sprinting blocks
+## fire, so a test about whether a bot's shot lands has to pin locomotion or it would
+## measure pathing instead.
+class PlantedBotIntent:
+	extends IntentSource
+
+	var brain: BotBrain
+	var pawn: Pawn
+
+	func _init(p_pawn: Pawn, p_director: SquadDirector) -> void:
+		pawn = p_pawn
+		absolute_aim = true
+		brain = BotBrain.new(p_pawn, p_director)
+
+	func update(delta: float) -> void:
+		if pawn == null or not pawn.is_alive:
+			return
+		brain.think(delta, self)
+		move_dir = Vector2.ZERO
+		wish_sprint = false
+		wish_crouch = false
+		wish_jump = false
+		wish_slide = false
+
+
 func _ready() -> void:
 	await get_tree().process_frame
 	print("=== NULL SECTOR test run ===")
@@ -30,7 +55,13 @@ func _ready() -> void:
 	await _test_reload_pose()
 	await _test_movement()
 	await _test_secondary_weapons()
+	await _test_weapon_net()
+	await _test_ultimate_kinds()
 	await _test_ultimates()
+	await _test_bot_weapon_swap()
+	await _test_health_pickups()
+	await _test_teammate_health()
+	await _test_support_healing()
 	await _test_bot_match()
 	await _test_match_flow()
 
@@ -59,8 +90,8 @@ func _test_content() -> void:
 	print("[content]")
 	for err in Db.load_errors:
 		check(false, "content load error: %s" % err)
-	check(Db.weapons.size() == 8, "expected 8 weapons, got %d" % Db.weapons.size())
-	check(Db.classes.size() == 4, "expected 4 classes, got %d" % Db.classes.size())
+	check(Db.weapons.size() == 11, "expected 11 weapons, got %d" % Db.weapons.size())
+	check(Db.classes.size() == 5, "expected 5 classes, got %d" % Db.classes.size())
 	check(Db.attachments.size() >= 15, "expected >=15 attachments, got %d" % Db.attachments.size())
 	check(Db.gadgets.size() >= 9, "expected >=9 gadgets, got %d" % Db.gadgets.size())
 	check(Db.ultimates.size() >= 8, "expected >=8 ultimates, got %d" % Db.ultimates.size())
@@ -78,6 +109,17 @@ func _test_content() -> void:
 		check(cls.ultimates.size() >= 2, "class %s needs 2 ultimate options" % cid)
 		for uid in cls.ultimates:
 			check(Db.ultimates.has(uid), "class %s ultimate %s missing" % [cid, uid])
+			if Db.ultimates.has(uid):
+				var u: UltimateDef = Db.ultimates[uid]
+				check(u.class_id == cid, "ultimate %s belongs to %s, not %s" % [uid, cid, u.class_id])
+				check(u.kind != "", "ultimate %s has an effect kind" % uid)
+
+	# Every effect kind the plan lists has a definition to drive it.
+	var kinds: Array = []
+	for uid in Db.ultimate_order:
+		kinds.append((Db.ultimates[uid] as UltimateDef).kind)
+	for kind in ["bastion", "quake", "rush", "deadeye", "resupply", "swarm", "oracle", "rail"]:
+		check(kinds.has(kind), "ultimate kind %s has a definition" % kind)
 
 	for slot in Loadout.SLOTS:
 		var any := false
@@ -136,8 +178,17 @@ func _test_stats() -> void:
 	for wid in Db.weapon_order:
 		var def: WeaponDef = Db.weapons[wid]
 		var s := ComputedStats.build(def, [], "")
-		check(s.damage > 0.0 and s.rpm > 0.0, "weapon %s has invalid stats" % wid)
-		check(s.shots_to_kill(100.0, 10.0) < 40, "weapon %s cannot realistically kill" % wid)
+		if def.heal > 0.0:
+			# Support weapons are measured in restored health, not in kills.
+			check(s.is_healing(), "weapon %s must resolve as a healing weapon" % wid)
+			check(s.heal_at(1.0) > 0.0, "weapon %s heals at close range" % wid)
+			check(s.heal_at(def.falloff_end * 2.0) > 0.0, "weapon %s still heals at long range" % wid)
+			check(s.heal_at(1.0) > s.heal_at(def.falloff_end * 2.0), "weapon %s heal falls off with range" % wid)
+			check(s.damage_at(2.0) <= 1.0, "weapon %s deals no real damage" % wid)
+		else:
+			check(s.damage > 0.0 and s.rpm > 0.0, "weapon %s has invalid stats" % wid)
+			check(s.shots_to_kill(100.0, 10.0) < 40, "weapon %s cannot realistically kill" % wid)
+			check(s.heal_at(5.0) == 0.0, "weapon %s must not heal" % wid)
 		check(s.mag_size >= 1 and s.reload_time >= 0.4, "weapon %s mag/reload clamp" % wid)
 		var all_atts: Array = []
 		for slot in Loadout.SLOTS:
@@ -190,6 +241,60 @@ func _test_loadouts() -> void:
 	check(broken.ability_ids.size() == 2, "sanitize() must leave exactly 2 abilities")
 	check(broken.secondary_id != broken.weapon_id, "sanitize() must leave a distinct secondary")
 	check(Db.ultimates.has(broken.ultimate_id), "sanitize() must leave a valid ultimate")
+
+	# Every class must offer both pools, and is_valid() must reject what Db would not
+	# have written: unknown ids, one gun in both slots, another class's ultimate.
+	for cid in Db.class_order:
+		check(Db.secondaries_for_class(cid).size() >= 1, "%s offers at least one secondary" % cid)
+		check(Db.ultimates_for_class(cid).size() >= 2, "%s offers at least two ultimates" % cid)
+	check(Db.secondaries_for_class("does_not_exist").is_empty(), "an unknown class has no secondaries")
+	check(Db.ultimates_for_class("does_not_exist").is_empty(), "an unknown class has no ultimates")
+
+	var clash := Db.default_loadout("ranger")
+	clash.secondary_id = clash.weapon_id
+	check(not clash.is_valid(), "a primary carried as the secondary is invalid")
+	clash.sanitize()
+	check(clash.is_valid() and clash.secondary_id != clash.weapon_id,
+		"sanitize() separates a primary/secondary clash")
+
+	var unknown_secondary := Db.default_loadout("vanguard")
+	unknown_secondary.secondary_id = "not_a_weapon"
+	check(not unknown_secondary.is_valid(), "an unknown secondary id is invalid")
+	unknown_secondary.sanitize()
+	check(unknown_secondary.is_valid(), "sanitize() repairs an unknown secondary")
+	check(unknown_secondary.secondary_id == Db.default_secondary("vanguard", unknown_secondary.weapon_id),
+		"a repaired secondary falls back to the class default")
+
+	var foreign_ult := Db.default_loadout("vanguard")
+	foreign_ult.ultimate_id = "ult_oracle"
+	check(not foreign_ult.is_valid(), "another class's ultimate is invalid")
+	foreign_ult.sanitize()
+	check(foreign_ult.ultimate_id == Db.default_ultimate("vanguard"),
+		"sanitize() restores the class's own ultimate")
+
+	var unknown_ult := Db.default_loadout("sentinel")
+	unknown_ult.ultimate_id = "ult_does_not_exist"
+	check(not unknown_ult.is_valid(), "an unknown ultimate id is invalid")
+	unknown_ult.sanitize()
+	check(Db.ultimates.has(unknown_ult.ultimate_id), "sanitize() repairs an unknown ultimate")
+
+	# A profile written before secondaries and ultimates existed still loads, with its
+	# own class's defaults instead of the ranger's.
+	var legacy := Loadout.from_dict({
+		"class_id": "warden",
+		"weapon_id": "arc",
+		"attachments": {},
+		"passive": "reloader",
+		"ability_ids": ["pod", "drone"],
+	})
+	check(legacy.is_valid(), "an old profile loads with only its original fields")
+	check(legacy.secondary_id == Db.default_secondary("warden", "arc"),
+		"an old profile falls back to its class's default secondary")
+	check(legacy.ultimate_id == Db.default_ultimate("warden"),
+		"an old profile falls back to its class's default ultimate")
+	var ancient := Loadout.from_dict({ "class_id": "support", "weapon_id": "healbeam" })
+	check(ancient.ability_ids.size() == 2, "a profile without abilities gets its class's first two")
+	check(ancient.is_valid(), "the oldest possible profile still loads and validates")
 
 
 # --- generated assets -------------------------------------------------------
@@ -410,7 +515,13 @@ func _make_pawn(class_id: String) -> Pawn:
 func _test_secondary_weapons() -> void:
 	print("[secondary weapons]")
 	var floor_node := _make_floor()
+	# A bare world keeps live weapon fire resolving instead of dereferencing null.
+	var world_host := Node3D.new()
+	add_child(world_host)
+	var previous_world := Game.world
+	var previous_local := Game.local_pawn
 	var previous_phase := Game.phase
+	Game.world = world_host
 	Game.phase = Game.Phase.LIVE
 	var pawn := _make_pawn("ranger")
 	await get_tree().physics_frame
@@ -444,9 +555,238 @@ func _test_secondary_weapons() -> void:
 		check(not pawn.equip(1), "a dead pawn cannot swap")
 		pawn.is_alive = true
 
+		# Each gun keeps its own reserve and cooldown, and a holstered reload pauses
+		# instead of finishing in the pouch.
+		primary.reserve = 40
+		secondary.reserve = 7
+		primary.cooldown = 0.5
+		secondary.cooldown = 0.5
+		check(pawn.equip(1), "the secondary can be drawn again")
+		check(primary.reserve == 40 and secondary.reserve == 7, "each weapon keeps its own reserve")
+		primary.reloading = true
+		primary.reload_left = 1.0
+		for i in 6:
+			await get_tree().process_frame
+		approx(primary.reload_left, 1.0, 0.001, "a holstered reload pauses")
+		approx(primary.cooldown, 0.5, 0.0001, "a holstered weapon's cooldown does not advance")
+		check(secondary.cooldown < 0.5, "the active weapon's cooldown advances")
+		primary.reloading = false
+		primary.reload_left = 0.0
+
+		# The holstered gun never fires, even with the trigger held down.
+		secondary.cooldown = 0.0
+		primary.ammo = 10
+		secondary.ammo = 10
+		var fire_guard := 0
+		while pawn.swap_lock > 0.0 and fire_guard < 120:
+			await get_tree().process_frame
+			fire_guard += 1
+		pawn.intent.wish_fire = true
+		for i in 20:
+			await get_tree().process_frame
+		pawn.intent.wish_fire = false
+		check(secondary.ammo < 10, "the active weapon fires with the trigger held")
+		check(primary.ammo == 10, "the holstered weapon never fires")
+
+		# The swap lockout blocks fire and ADS for its 0.35 s.
+		check(pawn.equip(0), "the primary can be drawn once more")
+		var lock_ammo := primary.ammo
+		check(not primary.can_aim(), "a swap blocks aiming down sights")
+		pawn.intent.wish_ads = true
+		pawn.intent.wish_fire = true
+		primary.try_fire()
+		check(primary.ammo == lock_ammo, "a swap blocks firing during its lockout")
+		await get_tree().process_frame
+		check(pawn.ads_frac() < 0.05, "a swap keeps the sights down during its lockout")
+		pawn.intent.wish_ads = false
+		pawn.intent.wish_fire = false
+		var aim_guard := 0
+		while pawn.swap_lock > 0.0 and aim_guard < 120:
+			await get_tree().process_frame
+			aim_guard += 1
+		check(primary.can_aim(), "aiming returns once the swap lockout expires")
+
+		# The third-person silhouette rebuilds for the weapon that is actually drawn.
+		var gun_before: GunModel = pawn.model.get("_gun")
+		check(gun_before != null, "the pawn model carries a third-person gun")
+		var length_before := gun_before.overall_length if gun_before != null else 0.0
+		check(pawn.equip(1), "the secondary can be drawn for the model check")
+		await get_tree().process_frame
+		var gun_after: GunModel = pawn.model.get("_gun")
+		check(gun_after != null and not is_equal_approx(gun_after.overall_length, length_before),
+			"a swap rebuilds the third-person gun to the drawn weapon")
+
+		# HUD: both chips carry the real ammo and only the active slot is highlighted.
+		Game.local_pawn = pawn
+		Game.mode = Db.mode("elimination")
+		Game.phase = Game.Phase.LIVE
+		var hud_layer := CanvasLayer.new()
+		add_child(hud_layer)
+		var hud = _instantiate_ui("res://ui/hud.gd", hud_layer)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if hud != null:
+			var slots_root: Control = hud.get("_weapon_slots")
+			var slot_labels: Array = hud.get("_slot_labels")
+			var slot_bars: Array = hud.get("_slot_bars")
+			check(slots_root != null and slots_root.visible, "the HUD shows the weapon chips in a live round")
+			check((slot_labels[1] as Label).text == "%d  %s   %d/%d" % [2, secondary.stats.display_name.to_upper(), secondary.ammo, secondary.reserve],
+				"the secondary chip reads its own name, ammo and reserve")
+			check((slot_bars[1] as ColorRect).visible and not (slot_bars[0] as ColorRect).visible,
+				"the HUD highlights only the active slot")
+			check(pawn.equip(0), "swapping back must update the HUD")
+			await get_tree().process_frame
+			await get_tree().process_frame
+			check((slot_bars[0] as ColorRect).visible and not (slot_bars[1] as ColorRect).visible,
+				"the HUD highlight follows the swap")
+			check((slot_labels[0] as Label).modulate == UIStyle.ACCENT, "the active chip is bright")
+		Game.local_pawn = previous_local
+		hud_layer.queue_free()
+
+		# The plan's input map: X cycles, 1 and 2 select directly.
+		InputSetup.ensure()
+		check(_action_has_key("weapon_swap", KEY_X), "X is bound to weapon_swap")
+		check(_action_has_key("weapon_primary", KEY_1), "1 is bound to weapon_primary")
+		check(_action_has_key("weapon_secondary", KEY_2), "2 is bound to weapon_secondary")
+
 	Game.phase = previous_phase
+	Game.world = previous_world
 	pawn.queue_free()
 	floor_node.queue_free()
+	world_host.queue_free()
+	await get_tree().process_frame
+
+
+func _action_has_key(action: String, key: int) -> bool:
+	for ev in InputMap.action_get_events(action):
+		if ev is InputEventKey and (ev as InputEventKey).physical_keycode == key:
+			return true
+	return false
+
+
+# --- weapon swap over the wire ------------------------------------------------
+
+## The swap is server-authoritative and ordered with the shot: a client may only
+## move its own living pawn between slots 0 and 1, and once the server has applied
+## it the next shot resolves with the newly active weapon's stats.
+func _test_weapon_net() -> void:
+	print("[weapon net]")
+	var host := Node3D.new()
+	add_child(host)
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	var previous_world := Game.world
+	var previous_pawns_root := Game.pawns_root
+	var previous_effects := Game.effects_root
+	var previous_map := Game.map
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	Game.attach_world(host, pawns_root, fx, null)
+	Game.phase = Game.Phase.LIVE
+	var floor_node := _make_floor()
+
+	var shooter := _make_pawn("ranger")
+	var victim := _make_pawn("vanguard")
+	shooter.slot = 900
+	victim.slot = 901
+	victim.team = 1
+	shooter.global_position = Vector3(0, 0.2, 0)
+	victim.global_position = Vector3(0, 0.2, -6)
+	Game.pawns = [shooter, victim]
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	# Ownership, index and liveness are all checked before the server moves a pawn.
+	check(shooter.active_weapon_index == 0, "the shooter starts on its primary")
+	Game.resolve_remote_weapon(4242, shooter.slot, 1)
+	check(shooter.active_weapon_index == 0, "a swap from a peer that does not own the pawn is refused")
+	Game.resolve_remote_weapon(shooter.peer_id, shooter.slot, 5)
+	check(shooter.active_weapon_index == 0, "an out-of-range weapon index is refused")
+	Game.resolve_remote_weapon(shooter.peer_id, shooter.slot, -1)
+	check(shooter.active_weapon_index == 0, "a negative weapon index is refused")
+	Game.resolve_remote_weapon(shooter.peer_id, shooter.slot, 1)
+	check(shooter.active_weapon_index == 1, "the owner's swap is applied on the server")
+
+	shooter.is_alive = false
+	Game.resolve_remote_weapon(shooter.peer_id, shooter.slot, 0)
+	check(shooter.active_weapon_index == 1, "a dead pawn cannot be swapped")
+	shooter.is_alive = true
+
+	# The applied swap is what damage resolves with: the secondary, then the primary.
+	var primary: ComputedStats = shooter.stats_primary
+	var secondary: ComputedStats = shooter.stats_secondary
+	victim.health.hp = victim.health.max_hp
+	Game.request_shot(shooter, shooter.get_eye_position(), _aim_at(shooter, victim))
+	var secondary_damage := victim.health.max_hp - victim.health.hp
+	approx(secondary_damage, secondary.damage_at(6.0), 0.6, "a shot after the swap uses the secondary's damage")
+
+	check(shooter.equip(0), "the shooter swaps back to its primary")
+	victim.health.hp = victim.health.max_hp
+	Game.request_shot(shooter, shooter.get_eye_position(), _aim_at(shooter, victim))
+	var primary_damage := victim.health.max_hp - victim.health.hp
+	approx(primary_damage, primary.damage_at(6.0), 0.6, "a shot after swapping back uses the primary's damage")
+	check(secondary_damage < primary_damage, "each weapon hits for its own damage")
+
+	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	shooter.queue_free()
+	victim.queue_free()
+	floor_node.queue_free()
+	host.queue_free()
+	await get_tree().process_frame
+
+
+# --- bot weapon choice --------------------------------------------------------
+
+## Bots swap only when it buys them something: a dry or reloading primary at close
+## range, and back once the primary is loaded and the fight is far away.
+func _test_bot_weapon_swap() -> void:
+	print("[bot swap]")
+	var previous_phase := Game.phase
+	Game.phase = Game.Phase.LIVE
+	var pawn := _make_pawn("ranger")
+	var enemy := _make_pawn("vanguard")
+	enemy.team = 1
+	await get_tree().physics_frame
+	var brain := BotBrain.new(pawn, Game.director_for(0))
+	var intent := IntentSource.new()
+	intent.absolute_aim = true
+	brain.target = enemy
+	var primary: Weapon = pawn.weapons[0]
+
+	enemy.global_position = pawn.global_position + Vector3(0, 0, -8)
+	primary.ammo = 0
+	brain._manage_weapons(intent)
+	check(intent.wish_weapon == IntentSource.WEAPON_SECONDARY,
+		"a bot draws its secondary when the primary is dry at 8 m")
+
+	intent.wish_weapon = -1
+	primary.ammo = 30
+	primary.reloading = true
+	brain._manage_weapons(intent)
+	check(intent.wish_weapon == IntentSource.WEAPON_SECONDARY,
+		"a bot draws its secondary while the primary reloads at 8 m")
+
+	check(pawn.equip(1), "the bot can be on the secondary")
+	pawn.swap_lock = 0.0
+	primary.reloading = false
+	enemy.global_position = pawn.global_position + Vector3(0, 0, -25)
+	intent.wish_weapon = -1
+	brain._manage_weapons(intent)
+	check(intent.wish_weapon == IntentSource.WEAPON_PRIMARY,
+		"a bot returns to its primary once it is loaded and the target is far")
+
+	enemy.global_position = pawn.global_position + Vector3(0, 0, -10)
+	intent.wish_weapon = -1
+	brain._manage_weapons(intent)
+	check(intent.wish_weapon == -1, "a bot does not swap without a reason")
+
+	Game.phase = previous_phase
+	enemy.queue_free()
+	pawn.queue_free()
 	await get_tree().process_frame
 
 
@@ -503,6 +843,436 @@ func _test_ultimates() -> void:
 	await get_tree().process_frame
 
 
+# --- ultimate kinds ----------------------------------------------------------
+
+## Every kind the data offers has a real effect, not a placeholder: walls appear, the
+## shockwave damages and throws, the rush moves the caster, the pod supplies, the
+## drones and the oracle reveal, and the rail pierces a line. Deadeye is covered in
+## _test_ultimates, where its buff can be read straight off the runtime.
+func _test_ultimate_kinds() -> void:
+	print("[ultimate kinds]")
+	var host := Node3D.new()
+	add_child(host)
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	var previous_world := Game.world
+	var previous_pawns_root := Game.pawns_root
+	var previous_effects := Game.effects_root
+	var previous_map := Game.map
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	Game.attach_world(host, pawns_root, fx, null)
+	Game.phase = Game.Phase.LIVE
+	var floor_node := _make_floor()
+
+	var caster := _make_pawn("vanguard")
+	var mate := _make_pawn("ranger")
+	var near := _make_pawn("sentinel")
+	var far := _make_pawn("sentinel")
+	var off := _make_pawn("sentinel")
+	caster.slot = 900
+	mate.slot = 901
+	near.slot = 902
+	far.slot = 903
+	off.slot = 904
+	near.team = 1
+	far.team = 1
+	off.team = 1
+	caster.global_position = Vector3(0, 0.2, 0)
+	mate.global_position = Vector3(2, 0.2, -4)
+	near.global_position = Vector3(0, 0.2, -5)
+	far.global_position = Vector3(0, 0.2, -10)
+	off.global_position = Vector3(9, 0.2, -5)
+	Game.pawns = [caster, mate, near, far, off]
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	# bastion: three hard-light panels on the barrier layer, carrying their HP.
+	var barriers_before := get_tree().get_nodes_in_group("barrier").size()
+	check(_cast_ult(caster, "ult_bulwark"), "bulwark protocol casts")
+	var barriers := get_tree().get_nodes_in_group("barrier")
+	check(barriers.size() == barriers_before + 3,
+		"bulwark raises three walls (got %d)" % (barriers.size() - barriers_before))
+	var bulwark: UltimateDef = Db.ultimate("ult_bulwark")
+	var checked_walls := 0
+	for raw in barriers:
+		var wall := raw as AbilityFx.BarrierBody
+		if wall == null:
+			continue
+		checked_walls += 1
+		check(wall.collision_layer == Kit.BARRIER_LAYER, "bulwark walls block shots")
+		approx(wall.hp, bulwark.power, 0.01, "bulwark walls carry the authored HP")
+	check(checked_walls >= 3, "the raised walls are real barrier bodies")
+
+	# quake: damage falls off with distance, throws its victims, spares the squad.
+	near.health.hp = near.health.max_hp
+	far.health.hp = far.health.max_hp
+	mate.health.hp = mate.health.max_hp
+	check(_cast_ult(caster, "ult_quake"), "seismic charge casts")
+	var near_damage := near.health.max_hp - near.health.hp
+	var far_damage := far.health.max_hp - far.health.hp
+	check(near_damage > 0.0, "the shockwave damages an enemy in range")
+	check(far_damage > 0.0 and far_damage < near_damage,
+		"the shockwave falls off with distance (%.0f far vs %.0f near)" % [far_damage, near_damage])
+	approx(mate.health.hp, mate.health.max_hp, 0.001, "the shockwave never hurts the caster's squad")
+	check(near.velocity.y > 0.5, "the shockwave throws its victims off the floor")
+
+	# rush: the caster is thrown along its aim, and the arrival still damages.
+	caster.global_position = Vector3(0, 0.2, 0)
+	caster.velocity = Vector3.ZERO
+	near.health.hp = near.health.max_hp
+	check(_cast_ult(caster, "ult_rush"), "breach rush casts")
+	check(caster.velocity.length() > 15.0, "breach rush moves the caster (%.1f m/s)" % caster.velocity.length())
+	check(caster.velocity.z < -10.0, "breach rush follows the aim direction")
+	check(near.health.hp < near.health.max_hp, "breach rush detonates on the enemies it reaches")
+	caster.velocity = Vector3.ZERO
+
+	# resupply: a pod refills squad ammo and armour, and ignores the other team.
+	var mate_gun: Weapon = mate.weapons[0]
+	mate_gun.reserve = 1
+	mate.health.clear_bonus()
+	near.health.clear_bonus()
+	check(_cast_ult(caster, "ult_resupply"), "resupply field casts")
+	var pod := _find_pod(fx)
+	check(pod != null, "resupply field spawns a pod")
+	if pod != null:
+		pod._process(1.1)
+		check(mate_gun.reserve == mate_gun.stats.reserve_ammo, "the pod refills squad ammo")
+		check(mate.health.bonus > 0.0, "the pod grants squad armour")
+		check(is_zero_approx(near.health.bonus), "the pod does not supply the enemy team")
+
+	# swarm: three drones orbit the caster and paint what they can see.
+	near.revealed_until = 0.0
+	far.revealed_until = 0.0
+	check(_cast_ult(caster, "ult_swarm"), "recon swarm casts")
+	var drones := _drones(fx)
+	check(drones.size() == 3, "recon swarm launches three drones (got %d)" % drones.size())
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(near.is_revealed_to(caster.team), "a drone reveals an enemy in line of sight")
+
+	# oracle: every living enemy is revealed, through walls and cover.
+	near.revealed_until = 0.0
+	far.revealed_until = 0.0
+	off.revealed_until = 0.0
+	check(_cast_ult(caster, "ult_oracle"), "oracle sweep casts")
+	for target in [near, far, off]:
+		check((target as Pawn).is_revealed_to(caster.team), "oracle reveals every living enemy")
+
+	# rail: a piercing beam damages everyone on its line, and only them.
+	caster.global_position = Vector3(0, 0.2, 0)
+	caster.velocity = Vector3.ZERO
+	mate.global_position = Vector3(2, 0.2, -4)
+	near.global_position = Vector3(0, 0.2, -5)
+	far.global_position = Vector3(0, 0.2, -10)
+	off.global_position = Vector3(9, 0.2, -5)
+	for p in [caster, mate, near, far, off]:
+		(p as Pawn).velocity = Vector3.ZERO
+	near.health.hp = near.health.max_hp
+	far.health.hp = far.health.max_hp
+	off.health.hp = off.health.max_hp
+	mate.health.hp = mate.health.max_hp
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	check(_cast_ult(caster, "ult_rail"), "railshot casts")
+	check(near.health.hp < near.health.max_hp, "railshot hits the first enemy on the line")
+	check(far.health.hp < far.health.max_hp, "railshot pierces through to the second")
+	approx(off.health.hp, off.health.max_hp, 0.001, "railshot misses an enemy off the line")
+	approx(mate.health.hp, mate.health.max_hp, 0.001, "railshot never hits the caster's squad")
+
+	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	for p in [caster, mate, near, far, off]:
+		(p as Pawn).queue_free()
+	floor_node.queue_free()
+	host.queue_free()
+	await get_tree().process_frame
+
+
+## Charges a pawn's ultimate meter and casts it on the server path.
+func _cast_ult(pawn: Pawn, ult_id: String) -> bool:
+	pawn.loadout.ultimate_id = ult_id
+	pawn.ultimate.setup(pawn)
+	pawn.ultimate.add_damage(100000.0)
+	return Game.resolve_ultimate(pawn)
+
+
+func _find_pod(root: Node) -> AbilityFx.PodNode:
+	for child in root.get_children():
+		if child is AbilityFx.PodNode:
+			return child as AbilityFx.PodNode
+	return null
+
+
+func _drones(root: Node) -> Array:
+	var out: Array = []
+	for child in root.get_children():
+		if child is AbilityFx.DroneNode:
+			out.append(child)
+	return out
+
+
+# --- teammate health bars ------------------------------------------------------
+
+## Teammates carry their health above them, and only teammates: the bar is gated to
+## the local player's own squad, follows the name tag's decluttering, and goes down
+## with the teammate.
+func _test_teammate_health() -> void:
+	print("[teammate health]")
+	var host := Node3D.new()
+	add_child(host)
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	var previous_world := Game.world
+	var previous_pawns_root := Game.pawns_root
+	var previous_effects := Game.effects_root
+	var previous_map := Game.map
+	var previous_pawns := Game.pawns
+	var previous_local := Game.local_pawn
+	var previous_phase := Game.phase
+	var previous_block := Game.ui_blocks_gameplay
+	Game.attach_world(host, pawns_root, fx, null)
+	Game.phase = Game.Phase.LIVE
+	Game.ui_blocks_gameplay = false
+	var floor_node := _make_floor()
+
+	var me := _make_pawn("ranger")
+	var mate := _make_pawn("vanguard")
+	var enemy := _make_pawn("sentinel")
+	me.slot = 900
+	mate.slot = 901
+	enemy.slot = 902
+	me.team = 0
+	mate.team = 0
+	enemy.team = 1
+	# One camera only: a second local pawn would steal the view mid-frame.
+	mate.is_local = false
+	enemy.is_local = false
+	me.global_position = Vector3(0, 0.2, 0)
+	me.yaw = 0.0
+	me.pitch = 0.0
+	mate.global_position = Vector3(2.5, 0.2, -6.0)
+	enemy.global_position = Vector3(3.5, 0.2, -6.0)
+	Game.pawns = [me, mate, enemy]
+	Game.local_pawn = me
+	me.camera.current = true
+	mate.model.set_name_tag_visible(true)
+	enemy.model.set_name_tag_visible(true)
+	mate.health.hp = 74.0
+	await get_tree().physics_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	check(mate.model.teammate_bar_visible(), "a teammate's health is shown above them")
+	approx(mate.model.teammate_bar_fraction(), 74.0 / mate.health.max_hp, 0.02,
+		"the bar's fill is the teammate's health fraction")
+	check(not enemy.model.teammate_bar_visible(), "an enemy never shows a health bar")
+	check(not me.model.teammate_bar_visible(), "the local player does not show their own health")
+
+	# A wounded teammate reads as wounded: the fill shrinks and the colour warms.
+	mate.health.hp = 18.0
+	await get_tree().process_frame
+	approx(mate.model.teammate_bar_fraction(), 18.0 / mate.health.max_hp, 0.02,
+		"the fill follows the health as it drops")
+	var bar_col := mate.model.teammate_bar_color()
+	check(is_equal_approx(bar_col.r, UIStyle.WARN.r) and is_equal_approx(bar_col.g, UIStyle.WARN.g),
+		"low health turns the bar red")
+
+	# Menus own the input: no world nameplates, no bars.
+	Game.ui_blocks_gameplay = true
+	await get_tree().process_frame
+	check(not mate.model.teammate_bar_visible(), "the bar hides while a menu owns the input")
+	Game.ui_blocks_gameplay = false
+	await get_tree().process_frame
+	check(mate.model.teammate_bar_visible(), "the bar returns when the round is interactive again")
+
+	# Past the tag's range the label is gone, so the bar goes with it.
+	mate.global_position = Vector3(0, 0.2, -40.0)
+	await get_tree().physics_frame
+	await get_tree().process_frame
+	check(not mate.model.teammate_bar_visible(), "a teammate past the tag range shows no bar")
+	mate.global_position = Vector3(2.5, 0.2, -6.0)
+	await get_tree().physics_frame
+	await get_tree().process_frame
+	check(mate.model.teammate_bar_visible(), "the bar comes back when the teammate is close again")
+
+	mate.take_damage(9999.0, null)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(not mate.model.teammate_bar_visible(), "a downed teammate shows no health bar")
+
+	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
+	Game.pawns = previous_pawns
+	Game.local_pawn = previous_local
+	Game.phase = previous_phase
+	Game.ui_blocks_gameplay = previous_block
+	for p in [me, mate, enemy]:
+		(p as Pawn).queue_free()
+	floor_node.queue_free()
+	host.queue_free()
+	await get_tree().process_frame
+
+
+# --- health pickups ----------------------------------------------------------
+
+func _test_health_pickups() -> void:
+	print("[health pickups]")
+	var spots := Foundry.health_pickup_positions()
+	check(spots.size() >= 5, "the arena places several health packs (got %d)" % spots.size())
+	var min_gap := 999.0
+	for i in spots.size():
+		var point: Vector3 = spots[i]
+		check(absf(point.x) < Foundry.HALF and absf(point.z) < Foundry.HALF, "health pack %d sits inside the walls" % i)
+		check(point.y >= 0.0, "health pack %d sits on a floor" % i)
+		for j in i:
+			min_gap = minf(min_gap, point.distance_to(spots[j]))
+	check(min_gap >= 8.0, "health packs are spread around the map (closest %.1f m)" % min_gap)
+
+	var previous_phase := Game.phase
+	Game.phase = Game.Phase.LIVE
+	var pawn := _make_pawn("vanguard")
+	var pack := HealthPickup.new()
+	pack.index = 0
+	add_child(pack)
+	await get_tree().process_frame
+
+	pawn.health.hp = 40.0
+	approx(pack.consume(pawn), 50.0, 0.001, "a health pack restores its full amount")
+	approx(pawn.health.hp, 90.0, 0.001, "health is restored on the pawn")
+	check(not pack.available, "a used pack goes on cooldown")
+	var visual := pack.get_node_or_null("Visual") as Node3D
+	check(visual != null and not visual.visible, "a used pack hides its visual")
+	approx(pack.consume(pawn), 0.0, 0.001, "a spent pack cannot be reused")
+
+	pack.tick(HealthPickup.RESPAWN_TIME * 0.5)
+	check(not pack.available, "a pack stays hidden through its cooldown")
+	pack.tick(HealthPickup.RESPAWN_TIME * 0.5 + 0.1)
+	check(pack.available, "a pack returns after its respawn time")
+	check(visual != null and visual.visible, "a returned pack shows its visual")
+
+	pawn.health.hp = pawn.health.max_hp
+	approx(pack.consume(pawn), 0.0, 0.001, "a full-health pawn does not consume a pack")
+	check(pack.available, "a full-health pawn leaves the pack for others")
+
+	pawn.health.hp = 10.0
+	pawn.is_alive = false
+	approx(pack.consume(pawn), 0.0, 0.001, "a dead pawn cannot use a pack")
+	check(pack.available, "a dead pawn leaves the pack alone")
+	pawn.is_alive = true
+
+	pawn.health.hp = pawn.health.max_hp - 10.0
+	approx(pawn.heal(50.0), 10.0, 0.001, "healing cannot exceed max health")
+	approx(pawn.health.hp, pawn.health.max_hp, 0.001, "a heal clamps at max health")
+	check(is_zero_approx(pawn.heal(-5.0)), "a negative heal does nothing")
+
+	Game.phase = previous_phase
+	pack.queue_free()
+	pawn.queue_free()
+	await get_tree().process_frame
+
+
+# --- support class -----------------------------------------------------------
+
+## The support class heals through its guns. A shot that lands on a teammate restores
+## health by the weapon's own heal (with range falloff) and charges the healer's
+## ultimate; a shot that lands on an enemy, or on an ally at full health, does nothing.
+func _test_support_healing() -> void:
+	print("[support]")
+	var cls: ClassDef = Db.classes.get("support", null)
+	check(cls != null, "the support class is registered")
+	if cls == null:
+		return
+	for wid in cls.weapons:
+		var def: WeaponDef = Db.weapons.get(str(wid), null)
+		check(def != null and def.heal > 0.0, "support weapon %s heals allies instead of damaging" % str(wid))
+	check(Db.default_loadout("support").is_valid(), "the support default loadout is valid")
+
+	var host := Node3D.new()
+	add_child(host)
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	var previous_world := Game.world
+	var previous_pawns_root := Game.pawns_root
+	var previous_effects := Game.effects_root
+	var previous_map := Game.map
+	var previous_phase := Game.phase
+	Game.attach_world(host, pawns_root, fx, null)
+	Game.phase = Game.Phase.LIVE
+	var floor_node := _make_floor()
+
+	var healer := _make_pawn("support")
+	var ally := _make_pawn("ranger")
+	var enemy := _make_pawn("vanguard")
+	healer.global_position = Vector3(0, 0.2, 0)
+	ally.global_position = Vector3(0, 0.2, -6)
+	enemy.global_position = Vector3(4, 0.2, -6)
+	enemy.team = 1
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	var beam: ComputedStats = healer.stats_primary
+	check(beam != null and beam.is_healing(), "the support primary resolves as a healing weapon")
+	if beam != null:
+		ally.health.hp = 40.0
+		Game.request_shot(healer, healer.get_eye_position(), _aim_at(healer, ally))
+		approx(ally.health.hp, 40.0 + beam.heal, 0.01, "a healing shot mends the teammate for the weapon's heal")
+		check(healer.ultimate.charge_ratio() > 0.0, "healing charges the support ultimate")
+
+		# An enemy in the line of fire takes nothing: support weapons carry no damage.
+		var enemy_hp := enemy.health.hp
+		Game.request_shot(healer, healer.get_eye_position(), _aim_at(healer, enemy))
+		approx(enemy.health.hp, enemy_hp, 0.001, "a healing weapon cannot damage an enemy")
+
+		# A full-health teammate absorbs nothing, so the shot is simply wasted.
+		ally.health.hp = ally.health.max_hp
+		Game.request_shot(healer, healer.get_eye_position(), _aim_at(healer, ally))
+		approx(ally.health.hp, ally.health.max_hp, 0.001, "healing cannot exceed max health in the field")
+
+		# Control: an ordinary weapon on the same target still damages it.
+		var ally_hp := ally.health.hp
+		Game.request_shot(enemy, enemy.get_eye_position(), _aim_at(enemy, ally))
+		check(ally.health.hp < ally_hp, "an ordinary weapon still damages the same teammate")
+
+		# A bot that inherits the support class mends instead of hunting: it picks the
+		# wounded ally, holds fire on them, and the shot that leaves the gun heals.
+		# Bot senses read Game.pawns, so the fixture has to register its pawns there.
+		var previous_pawns := Game.pawns
+		Game.pawns = [healer, ally, enemy]
+		ally.health.hp = 50.0
+		var support_intent := PlantedBotIntent.new(healer, Game.director_for(0))
+		healer.intent = support_intent
+		var fired := false
+		for i in 40:
+			await get_tree().physics_frame
+			if support_intent.wish_fire or support_intent.wish_fire_pressed:
+				fired = true
+		check(support_intent.brain.patient == ally, "a support bot picks the wounded teammate to mend")
+		check(fired, "a support bot presses fire for its teammate")
+		check(ally.health.hp > 50.0, "a support bot actually heals its teammate (%.0f hp)" % ally.health.hp)
+		Game.pawns = previous_pawns
+
+	Game.phase = previous_phase
+	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
+	healer.queue_free()
+	ally.queue_free()
+	enemy.queue_free()
+	floor_node.queue_free()
+	host.queue_free()
+	await get_tree().process_frame
+
+
+## Unit direction from a pawn's eye to another pawn's chest.
+func _aim_at(from: Pawn, to: Pawn) -> Vector3:
+	return (to.get_chest_position() - from.get_eye_position()).normalized()
+
+
 # --- integration: a real 4v4 bot round --------------------------------------
 
 ## Best-of-seven actually reaching four wins: each round is won by eliminating team 1.
@@ -518,6 +1288,7 @@ func _test_match_flow() -> void:
 	var map := Foundry.new()
 	host.add_child(map)
 	map.build()
+	check(map.health_pickups().size() == Foundry.health_pickup_positions().size(), "the built arena instantiates every health pack")
 	var pawns_root := Node3D.new()
 	host.add_child(pawns_root)
 	var fx := Node3D.new()

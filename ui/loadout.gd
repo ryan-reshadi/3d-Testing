@@ -5,7 +5,7 @@ extends Control
 ## weapons, so both can be edited without growing the fixed-height panel.
 
 var loadout: Loadout
-var _class_row: HBoxContainer
+var _class_row: HFlowContainer
 var _weapon_option: OptionButton
 var _passive_option: OptionButton
 var _ultimate_option: OptionButton
@@ -63,8 +63,11 @@ func _build() -> void:
 	left.add_theme_constant_override("separation", 8)
 	cols.add_child(left)
 	left.add_child(UIStyle.make_label("OPERATOR CLASS", 13, UIStyle.DIM))
-	_class_row = HBoxContainer.new()
-	_class_row.add_theme_constant_override("separation", 6)
+	# Flow, not a row: five class names cannot share one line inside this column, and a
+	# squeezed button clips its own name.
+	_class_row = HFlowContainer.new()
+	_class_row.add_theme_constant_override("h_separation", 6)
+	_class_row.add_theme_constant_override("v_separation", 6)
 	left.add_child(_class_row)
 	left.add_child(UIStyle.separator())
 	left.add_child(UIStyle.make_label("ABILITIES  (pick 2 of 3)", 13, UIStyle.DIM))
@@ -198,7 +201,7 @@ func _build_class_buttons() -> void:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.add_theme_font_size_override("font_size", 12)
 		b.add_theme_color_override("font_color", cls.color)
-		b.custom_minimum_size = Vector2(UIStyle.text_width(label, 12) + 18.0, 58)
+		b.custom_minimum_size = Vector2(UIStyle.text_width(label, 12) + 34.0, 50)
 		var selected: bool = str(cid) == loadout.class_id
 		if selected:
 			UIStyle.style_button(b, true, 8)
@@ -425,6 +428,17 @@ func _update_stats() -> void:
 	var stats := loadout.computed(_editing_secondary)
 	if stats == null:
 		_stats_label.text = "No weapon equipped."
+		return
+	if stats.is_healing():
+		var mate := "PRIMARY %s · %d   |   SECONDARY %s · %d" % [
+			loadout.computed(false).display_name.to_upper(), loadout.computed(false).mag_size,
+			loadout.computed(true).display_name.to_upper(), loadout.computed(true).mag_size,
+		]
+		_stats_label.text = "HEAL %d per hit   ·   RPM %d   ·   MAG %d   ·   RELOAD %.2fs\nADS %.2fs   ·   FALLOFF %dm–%dm   ·   MOVE x%.2f\n%s\nSUPPORT FIRE — teammates are mended, enemies take no damage." % [
+			int(stats.heal), int(stats.rpm), stats.mag_size, stats.reload_time,
+			stats.ads_time, int(stats.falloff_start), int(stats.falloff_end), stats.move_mult,
+			mate,
+		]
 		return
 	var ttk := stats.time_to_kill(100.0, 30.0)
 	var primary := loadout.computed(false)

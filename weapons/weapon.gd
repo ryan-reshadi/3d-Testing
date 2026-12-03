@@ -134,7 +134,10 @@ func try_fire() -> void:
 			var end := origin + dir * 140.0
 			if not hit.is_empty():
 				end = hit["position"]
-			Events.shot_traced.emit(origin, end, Color(1.0, 0.86, 0.5) if not aiming else Color(0.75, 0.95, 1.0))
+			var trace := Color(1.0, 0.86, 0.5) if not aiming else Color(0.75, 0.95, 1.0)
+			if stats.is_healing():
+				trace = Color(0.35, 1.0, 0.7)
+			Events.shot_traced.emit(origin, end, trace)
 		Game.request_shot(pawn, origin, dir)
 
 	pawn.apply_recoil(

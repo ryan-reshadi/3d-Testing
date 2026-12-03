@@ -128,6 +128,9 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 	var l: float = maxf(0.24, stats.body_scale.z)
 	var barrel: float = maxf(0.12, stats.barrel_len)
 	var pistol: bool = arch == "pistol"
+	# A sidearm's barrel sits inside the slide. Exposing the authored 18 cm tube and a
+	# muzzle brake behind it turned the pistol into a carbine silhouette.
+	var exposed_barrel: float = 0.045 if pistol else barrel
 	var shotgun: bool = arch == "shotgun"
 	var lmg: bool = arch == "lmg"
 	var sniper: bool = arch == "sniper"
@@ -211,7 +214,7 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 	# Stepped barrel root: a heavier chamber section before the thin tube, which is what
 	# makes a barrel read as machined rather than as a rod stuck into a box.
 	_box(gun, Vector3(w * 0.56, h * 0.5, 0.11), Vector3(0, BORE_Y, -l * 0.58), metal)
-	_cyl(gun, 0.011 if not sniper else 0.014, barrel, Vector3(0, BORE_Y, -l * 0.62 - barrel * 0.5), steel, 14)
+	_cyl(gun, 0.011 if not sniper else 0.014, exposed_barrel, Vector3(0, BORE_Y, -l * 0.62 - exposed_barrel * 0.5), steel, 14)
 	if shotgun:
 		# Magazine tube under the barrel plus the pump around it.
 		_cyl(gun, 0.014, barrel * 0.82, Vector3(0, BORE_Y - h * 0.42, -l * 0.62 - barrel * 0.45), metal, 12)
@@ -234,12 +237,16 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 		_cyl(gun.shell, 0.0095, 0.008, Vector3(0, 0, -0.010), material("edge"), 12)
 
 	# Muzzle device: a rounded brake — a ring at the face, a collar behind it and ports.
-	var muzzle_z: float = -l * 0.62 - barrel
-	_cyl(gun, 0.018, 0.05, Vector3(0, BORE_Y, muzzle_z - 0.025), metal, 14)
-	_bezel(gun, 0.0225, 0.0045, Vector3(0, BORE_Y, muzzle_z - 0.05), metal, 18)
-	for side in [-1.0, 1.0]:
-		_box(gun, Vector3(0.008, 0.01, 0.02), Vector3(side * 0.016, BORE_Y, muzzle_z - 0.03), material("rubber"))
-	_cyl(gun, 0.0195, 0.008, Vector3(0, BORE_Y, muzzle_z - 0.056), glow, 14)
+	# A sidearm ends at the slide crown; a brake there would add rifle length to a pistol.
+	var muzzle_z: float = -l * 0.62 - exposed_barrel
+	if pistol:
+		_cyl(gun, 0.0125, 0.016, Vector3(0, BORE_Y, muzzle_z - 0.007), steel, 14)
+	else:
+		_cyl(gun, 0.018, 0.05, Vector3(0, BORE_Y, muzzle_z - 0.025), metal, 14)
+		_bezel(gun, 0.0225, 0.0045, Vector3(0, BORE_Y, muzzle_z - 0.05), metal, 18)
+		for side in [-1.0, 1.0]:
+			_box(gun, Vector3(0.008, 0.01, 0.02), Vector3(side * 0.016, BORE_Y, muzzle_z - 0.03), material("rubber"))
+		_cyl(gun, 0.0195, 0.008, Vector3(0, BORE_Y, muzzle_z - 0.056), glow, 14)
 
 	# --- sights and optic ---------------------------------------------------
 	var rail_y: float = h * 0.63
@@ -406,7 +413,7 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 		sleeve.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		sleeve.name = "CoilSleeve"
 
-	gun.overall_length = l + barrel
+	gun.overall_length = l + exposed_barrel
 	gun.muzzle = Node3D.new()
 	gun.muzzle.name = "Muzzle"
 	gun.muzzle.position = Vector3(0, BORE_Y, muzzle_z - 0.07)
@@ -513,7 +520,7 @@ static func _dot(parent: Node3D, pos: Vector3, mat: Material, size: float) -> Me
 	mi.position = pos
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.name = "Dot"
-	parent.add_child(mi)
+	parent.add_child(mi, true)
 	return mi
 
 

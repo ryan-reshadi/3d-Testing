@@ -11,6 +11,8 @@ var director: SquadDirector
 
 var state: int = State.ADVANCE
 var target: Pawn = null
+## A wounded teammate to mend, for a support weapon. Null for every other class.
+var patient: Pawn = null
 var last_seen := Vector3.ZERO
 var last_seen_time := -999.0
 var reaction_left: float = 0.0
@@ -120,6 +122,35 @@ func _sense(delta: float) -> void:
 		if target != null and _tick - last_seen_time > 4.0:
 			target = null
 
+	# Support weapons cannot hurt anyone, so the bot looks for someone to heal instead
+	# of an enemy: the worst wound within reach and line of sight wins.
+	patient = _find_patient() if pawn.stats != null and pawn.stats.heal > 0.0 else null
+
+
+func _find_patient() -> Pawn:
+	var best: Pawn = null
+	var best_score := 0.0
+	var eye := pawn.get_eye_position()
+	var space := pawn.get_world_3d().direct_space_state
+	for raw_mate in Game.pawns_of(pawn.team):
+		var mate := raw_mate as Pawn
+		if mate == null or mate == pawn or not mate.is_alive:
+			continue
+		var missing: float = mate.health.max_hp - mate.health.hp
+		if missing < 5.0:
+			continue
+		var dist: float = pawn.global_position.distance_to(mate.global_position)
+		if dist > 30.0:
+			continue
+		var q := PhysicsRayQueryParameters3D.create(eye, mate.get_chest_position(), Kit.WORLD_LAYER)
+		if not space.intersect_ray(q).is_empty():
+			continue
+		var score := missing / maxf(4.0, dist)
+		if score > best_score:
+			best_score = score
+			best = mate
+	return best
+
 
 func _can_see(enemy: Pawn) -> bool:
 	var eye := pawn.get_eye_position()
@@ -202,6 +233,12 @@ func _preferred_range() -> float:
 			return 26.0
 		"sniper":
 			return 34.0
+		"beam":
+			return 15.0
+		"burst":
+			return 9.0
+		"dart":
+			return 26.0
 	return 16.0
 
 
@@ -321,8 +358,13 @@ func _aim(out: IntentSource, delta: float) -> void:
 	var eye := pawn.get_eye_position()
 	var point := eye + (-pawn.global_transform.basis.z) * 20.0
 	var speed := 1.0
+	var healing := patient != null and is_instance_valid(patient) and patient.is_alive \
+		and pawn.stats != null and pawn.stats.heal > 0.0
 
-	if target != null and target.is_alive and _tick - last_seen_time < 4.0:
+	if healing:
+		point = patient.get_chest_position()
+		speed = 9.0
+	elif target != null and target.is_alive and _tick - last_seen_time < 4.0:
 		point = target.get_chest_position()
 		if _should_headshot():
 			point = target.get_head_position()
@@ -349,7 +391,7 @@ func _aim(out: IntentSource, delta: float) -> void:
 	out.aim_yaw = yaw_target
 	out.aim_pitch = clampf(pitch_target, -1.3, 1.3)
 	out.aim_speed = speed
-	pawn.aim_debug = target
+	pawn.aim_debug = patient if healing else target
 
 
 func _nearest_teammate_slot() -> int:
@@ -367,6 +409,11 @@ func _trigger(out: IntentSource, delta: float) -> void:
 	out.wish_ads = state == State.ENGAGE or state == State.HOLD or _should_scope()
 	out.wish_fire = false
 	out.wish_fire_pressed = false
+
+	if pawn.stats != null and pawn.stats.heal > 0.0:
+		_trigger_heal(out)
+		_maybe_use_ability(out)
+		return
 
 	if target == null or not target.is_alive or reaction_left > 0.0:
 		_maybe_use_ability(out)
@@ -410,6 +457,26 @@ func _should_scope() -> bool:
 	if target == null:
 		return false
 	return pawn.global_position.distance_to(target.global_position) > 18.0
+
+
+## Support fire: hold the trigger only while a wounded teammate is under the reticle
+## and in range. There is no burst rhythm to keep, because the shot heals instead.
+func _trigger_heal(out: IntentSource) -> void:
+	out.wish_ads = false
+	if patient == null or not is_instance_valid(patient) or not patient.is_alive:
+		return
+	if not _can_see(patient):
+		return
+	var dist: float = pawn.global_position.distance_to(patient.global_position)
+	if dist > _preferred_range() * 2.2:
+		return
+	var forward := -pawn.global_transform.basis.z
+	var need := (patient.get_chest_position() - pawn.get_eye_position()).normalized()
+	if rad_to_deg(forward.angle_to(need)) > lerpf(10.0, 4.0, skill):
+		return
+	out.wish_fire = true
+	if not pawn.stats.automatic:
+		out.wish_fire_pressed = true
 
 
 ## Fall back to the secondary when the primary is empty or reloading at close

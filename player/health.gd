@@ -55,6 +55,16 @@ func clear_bonus() -> void:
 	_bonus_tokens.clear()
 
 
+## Restores hit points up to max_hp (never armour). Returns the amount restored,
+## or 0 when already dead.
+func heal(amount: float) -> float:
+	if not is_alive() or amount <= 0.0:
+		return 0.0
+	var before := hp
+	hp = minf(max_hp, hp + amount)
+	return hp - before
+
+
 ## Returns the damage actually applied, or 0 when already dead.
 func apply_damage(amount: float, source: Node = null, headshot: bool = false) -> float:
 	if not is_alive() or amount <= 0.0:

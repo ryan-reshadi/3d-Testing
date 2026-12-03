@@ -18,7 +18,11 @@ LOADOUT (choose kit) → FREEZE (3 s, frozen) → LIVE (2:30) → ROUND_END (4 s
 - Elimination: a team with zero living players loses the round.
 - Clock expiry: more living players wins; then higher combined remaining HP; then a draw,
   and the round replays (a draw awards nothing).
-- No respawns and no revives. Health does not regenerate.
+- No respawns and no revives. Health does not regenerate on its own.
+- Five fixed health packs restore 50 HP on walk-over and respawn 25 s after use: west
+  tunnel, east loading bay, centre catwalk, and one flank on each lane. The server owns
+  availability; clients request a pack and receive an authoritative heal. Packs reset to
+  available at the start of every round.
 - Temporary armour (adrenaline, supply pod) is capped at +25 and never becomes permanent HP.
 
 ## Movement
@@ -53,6 +57,7 @@ LOADOUT (choose kit) → FREEZE (3 s, frozen) → LIVE (2:30) → ROUND_END (4 s
 | Ranger | 100 | 1.10× | Takes an angle and leaves before it collapses |
 | Warden | 110 | 1.00× | Sustain: supply pod, scout drone |
 | Sentinel | 90 | 1.05× | Fragile recon; sees the round first |
+| Support | 105 | 1.02× | Mends the squad; every weapon heals instead of damaging |
 
 Each class picks **2 of its 3 abilities** (one is the shared `Adrenaline`), and **1 of 3
 passives**: Reloader (−15% reload), Quickdraw (−20% ADS time), Ghost (−35% footstep noise).
@@ -75,6 +80,8 @@ it earlier. Casting spends the whole meter and resets with the next round.
 | Warden | Recon Swarm | three scout drones, 12 s | 120 s / 0.0013 |
 | Sentinel | Oracle Sweep | reveals every enemy for 5 s | 140 s / 0.0010 |
 | Sentinel | Railshot | 90 m piercing beam, 85 damage | 110 s / 0.0016 |
+| Support | Sanctuary Field | 9 m field, 20 s: ammo + 25 armour | 150 s / 0.0010 |
+| Support | Vigil Sweep | reveals every enemy for 6 s | 130 s / 0.0012 |
 
 ## Weapons
 
@@ -88,6 +95,9 @@ it earlier. Casting spends the whole meter and resets with the next round.
 | Bulwark (LMG) | 32 | 520 | 75 | 4.5 s | 0.42 s | 1.5× | 18–55 m |
 | SP-3 Sidearm | 26 | 380 | 12 | 1.6 s | 0.15 s | 1.5× | 10–30 m |
 | Arc Carbine | 24 | 700 | 40 | 2.0 s | 0.22 s | 1.5× | 12–40 m |
+| Mender Beam (heal) | 7 heal | 300 | 40 | 2.3 s | 0.24 s | 1.5× | 12–34 m |
+| Triage Burst (heal) | 5.5×3 heal | 95 | 9 | 2.6 s | 0.28 s | 1.5× | 6–20 m |
+| Suture Dart (heal) | 40 heal | 60 | 4 | 2.9 s | 0.38 s | 2.2× | 30–70 m |
 
 Headshot multipliers run 1.5× (shotgun) to 2.5× (sniper). Damage falls off linearly to a
 weapon-specific floor. The AR's body TTK against 100 HP at 30 m is **0.55 s** (5 shots), and
@@ -99,6 +109,16 @@ that number is asserted in `tests/run_tests.gd` so balance cannot drift silently
 multiplicatively first, then additively, then clamp. Examples: drum + extended mags stack to
 3× capacity at 1.55× reload; a suppressor costs 5% damage but raises the minimum falloff; a
 3× scope costs hip-fire accuracy.
+
+### Support fire
+
+The Support class carries healing weapons (Mender Beam, Triage Burst, Suture Dart). Their
+shots deal no damage at all: a hit on a living teammate restores health by the weapon's
+`heal`, with the same range falloff as damage, while a hit on an enemy is inert and a
+teammate at full health absorbs nothing. Health restored charges the healer's ultimate the
+same way damage does (`charge_per_damage`), so a support who never fires a bullet still
+reaches one. The heal resolves on the server and is broadcast, so every client sees the
+same health on the patient.
 
 ### Secondary weapons
 
