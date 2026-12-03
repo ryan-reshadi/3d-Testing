@@ -327,14 +327,15 @@ func request_deploy(loadout: Loadout) -> void:
 func _start_round() -> void:
 	_commit_pending()
 	round_index += 1
-	_despawn_all()
 	reset_health_pickups()
+	# `_spawn_round` is the single spawn path: it despawns, builds one payload, applies it to
+	# the host and sends that same payload to the clients. An extra despawn + send here used to
+	# make every peer destroy and re-create all pawns (and clear its effects root) twice per
+	# deploy, which could wipe a number or marker that landed while the second payload arrived.
 	_spawn_round()
 	_set_phase(Phase.FREEZE, mode.freeze_time)
 	Events.round_started.emit(round_index)
 	Audio.play_local("round_start", -4.0)
-	if Net.online and multiplayer.is_server():
-		Net.send_spawns(_spawn_payload())
 
 
 func _spawn_round() -> void:
