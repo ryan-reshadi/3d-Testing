@@ -534,7 +534,7 @@ func heal(amount: float) -> float:
 
 
 ## Returns the damage actually applied, so the shooter can print what landed.
-func take_damage(amount: float, source: Pawn, headshot: bool = false, _hit_pos: Vector3 = Vector3.ZERO) -> float:
+func take_damage(amount: float, source: Pawn, headshot: bool = false, hit_pos: Vector3 = Vector3.ZERO) -> float:
 	if not is_alive:
 		return 0.0
 	var applied := health.apply_damage(amount, source, headshot)
@@ -546,8 +546,30 @@ func take_damage(amount: float, source: Pawn, headshot: bool = false, _hit_pos: 
 			source.ultimate.add_damage(applied)
 	if camera != null and is_local:
 		camera.add_trauma(0.28 if headshot else 0.16)
+		# The HUD's damage marker needs to know which way to point. Only the pawn that owns
+		# this screen reports, so a teammate's wound never draws on the local HUD.
+		var from := damage_direction(source, hit_pos)
+		if from != Vector3.ZERO:
+			Events.damage_direction.emit(from, headshot)
 	Events.pawn_damaged.emit(self, applied, headshot)
 	return applied
+
+
+## Unit direction a hit came from, for the HUD's marker. The impact point is the honest
+## answer, but an area hit or a self-referencing hit lands on the victim itself, so
+## anything inside 1.5 m falls back to the attacker's chest. Height is halved: a shot from
+## the catwalk should read as coming from that side of the crosshair, not from overhead.
+func damage_direction(source: Pawn, hit_pos: Vector3) -> Vector3:
+	var from := hit_pos
+	if from == Vector3.ZERO or from.distance_to(global_position) < 1.5:
+		if source == null or source == self:
+			return Vector3.ZERO
+		from = source.get_chest_position()
+	var dir := from - get_eye_position()
+	if dir.length() < 0.05:
+		return Vector3.ZERO
+	dir.y *= 0.5
+	return dir.normalized()
 
 
 func _on_health_died(killer: Node) -> void:

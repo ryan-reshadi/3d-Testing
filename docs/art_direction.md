@@ -69,6 +69,10 @@ do not stretch. Emissives are flat colours with energy multipliers.
 - Hit feedback: hitmarker white on a body hit, yellow on a headshot, red on the kill, and a
   floating damage number at the impact point in the same three colours; hitmark click and
   damage vignette. One scheme, defined in `ui/damage_number.gd`, shared by marker and number.
+- Damage taken: a red arc beside the crosshair pointing at whoever hit you. The arc is drawn
+  from the world direction of the impact, so it stays on the attacker while the camera
+  turns; it fades over 1.15 s, a headshot adds an outward tick, and six markers are the
+  ceiling so a burst cannot ring the whole crosshair.
 - Abilities: opaque ring bursts, translucent barrier, small orbiting drone with a red eye.
 
 ## Audio

@@ -190,8 +190,8 @@ func _despawn() -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _hurt(slot: int, amount: float, headshot: bool) -> void:
-	Game.apply_remote_hurt(slot, amount, headshot)
+func _hurt(slot: int, amount: float, headshot: bool, from_pos: Vector3) -> void:
+	Game.apply_remote_hurt(slot, amount, headshot, from_pos)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -238,9 +238,11 @@ func send_despawn() -> void:
 		_despawn.rpc()
 
 
-func send_hurt(slot: int, amount: float, headshot: bool) -> void:
+## `from_pos` is where the shot landed, so the client that took it can point its damage
+## marker at the shooter instead of flashing a blind vignette.
+func send_hurt(slot: int, amount: float, headshot: bool, from_pos: Vector3 = Vector3.ZERO) -> void:
 	if online and multiplayer.is_server():
-		_hurt.rpc(slot, amount, headshot)
+		_hurt.rpc(slot, amount, headshot, from_pos)
 
 
 ## The shooter's own hit feedback, back to the client that fired it.

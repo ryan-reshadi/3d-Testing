@@ -17,6 +17,9 @@ signal pawn_damaged(victim: Node, amount: float, headshot: bool)
 
 signal shot_traced(from: Vector3, to: Vector3, color: Color)
 signal local_hit_confirmed(headshot: bool, killed: bool)
+## Where the local player's pawn was just hit from, as a world-space unit direction, and
+## whether it was a headshot. The HUD points a red marker at it.
+signal damage_direction(direction: Vector3, headshot: bool)
 signal kill_feed(killer_name: String, victim_name: String, weapon: String, headshot: bool)
 signal ability_used(pawn: Node, gadget_name: String)
 signal ultimate_used(pawn: Node, ultimate_name: String)

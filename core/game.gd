@@ -845,7 +845,7 @@ func _apply_damage(attacker: Pawn, victim: Pawn, amount: float, headshot: bool, 
 		return 0.0
 	var applied := victim.take_damage(amount, attacker, headshot, hit_pos)
 	if multiplayer.is_server() and Net.online:
-		Net.send_hurt(victim.slot, amount, headshot)
+		Net.send_hurt(victim.slot, amount, headshot, hit_pos)
 	return applied
 
 
@@ -883,12 +883,14 @@ func apply_remote_hit_confirm(pos: Vector3, amount: float, headshot: bool, kille
 	DamageNumber.spawn(pos, amount, headshot, killed, side)
 
 
-func apply_remote_hurt(slot: int, amount: float, headshot: bool) -> void:
+func apply_remote_hurt(slot: int, amount: float, headshot: bool, from_pos: Vector3 = Vector3.ZERO) -> void:
 	if multiplayer.is_server():
 		return
 	var p := pawn_by_slot(slot)
 	if p != null and p.is_alive:
-		p.take_damage(amount, null, headshot)
+		# The attacker's pawn is not replicated, so the impact point travels with the hurt:
+		# it is what the victim's damage marker points at.
+		p.take_damage(amount, null, headshot, from_pos)
 
 
 func apply_remote_heal(slot: int, amount: float) -> void:

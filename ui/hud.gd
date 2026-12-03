@@ -5,6 +5,13 @@ extends Control
 ## shrinks when aiming, and disappears behind the optic once ADS finishes.
 
 const ULT_CHARGE := Color(0.32, 0.55, 0.72)
+## Red arc beside the crosshair that points at whoever just hit you: how long one lives,
+## how far out it sits, and how wide it is. The radius clears the crosshair gap so the
+## marker never covers the aim point, and the width is a quadrant a player can read at a
+## glance without it looking like a second reticle.
+const DAMAGE_MARKER_TIME := 1.15
+const DAMAGE_MARKER_RADIUS := 66.0
+const DAMAGE_MARKER_ARC := 17.0
 
 var show_scoreboard: bool = false
 var _hitmarker: float = 0.0
@@ -20,6 +27,9 @@ var _ult_label: Label
 var _ult_fill: ColorRect
 var _slot_bars: Array = []
 var _slot_labels: Array = []
+## Live damage markers, newest last: { "dir": world unit direction, "t": seconds left,
+## "head": whether the hit was a headshot }.
+var _damage_marks: Array = []
 
 
 func _ready() -> void:
@@ -28,7 +38,9 @@ func _ready() -> void:
 	Events.local_hit_confirmed.connect(_on_hit)
 	Events.hud_toast.connect(_on_toast)
 	Events.pawn_damaged.connect(_on_damaged)
+	Events.damage_direction.connect(_on_damage_direction)
 	Events.ultimate_ready.connect(_on_ultimate_ready)
+	Events.round_started.connect(_on_round_started)
 	_build_readouts()
 
 
@@ -52,10 +64,31 @@ func _on_damaged(victim: Node, _amount: float, _headshot: bool) -> void:
 		_damage_flash = 0.55
 
 
+## A hit on the local pawn: hold its direction so the marker can follow the attacker as
+## the camera turns. A pawn reports the direction, so a zero here means "unknown" (a
+## fall, a scripted kill) and draws nothing rather than a marker pointing forward.
+func _on_damage_direction(direction: Vector3, headshot: bool) -> void:
+	if direction.length() < 0.01:
+		return
+	_damage_marks.append({ "dir": direction.normalized(), "t": DAMAGE_MARKER_TIME, "head": headshot })
+	# A burst can land four hits in half a second; keep the newest six so the ring of
+	# markers cannot fill the screen.
+	if _damage_marks.size() > 6:
+		_damage_marks.pop_front()
+
+
+func _on_round_started(_round_index: int) -> void:
+	_damage_marks.clear()
+
+
 func _process(delta: float) -> void:
 	_hitmarker = maxf(0.0, _hitmarker - delta)
 	_toast_t = maxf(0.0, _toast_t - delta)
 	_damage_flash = maxf(0.0, _damage_flash - delta)
+	for i in range(_damage_marks.size() - 1, -1, -1):
+		_damage_marks[i]["t"] -= delta
+		if _damage_marks[i]["t"] <= 0.0:
+			_damage_marks.remove_at(i)
 	_fps = lerpf(_fps, Engine.get_frames_per_second(), delta * 4.0)
 	_update_readouts(Game.local_pawn)
 	queue_redraw()
@@ -71,6 +104,7 @@ func _draw() -> void:
 	if crosshair_visible():
 		_draw_crosshair(pawn)
 	_draw_hitmarker()
+	_draw_damage_directions(pawn)
 	_draw_kill_feed()
 	_draw_radar(pawn)
 	_draw_abilities(pawn)
@@ -321,6 +355,45 @@ func _draw_hitmarker() -> void:
 	draw_line(center + Vector2(s, -s), center + Vector2(s * 0.45, -s * 0.45), color, 2.5)
 	draw_line(center + Vector2(-s, s), center + Vector2(-s * 0.45, s * 0.45), color, 2.5)
 	draw_line(center + Vector2(s, s), center + Vector2(s * 0.45, s * 0.45), color, 2.5)
+
+
+## Where the last hits came from, drawn as a red arc around the crosshair. The arc is
+## computed from a world direction every frame, so it stays on the attacker while the
+## camera turns instead of freezing to the screen where the hit landed.
+func _draw_damage_directions(pawn: Pawn) -> void:
+	if pawn == null or pawn.camera == null or _damage_marks.is_empty():
+		return
+	var basis := pawn.camera.global_transform.basis
+	var forward := -basis.z
+	var right := basis.x
+	var center := size * 0.5
+	for mark in _damage_marks:
+		var life: float = clampf(float(mark["t"]) / DAMAGE_MARKER_TIME, 0.0, 1.0)
+		var color := Color(1.0, 0.2, 0.16, life * 0.9)
+		var radius := DAMAGE_MARKER_RADIUS + (1.0 - life) * 10.0
+		# Screen angles run clockwise from +x; the crosshair's "ahead" is up, so tie the
+		# arc's middle to -90 deg and let the world direction place it around the ring.
+		var middle := damage_screen_angle(forward, right, mark["dir"]) - PI * 0.5
+		var half := deg_to_rad(DAMAGE_MARKER_ARC)
+		draw_arc(center, radius, middle - half, middle + half, 16, color, 3.5, true)
+		if bool(mark["head"]):
+			# A headshot gets an outward tick: same arc, heavier hit.
+			var out := Vector2(cos(middle), sin(middle))
+			draw_line(center + out * (radius + 2.0), center + out * (radius + 9.0), color, 3.0)
+
+
+## Screen angle of a world direction around the player: 0 straight ahead, +PI/2 to the
+## right, +/-PI behind. Flattened to the horizon, because a marker for a shot from the
+## catwalk should still read as coming from that side of the crosshair.
+func damage_screen_angle(forward: Vector3, right: Vector3, direction: Vector3) -> float:
+	var flat := Vector3(direction.x, 0.0, direction.z)
+	var ahead := Vector3(forward.x, 0.0, forward.z)
+	if flat.length() < 0.001 or ahead.length() < 0.001:
+		return 0.0
+	flat = flat.normalized()
+	ahead = ahead.normalized()
+	var side := Vector3(right.x, 0.0, right.z).normalized()
+	return atan2(flat.dot(side), flat.dot(ahead))
 
 
 func _draw_kill_feed() -> void:

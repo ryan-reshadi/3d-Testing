@@ -57,6 +57,7 @@ func _ready() -> void:
 	await _test_secondary_weapons()
 	await _test_weapon_net()
 	await _test_hit_feedback()
+	await _test_damage_direction()
 	await _test_ultimate_kinds()
 	await _test_ultimates()
 	await _test_bot_weapon_swap()
@@ -1367,6 +1368,132 @@ func _last_number(root: Node) -> Label3D:
 		if child is Label3D:
 			found = child
 	return found
+
+
+# --- damage direction -------------------------------------------------------
+
+## A hit on the local pawn has to say which way it came from, and the HUD has to keep that
+## as a marker near the crosshair: one per hit, capped, fading, and pinned to the right
+## screen angle as the camera turns.
+func _test_damage_direction() -> void:
+	print("[damage direction]")
+	var host := Node3D.new()
+	add_child(host)
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	var previous_world := Game.world
+	var previous_pawns_root := Game.pawns_root
+	var previous_effects := Game.effects_root
+	var previous_map := Game.map
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	var previous_mode := Game.mode
+	var previous_local := Game.local_pawn
+	Game.attach_world(host, pawns_root, fx, null)
+	Game.mode = Db.mode("elimination")
+	Game.phase = Game.Phase.LIVE
+	var floor_node := _make_floor()
+
+	var victim := _make_pawn("vanguard")
+	var shooter := _make_pawn("ranger")
+	shooter.slot = 901
+	shooter.team = 1
+	shooter.is_local = false
+	victim.global_position = Vector3(0, 0.2, 0)
+	shooter.global_position = Vector3(8, 0.2, 0)
+	Game.pawns = [victim, shooter]
+	Game.local_pawn = victim
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	var got: Array = []
+	var sink := func(direction: Vector3, headshot: bool) -> void:
+		got.append([direction, headshot])
+	Events.damage_direction.connect(sink)
+
+	# Hit from the right, landing on the victim itself: the marker follows the shooter.
+	var applied := victim.take_damage(10.0, shooter, false, victim.global_position + Vector3(0.4, 1.2, 0.0))
+	check(applied > 0.0, "the local pawn takes the hit")
+	check(got.size() == 1, "one hit raises one damage direction (got %d)" % got.size())
+	if got.size() == 1:
+		var dir: Vector3 = got[0][0]
+		check(dir.x > 0.9 and absf(dir.z) < 0.2, "a shot from the right points right (%s)" % str(dir))
+		check(got[0][1] == false, "a body hit is not flagged as a headshot")
+
+	# Hit from the front-left carrying only an impact point: the point is enough on its own.
+	victim.health.hp = victim.health.max_hp
+	got.clear()
+	victim.take_damage(10.0, null, true, victim.global_position + Vector3(-3.0, 1.3, -6.0))
+	check(got.size() == 1, "an impact point alone places the marker")
+	if got.size() == 1:
+		var dir2: Vector3 = got[0][0]
+		check(dir2.z < -0.5 and dir2.x < -0.3, "the marker points at the impact (%s)" % str(dir2))
+		check(got[0][1] == true, "a headshot is flagged")
+
+	# A wound on someone else's pawn must not mark this screen.
+	got.clear()
+	shooter.health.hp = shooter.health.max_hp
+	shooter.take_damage(10.0, victim, false, shooter.global_position + Vector3(0.3, 1.2, 0.0))
+	check(got.is_empty(), "another pawn's wound does not draw a local marker")
+
+	# The HUD's half: the angle map, one marker per hit, the cap and a real draw pass.
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var hud = _instantiate_ui("res://ui/hud.gd", layer)
+	check(hud != null, "HUD built for the damage marker")
+	if hud != null:
+		# The HUD owns the marker's life; read it from the script rather than restating it.
+		var marker_time := float(hud.get_script().get_script_constant_map().get("DAMAGE_MARKER_TIME", 0.0))
+		check(marker_time > 0.5, "the HUD declares how long a damage marker lives")
+		var ahead := Vector3(0, 0, -1)
+		var right := Vector3(1, 0, 0)
+		check(absf(hud.damage_screen_angle(ahead, right, ahead)) < 0.01,
+			"a hit from ahead maps to the top of the ring")
+		check(absf(hud.damage_screen_angle(ahead, right, right) - PI * 0.5) < 0.01,
+			"a hit from the right maps to +90 deg")
+		check(absf(absf(hud.damage_screen_angle(ahead, right, -ahead)) - PI) < 0.01,
+			"a hit from behind maps to 180 deg")
+		check(absf(hud.damage_screen_angle(Vector3(-1, 0, 0), Vector3(0, 0, -1), ahead) - PI * 0.5) < 0.01,
+			"an attacker straight ahead reads to the right after a 90 deg turn")
+
+		victim.health.hp = victim.health.max_hp
+		victim.take_damage(5.0, shooter, false, victim.global_position + Vector3(0.4, 1.2, 0.0))
+		var marks: Array = hud.get("_damage_marks")
+		check(marks.size() == 1, "the HUD holds one marker for the hit (got %d)" % marks.size())
+		if marks.size() == 1:
+			check(marks[0]["head"] == false, "the marker remembers it was a body hit")
+			approx(float(marks[0]["t"]), marker_time, 0.02, "a fresh marker starts its full life")
+		Events.damage_direction.emit(Vector3.ZERO, false)
+		check(hud.get("_damage_marks").size() == 1, "a hit with no direction draws nothing")
+		for i in 8:
+			Events.damage_direction.emit(Vector3(0, 0, -1), i == 0)
+		var capped: Array = hud.get("_damage_marks")
+		check(capped.size() == 6, "the marker list is capped at six (got %d)" % capped.size())
+		check(capped[capped.size() - 1]["head"] == false, "the newest marker is the last one added")
+
+		# A real draw pass with a live pawn and camera, then the fade.
+		hud.queue_redraw()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		check(is_instance_valid(hud), "HUD survived a damage-marker draw pass")
+		check(hud.get("_damage_marks").size() > 0, "the draw pass does not consume the markers")
+		hud._process(marker_time + 0.05)
+		check(hud.get("_damage_marks").is_empty(), "markers fade out after their life")
+
+	Events.damage_direction.disconnect(sink)
+	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.mode = previous_mode
+	Game.local_pawn = previous_local
+	victim.queue_free()
+	shooter.queue_free()
+	floor_node.queue_free()
+	layer.queue_free()
+	host.queue_free()
+	await get_tree().process_frame
 
 
 # --- integration: a real 4v4 bot round --------------------------------------
