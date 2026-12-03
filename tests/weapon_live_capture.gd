@@ -129,8 +129,8 @@ func _capture(wid: String) -> void:
 	check(rect.size.x > 4.0 and rect.size.y > 4.0, "%s: weapon projects to a real screen area (%s)" % [wid, str(rect)])
 	var centre := get_viewport().get_visible_rect().size * 0.5
 	check(not rect.has_point(centre), "%s: reticle centre stays clear of the weapon" % wid)
-	var hip_img := await _shot("w_%s_hip" % wid)
-	_check_lit(wid, hip_img, rect)
+	await _shot("w_%s_hip" % wid)
+	await _check_lit(wid, pawn, rect)
 	if hip_only:
 		return
 
@@ -642,42 +642,61 @@ func _rect_of(pawn: Pawn, nodes: Array) -> Rect2:
 	return Rect2(lo, hi - lo)
 
 
-## Samples the captured frame inside the weapon rectangle: enough lit pixels to read as
-## an object, and no blown-out face.
-func _check_lit(wid: String, img: Image, rect: Rect2) -> void:
-	if img == null or rect.size.x < 8.0:
+## Is the weapon lit, or a black silhouette? Measure its own pixels: hide the viewmodel
+## for one pair of frames and keep the pixels the weapon changed as a mask. A bounding
+## box around a long diagonal weapon is mostly floor, so a percentile over the box
+## measures how much background the framing includes rather than the lighting.
+func _check_lit(wid: String, pawn: Pawn, rect: Rect2) -> void:
+	if pawn == null or pawn.viewmodel == null or rect.size.x < 8.0:
 		return
-	# The projection is in viewport pixels (1600x900 here) while the captured PNG is the
-	# window size, so scale the rectangle into image space before sampling it.
-	var k := Vector2(img.get_width(), img.get_height()) / get_viewport().get_visible_rect().size
-	rect = Rect2(rect.position * k, rect.size * k)
-	var x0 := int(clampf(rect.position.x + rect.size.x * 0.1, 0.0, img.get_width() - 1.0))
-	var x1 := int(clampf(rect.position.x + rect.size.x * 0.9, 0.0, img.get_width() - 1.0))
-	var y0 := int(clampf(rect.position.y + rect.size.y * 0.1, 0.0, img.get_height() - 1.0))
-	var y1 := int(clampf(rect.position.y + rect.size.y * 0.9, 0.0, img.get_height() - 1.0))
+	pawn.viewmodel.set_visible_weapon(false)
+	await _frames(2)
+	var bare := await _grab()
+	pawn.viewmodel.set_visible_weapon(true)
+	await _frames(2)
+	var lit := await _grab()
+	if bare == null or lit == null:
+		failures.append("%s: could not grab the lit/unlit pair" % wid)
+		return
+	# The projection is in viewport pixels while the grabbed frames are the window size, so
+	# scale the rectangle into image space before sampling it.
+	var k := Vector2(lit.get_width(), lit.get_height()) / get_viewport().get_visible_rect().size
+	var box := Rect2(rect.position * k, rect.size * k)
+	var x0 := int(clampf(box.position.x, 0.0, lit.get_width() - 1.0))
+	var x1 := int(clampf(box.position.x + box.size.x, 0.0, lit.get_width() - 1.0))
+	var y0 := int(clampf(box.position.y, 0.0, lit.get_height() - 1.0))
+	var y1 := int(clampf(box.position.y + box.size.y, 0.0, lit.get_height() - 1.0))
 	var lums: Array[float] = []
 	var blown := 0
 	var hot := 0
-	for y in range(y0, y1, 3):
-		for x in range(x0, x1, 3):
-			var l := img.get_pixel(x, y).get_luminance()
-			lums.append(l)
-			if l > 0.95:
+	for y in range(y0, y1, 2):
+		for x in range(x0, x1, 2):
+			var before := bare.get_pixel(x, y).get_luminance()
+			var after := lit.get_pixel(x, y).get_luminance()
+			# Pixels the weapon brightened. Its cast shadow changes too, and counting
+			# that would let the hole it makes on the floor stand in for the weapon.
+			if after - before <= 0.02:
+				continue
+			lums.append(after)
+			if after > 0.95:
 				blown += 1
-			if l > 0.3:
+			if after > 0.3:
 				hot += 1
 	var sampled := lums.size()
+	if sampled < 24:
+		failures.append("%s: the weapon barely covers the frame (%d lit pixels)" % [wid, sampled])
+		return
 	lums.sort()
-	# The rectangle is mostly dark hall showing around the weapon, so the measure of "is the
-	# weapon lit" is its brightest surface band (92nd percentile) plus the share of the box
-	# that carries a lit surface, not a mean dragged down by background.
-	var surface := 0.0
-	if lums.size() > 8:
-		surface = lums[mini(lums.size() - 1, int(float(lums.size()) * 0.92))]
-	var coverage := float(hot) / maxf(1.0, float(sampled))
-	check(coverage > 0.06, "%s: weapon covers a lit area (%.0f%% of frame box above 0.30)" % [wid, coverage * 100.0])
+	# Of the weapon's own surface: how much of it reads as lit, and how bright its brightest
+	# band is. No background share can drag either number down.
+	var surface := lums[mini(lums.size() - 1, int(float(lums.size()) * 0.92))]
+	var coverage := float(hot) / float(sampled)
+	print("LIT %s surface_px=%d lit=%.3f brightest=%.3f blown=%d" % [wid, sampled, coverage, surface, blown])
+	# Thresholds are shares of the weapon's own surface: it must read as a lit object
+	# (a black silhouette scores zero on both) without a large face burnt to white.
+	check(coverage > 0.15, "%s: the weapon's surface reads as lit (%.0f%% of its pixels above 0.30)" % [wid, coverage * 100.0])
 	check(surface > 0.35, "%s: weapon surface is lit, not a dark shape (92nd pct luminance %.2f)" % [wid, surface])
-	check(blown <= maxi(2, sampled / 80), "%s: no blown-out face (%d of %d samples over 0.95)" % [wid, blown, sampled])
+	check(blown <= maxi(4, sampled / 20), "%s: no blown-out face (%.1f%% of its surface over 0.95)" % [wid, float(blown) / float(sampled) * 100.0])
 
 
 func check(cond: bool, msg: String) -> void:
