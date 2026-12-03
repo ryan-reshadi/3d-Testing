@@ -20,6 +20,9 @@ const PALETTE := {
 	"catwalk": Color(0.3, 0.33, 0.38),
 	"trim": Color(0.1, 0.85, 1.0),
 	"trim_warm": Color(1.0, 0.45, 0.1),
+	# Painted light for floor wayfinding: reads as a lit line at a glance and, unlike
+	# "trim", does not bloom into a floodlight when seen edge-on from eye height.
+	"guide": Color(0.16, 0.6, 0.7),
 	"barrier": Color(0.25, 0.8, 1.0),
 	"glass": Color(0.45, 0.65, 0.75),
 	"sight_glass": Color(0.4, 0.72, 0.86),
@@ -66,6 +69,12 @@ static func material(name: String) -> StandardMaterial3D:
 			m.emission_enabled = true
 			m.emission = PALETTE.trim_warm
 			m.emission_energy_multiplier = 2.0
+		"guide":
+			m.albedo_color = PALETTE.guide
+			m.emission_enabled = true
+			m.emission = PALETTE.guide
+			m.emission_energy_multiplier = 0.75
+			m.roughness = 0.55
 		"barrier":
 			m.albedo_color = Color(0.25, 0.8, 1.0, 0.35)
 			m.emission_enabled = true

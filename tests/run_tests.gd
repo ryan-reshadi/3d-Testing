@@ -61,6 +61,7 @@ func _ready() -> void:
 	await _test_ultimates()
 	await _test_bot_weapon_swap()
 	await _test_health_pickups()
+	await _test_spawn_sightlines()
 	await _test_teammate_health()
 	await _test_support_healing()
 	await _test_bot_match()
@@ -1548,6 +1549,86 @@ func _test_reload_pose() -> void:
 
 	pawn.queue_free()
 	floor_node.queue_free()
+	await get_tree().process_frame
+
+
+# --- map: spawn sightlines ---------------------------------------------------
+
+## A spawn bay is not a firing position: from inside one you cannot see the other
+## team's bay, at any height a shot starts or lands at. Rays go through the real
+## collision geometry and the same layer mask a weapon uses, so a brush that opens
+## a lane between the bays is caught here instead of in someone's first 3 seconds.
+func _test_spawn_sightlines() -> void:
+	print("[spawn sightlines]")
+	var host := Node3D.new()
+	add_child(host)
+	var map := Foundry.new()
+	map.name = "Foundry"
+	host.add_child(map)
+	map.build()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var space := host.get_world_3d().direct_space_state
+
+	var blocked := func(from: Vector3, to: Vector3) -> bool:
+		return not space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, Kit.WORLD_LAYER)).is_empty()
+
+	# The whole interior of each bay, not only the four spawn points: a round can
+	# leave the camera anywhere in there, and the shot that kills you starts there.
+	var bays: Array = []
+	for team in [0, 1]:
+		var bay: Array = []
+		for i in 4:
+			bay.append(map.spawn_transform(team, i).origin)
+		var side := 1.0 if team == 0 else -1.0
+		for x in [-8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0]:
+			for z in [23.5, 26.0, 28.5, 31.0]:
+				bay.append(Vector3(x, 0.0, z * side))
+		bays.append(bay)
+
+	# Heights a shot starts at (standing/crouched eye) and lands at (eye, chest, low).
+	var from_heights: Array = [Pawn.EYE_STAND, Pawn.EYE_CROUCH]
+	var to_heights: Array = [Pawn.EYE_STAND, Pawn.EYE_CROUCH, 1.2, 0.864, 0.5]
+
+	# Every spawn point against every enemy spawn point, every height pair: the exact
+	# shot a player eats before they can move after the freeze lifts.
+	var open_spawns: Array = []
+	for a in 4:
+		var p: Vector3 = map.spawn_transform(0, a).origin
+		for b in 4:
+			var q: Vector3 = map.spawn_transform(1, b).origin
+			for hf in from_heights:
+				for ht in to_heights:
+					if not blocked.call(p + Vector3.UP * hf, q + Vector3.UP * ht):
+						open_spawns.append("%d->%d %.2f/%.2f" % [a, b, hf, ht])
+	check(open_spawns.is_empty(), "no spawn can shoot into the enemy spawn (%d open: %s)" % [open_spawns.size(), str(open_spawns.slice(0, 3))])
+
+	# The rest of each bay, sampled both ways.
+	var open_samples := 0
+	var samples := 0
+	for point in bays[0]:
+		for target in bays[1]:
+			samples += 2
+			if not blocked.call(point + Vector3.UP * Pawn.EYE_STAND, target + Vector3.UP * 1.2):
+				open_samples += 1
+			if not blocked.call(target + Vector3.UP * Pawn.EYE_STAND, point + Vector3.UP * 1.2):
+				open_samples += 1
+	check(open_samples == 0, "the bay interiors are opaque to each other (%d of %d rays open)" % [open_samples, samples])
+	print("  bay-to-bay: %d spawn rays + %d bay rays, %d open" % [4 * 4 * from_heights.size() * to_heights.size(), samples, open_spawns.size() + open_samples])
+
+	# Each bay: a floor underfoot, headroom overhead, and the blast wall in front of it.
+	for team in [0, 1]:
+		var side := -1.0 if team == 0 else 1.0
+		for i in 4:
+			var p: Vector3 = map.spawn_transform(team, i).origin
+			check(blocked.call(p + Vector3.UP * 0.1, p - Vector3.UP * 1.0), "spawn %d/%d stands on the bay floor" % [team, i])
+			check(not blocked.call(p + Vector3.UP * 0.1, p + Vector3.UP * 2.0), "spawn %d/%d has headroom" % [team, i])
+			var ahead := PhysicsRayQueryParameters3D.create(p + Vector3.UP * Pawn.EYE_STAND, p + Vector3.UP * Pawn.EYE_STAND + Vector3(0, 0, side) * 12.0, Kit.WORLD_LAYER)
+			var hit := space.intersect_ray(ahead)
+			var wall_z: float = absf(float(hit.get("position", Vector3.ZERO).z)) if not hit.is_empty() else 99.0
+			check(absf(wall_z - (Foundry.SPAWN_WALL_Z + 0.5)) <= 0.4, "spawn %d/%d looks at the bay's blast wall (hit |z|=%.2f)" % [team, i, wall_z])
+
+	host.queue_free()
 	await get_tree().process_frame
 
 

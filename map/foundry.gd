@@ -8,6 +8,10 @@ extends Node3D
 
 const HALF := 32.0
 const BRIDGE_Y := 2.4
+## Z at the middle of the blast wall that closes each spawn bay's mouth. The bay
+## doors are the corner strip between that wall and the side pillars behind it.
+const SPAWN_WALL_Z := 21.5
+const SPAWN_PILLAR_Z := 28.75
 
 var nav_region: NavigationRegion3D
 var geo_root: Node3D
@@ -93,11 +97,19 @@ func _brushes() -> Array:
 	b.append({"pos": Vector3(-10, 1.0, -18), "size": Vector3(2, 2, 2), "mat": "crate"})
 	b.append({"pos": Vector3(10, 1.0, -18), "size": Vector3(2, 2, 2), "mat": "crate"})
 
-	# --- spawn alcove walls -------------------------------------------------
-	b.append({"pos": Vector3(-9, 2, 26), "size": Vector3(1, 4, 8), "mat": "panel"})
-	b.append({"pos": Vector3(9, 2, 26), "size": Vector3(1, 4, 8), "mat": "panel"})
-	b.append({"pos": Vector3(-9, 2, -26), "size": Vector3(1, 4, 8), "mat": "panel"})
-	b.append({"pos": Vector3(9, 2, -26), "size": Vector3(1, 4, 8), "mat": "panel"})
+	# --- spawn bays ---------------------------------------------------------
+	# Each bay is closed toward the pit by a blast wall across its mouth, with the two
+	# doors pushed out to the front corners behind the side pillars. Nothing that can be
+	# shot from inside a bay reaches the enemy bay, so the long lane cannot drop a pawn
+	# in its spawn in the first seconds after the deploy freeze lifts.
+	# "wall", not "panel": a bay has one omni light and no reflection probe, and the
+	# metallic panel reads as a black slab under those conditions. The matte wall family
+	# is what makes the blast face legible from the spawn.
+	b.append({"pos": Vector3(0, 1.7, SPAWN_WALL_Z), "size": Vector3(18, 3.4, 1), "mat": "wall"})
+	b.append({"pos": Vector3(0, 1.7, -SPAWN_WALL_Z), "size": Vector3(18, 3.4, 1), "mat": "wall"})
+	for s in [1.0, -1.0]:
+		for x in [-9.0, 9.0]:
+			b.append({"pos": Vector3(x, 2, SPAWN_PILLAR_Z * s), "size": Vector3(1, 4, 8), "mat": "wall"})
 	return b
 
 
@@ -110,6 +122,21 @@ func _build_arena() -> void:
 		trim.append({"pos": Vector3(0, 0.02, z), "size": Vector3(56, 0.04, 0.25), "mat": "trim", "collide": false})
 	trim.append({"pos": Vector3(-12.2, 2.6, 0), "size": Vector3(0.12, 0.12, 15), "mat": "trim", "collide": false})
 	trim.append({"pos": Vector3(12.2, 2.6, 0), "size": Vector3(0.12, 0.12, 15), "mat": "trim_warm", "collide": false})
+	# Jamb strips: the bay doors are the corner gaps between a wall end and its pillar,
+	# so the wall ends are what has to glow. They sit proud of the bay-facing face (the
+	# first version was buried inside the wall slab and lit nothing).
+	for s in [1.0, -1.0]:
+		for x in [-8.8, 8.8]:
+			trim.append({"pos": Vector3(x, 1.65, (SPAWN_WALL_Z + 0.55) * s), "size": Vector3(0.18, 3.3, 0.1), "mat": "trim", "collide": false})
+		# Lintel line under the wall's top edge: the middle two spawns look straight at
+		# this face, and a single lit beam is what keeps it from reading as a blank slab.
+		trim.append({"pos": Vector3(0, 3.22, (SPAWN_WALL_Z + 0.55) * s), "size": Vector3(17.2, 0.1, 0.1), "mat": "guide", "collide": false})
+	# Floor guides: a lit run from the spawn line out to each corner door, plus the strip
+	# that carries on through the doorway, so the exit reads without a wall sign.
+	for s in [1.0, -1.0]:
+		for side in [-1.0, 1.0]:
+			trim.append({"pos": Vector3(side * 5.6, 0.02, (SPAWN_WALL_Z + 3.4) * s), "size": Vector3(9.2, 0.04, 0.16), "mat": "guide", "collide": false})
+			trim.append({"pos": Vector3(side * 11.0, 0.02, (SPAWN_WALL_Z + 1.6) * s), "size": Vector3(0.16, 0.04, 2.6), "mat": "guide", "collide": false})
 	Kit.build_brushes(geo_root, trim)
 
 
@@ -250,6 +277,12 @@ func _lights() -> void:
 		{"pos": Vector3(0, 5.0, 0), "color": Color(0.55, 0.85, 1.0), "energy": 3.6, "range": 20.0},
 		{"pos": Vector3(0, 3.0, 24), "color": Color(0.35, 0.7, 1.0), "energy": 2.2, "range": 16.0},
 		{"pos": Vector3(0, 3.0, -24), "color": Color(1.0, 0.45, 0.35), "energy": 2.2, "range": 16.0},
+		# Spawn-bay work lights: close enough to the blast wall and both doors to read the
+		# exit, dim enough to keep the bay darker than the arena.
+		{"pos": Vector3(-6.5, 2.4, 22.8), "color": Color(0.4, 0.72, 1.0), "energy": 1.8, "range": 8.0},
+		{"pos": Vector3(6.5, 2.4, 22.8), "color": Color(0.4, 0.72, 1.0), "energy": 1.8, "range": 8.0},
+		{"pos": Vector3(-6.5, 2.4, -22.8), "color": Color(1.0, 0.58, 0.4), "energy": 1.8, "range": 8.0},
+		{"pos": Vector3(6.5, 2.4, -22.8), "color": Color(1.0, 0.58, 0.4), "energy": 1.8, "range": 8.0},
 	]
 	for a in accents:
 		var light := OmniLight3D.new()

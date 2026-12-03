@@ -27,7 +27,7 @@ Coordinates that matter:
 | West tunnel | x ≈ −22, roofed at y = 4.6, long cover box down the middle |
 | East loading bay | container stacks at x 19–28, one climbable tier |
 | Lane dividers | walls at x = ±13, gaps at |z| < 10 (the flank connectors) |
-| Spawn alcoves | short walls at x = ±9, |z| = 26 |
+| Spawn bays | blast wall across each mouth at |z| = 21.5 (x ∈ [−9, 9], 3.4 m tall), side pillars at x = ±9, |z| 24.75–32.75; the two doors are the corner gaps between them |
 
 Lane waypoints handed to the AI director: `(−20, 0, 0)`, `(0, 2.4, 0)`, `(20, 0, 2)`.
 
@@ -37,6 +37,18 @@ Lane waypoints handed to the AI director: `(−20, 0, 0)`, `(0, 2.4, 0)`, `(20, 
   is exposed but central (DMR/sniper), the loading bay is cover-dense vertical play.
 - The pit punishes careless sliding and rewards barrier placement at the chokepoints.
 - Two flank connectors exist so a squad that holds one lane can still be broken from the side.
+- Each spawn bay is sealed toward the pit. A pawn in a bay can see only its own wall and the
+  sky above it: no standing, crouched or moving shot reaches the enemy bay, so the opening
+  seconds are a rotation, not a spawn trade. The doors sit at the front corners behind the
+  pillars, so leaving costs a turn rather than a straight run down the middle lane.
+  `tests/run_tests.gd` (`_test_spawn_sightlines`) fires a ray from every bay point to every
+  enemy bay point at five shot heights and fails if any of them is clear.
+- The bay reads without a sign: the blast wall uses the matte `wall` material (a bay has one
+  omni light and no reflection probe, so the metallic `panel` family renders as a black slab),
+  each wall end carries a lit jamb strip on the bay-facing side, a dim lintel line runs under
+  the top edge, and floor guides run from the spawn line out through each corner door.
+  `tests/spawn_review.gd` captures that view from all four spawns and walks a pawn out of
+  every bay through the real controller and collision.
 
 ## Relay Station (planned)
 

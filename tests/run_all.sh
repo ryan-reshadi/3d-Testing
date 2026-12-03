@@ -104,6 +104,14 @@ grep -E "SPAWN_SHOT|SPAWN_REVIEW|SPAWN_PROBLEM|walk" tests/logs/all_spawn_review
 [ $SPAWN_REVIEW -ne 0 ] && FAIL=1
 echo "spawn review exit=$SPAWN_REVIEW"
 
+step "spawn review (bay view from each spawn + walk out)"
+"$GODOT" --path . res://tests/spawn_review.tscn --resolution 1280x720 --position -4000,-4000 \
+  --audio-driver Dummy > tests/logs/all_spawn_review.log 2>&1
+SPAWN_REVIEW=$?
+grep -E "SPAWN_SHOT|SPAWN_REVIEW|SPAWN_PROBLEM|walk" tests/logs/all_spawn_review.log | tail -12
+[ $SPAWN_REVIEW -ne 0 ] && FAIL=1
+echo "spawn review exit=$SPAWN_REVIEW"
+
 step "render capture"
 "$GODOT" --path . res://tests/render_capture.tscn --resolution 1280x720 --position -4000,-4000 \
   --audio-driver Dummy > tests/logs/all_render.log 2>&1
