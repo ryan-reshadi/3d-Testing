@@ -6,6 +6,12 @@ signal resume_pressed()
 signal menu_pressed()
 signal restart_pressed()
 
+# The full-rect containers that centre each panel, and the panels themselves. The
+# containers must be hidden with their panel: a visible one with a hidden panel still
+# covers the whole screen, and as a Control it swallows every click on whatever lies
+# underneath it.
+var _pause_root: CenterContainer
+var _result_root: CenterContainer
 var _pause_panel: PanelContainer
 var _result_panel: PanelContainer
 var _result_title: Label
@@ -31,12 +37,11 @@ func _ready() -> void:
 
 
 func _build_pause() -> void:
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
+	_pause_root = _make_center()
+	add_child(_pause_root)
 	_pause_panel = UIStyle.make_panel(0.98, true)
 	_pause_panel.custom_minimum_size = Vector2(400, 0)
-	center.add_child(_pause_panel)
+	_pause_root.add_child(_pause_panel)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
 	_pause_panel.add_child(v)
@@ -48,16 +53,15 @@ func _build_pause() -> void:
 	var menu := UIStyle.make_button("ABANDON MATCH")
 	menu.pressed.connect(func() -> void: menu_pressed.emit())
 	v.add_child(menu)
-	_pause_panel.visible = false
+	_pause_root.visible = false
 
 
 func _build_result() -> void:
 	_result_panel = UIStyle.make_panel(0.98, true)
 	_result_panel.custom_minimum_size = Vector2(520, 0)
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
-	center.add_child(_result_panel)
+	_result_root = _make_center()
+	add_child(_result_root)
+	_result_root.add_child(_result_panel)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
 	_result_panel.add_child(v)
@@ -77,19 +81,28 @@ func _build_result() -> void:
 	var menu := UIStyle.make_button("MAIN MENU")
 	menu.pressed.connect(func() -> void: menu_pressed.emit())
 	row.add_child(menu)
-	_result_panel.visible = false
+	_result_root.visible = false
+
+
+## Full-rect centring helper that never takes the mouse itself: IGNORE leaves its
+## children (the panel and its buttons) hit-testable while nothing behind it is blocked.
+func _make_center() -> CenterContainer:
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return center
 
 
 func show_pause(on: bool) -> void:
-	visible = on or _result_panel.visible
-	_pause_panel.visible = on
+	visible = on or _result_root.visible
+	_pause_root.visible = on
 	if on:
 		Settings.release_mouse()
 
 
 func show_result(on: bool) -> void:
-	visible = on or _pause_panel.visible
-	_result_panel.visible = on
+	visible = on or _pause_root.visible
+	_result_root.visible = on
 	if on:
 		Settings.release_mouse()
 

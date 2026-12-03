@@ -96,6 +96,14 @@ grep -E "checks,|PAUSE_MENU|FAILED:" tests/logs/all_pause.log | tail -4
 [ $PAUSE -ne 0 ] && FAIL=1
 echo "pause menu exit=$PAUSE"
 
+step "pause menu (escape buttons take a real click)"
+"$GODOT" --path . res://tests/pause_menu.tscn --resolution 1280x720 --position -4000,-4000 \
+  --audio-driver Dummy > tests/logs/all_pause.log 2>&1
+PAUSE=$?
+grep -E "checks,|PAUSE_MENU|FAILED:" tests/logs/all_pause.log | tail -4
+[ $PAUSE -ne 0 ] && FAIL=1
+echo "pause menu exit=$PAUSE"
+
 step "spawn review (bay view from each spawn + walk out)"
 "$GODOT" --path . res://tests/spawn_review.tscn --resolution 1280x720 --position -4000,-4000 \
   --audio-driver Dummy > tests/logs/all_spawn_review.log 2>&1
