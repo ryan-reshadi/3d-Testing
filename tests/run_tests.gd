@@ -53,6 +53,7 @@ func _ready() -> void:
 	_test_ui()
 	_test_ability_pick()
 	await _test_model_arms()
+	await _test_weapon_gaps()
 	await _test_physics_robustness()
 	_test_reload_anim()
 	await _test_reload_pose()
@@ -456,6 +457,95 @@ func _test_ability_pick() -> void:
 
 # --- movement ---------------------------------------------------------------
 
+# --- weapon part spacing ----------------------------------------------------
+
+## World-space box around a node and everything under it.
+func _node_aabb(node: Node3D) -> AABB:
+	if node == null:
+		return AABB()
+	var out := AABB()
+	var started := false
+	for mi in _node_meshes(node):
+		var box: AABB = mi.global_transform * mi.get_aabb()
+		out = box if not started else out.merge(box)
+		started = true
+	return out
+
+
+func _node_meshes(node: Node) -> Array:
+	var found: Array = []
+	if node is MeshInstance3D:
+		found.append(node)
+	for child in node.get_children():
+		found.append_array(_node_meshes(child))
+	return found
+
+
+## Closest distance between two boxes, zero when they overlap, -1 when one is empty.
+func _aabb_gap(a: AABB, b: AABB) -> float:
+	if a.size == Vector3.ZERO or b.size == Vector3.ZERO:
+		return -1.0
+	var d := Vector3(
+		maxf(0.0, maxf(a.position.x - b.end.x, b.position.x - a.end.x)),
+		maxf(0.0, maxf(a.position.y - b.end.y, b.position.y - a.end.y)),
+		maxf(0.0, maxf(a.position.z - b.end.z, b.position.z - a.end.z)))
+	return d.length()
+
+
+## A magazine has to clear the handles. Every offset in the weapon model is a fraction of
+## the receiver length, and a short receiver leaves no room between the magwell and the
+## pistol grip: the pistol's magazine sat 38 mm inside its own grip, and the SMG, the Arc
+## and the beam guns ran into theirs, because nothing measured the distance. The magazine
+## and the magwell it sits in are now pulled forward until MAG_GRIP_CLEARANCE exists, and
+## the pawn's hands take the grips instead of the weapon's origin so neither lands on it.
+func _test_weapon_gaps() -> void:
+	print("[weapon gaps]")
+	var holder := Node3D.new()
+	add_child(holder)
+	var tight := 99.0
+	var tight_id := ""
+	var mags := 0
+	for id in Db.weapon_order:
+		var def := Db.weapons.get(str(id)) as WeaponDef
+		if def == null:
+			continue
+		var gun := GunModel.build(ComputedStats.build(def, [], ""), Color(0.2, 0.85, 1.0))
+		holder.add_child(gun)
+		await get_tree().process_frame
+		check(gun.grip != null, "%s has a grip to measure against" % id)
+		var mag := _node_aabb(gun.magazine)
+		if mag.size != Vector3.ZERO:
+			mags += 1
+			var gap := _aabb_gap(mag, _node_aabb(gun.grip))
+			check(gap > 0.012, "%s magazine clears the pistol grip (%.3f m)" % [id, gap])
+			if gap < tight:
+				tight = gap
+				tight_id = str(id)
+			if gun.foregrip != null:
+				var fg := _aabb_gap(mag, _node_aabb(gun.foregrip))
+				check(fg > 0.02, "%s magazine clears the foregrip (%.3f m)" % [id, fg])
+		gun.queue_free()
+		await get_tree().process_frame
+	check(mags >= 10, "every weapon that carries a magazine was measured (%d)" % mags)
+	print("  tightest magazine gap %.3f m (%s)" % [tight, tight_id])
+
+	# Third person: neither hand sits on the magazine either.
+	var model := PawnModel.new()
+	holder.add_child(model)
+	model.build(Db.classes["vanguard"], Color(0.3, 0.6, 1.0), Db.default_loadout("vanguard"), "Gap")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var pgun: Node3D = model.get("_gun")
+	var pmag := _node_aabb(pgun.magazine)
+	var gap_l := _aabb_gap(pmag, _node_aabb(model.get("_hand_l")))
+	var gap_r := _aabb_gap(pmag, _node_aabb(model.get("_hand_r")))
+	check(gap_l > 0.005, "the support hand clears the magazine (%.3f m)" % gap_l)
+	check(gap_r > 0.005, "the firing hand clears the magazine (%.3f m)" % gap_r)
+	print("  hands: support %.3f m, firing %.3f m" % [gap_l, gap_r])
+	holder.queue_free()
+	await get_tree().process_frame
+
+
 # --- physics robustness -----------------------------------------------------
 
 ## A bare room: floor slab, optional ceiling, optional thin platform.
@@ -626,7 +716,11 @@ func _test_model_arms() -> void:
 	var stand_pad_y: float = pads[0].position.y - PawnModel.PAD_DROP
 	var pad_l: Vector3 = pads[0].position + Vector3(0, -PawnModel.PAD_DROP, 0)
 	var grip_l: Vector3 = gun.transform * PawnModel.FOREGRIP_LOCAL
-	var grip_r: Vector3 = gun.transform * Vector3.ZERO
+	# The firing hand wraps the weapon's own grip, not its origin, which sits ahead of it.
+	var grip_local := Vector3(0, 0, PawnModel.GRIP_BACK)
+	if gun.grip != null:
+		grip_local += gun.grip.position
+	var grip_r: Vector3 = gun.transform * grip_local
 	check(pad_l.distance_to(grip_l) < PawnModel.UPPER_ARM + PawnModel.FOREARM,
 		"the left arm can reach the handguard (%.3f m for a %.3f m arm)" % [pad_l.distance_to(grip_l), PawnModel.UPPER_ARM + PawnModel.FOREARM])
 	check(hand_r.position.distance_to(grip_r) < 0.03, "the right hand holds the weapon's grip (%.3f m off)" % hand_r.position.distance_to(grip_r))
@@ -636,7 +730,7 @@ func _test_model_arms() -> void:
 	model.set_aim_pitch(0.5)
 	model.set_crouch(1.0)
 	await get_tree().process_frame
-	grip_r = gun.transform * Vector3.ZERO
+	grip_r = gun.transform * grip_local
 	grip_l = gun.transform * PawnModel.FOREGRIP_LOCAL
 	check(hand_r.position.distance_to(grip_r) < 0.04, "the right hand follows the weapon as it pitches (%.3f m off)" % hand_r.position.distance_to(grip_r))
 	check(hand_l.position.distance_to(grip_l) < 0.04, "the left hand follows the weapon as it pitches (%.3f m off)" % hand_l.position.distance_to(grip_l))

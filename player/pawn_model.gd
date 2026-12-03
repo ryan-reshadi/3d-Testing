@@ -56,10 +56,13 @@ const SHOULDER_X := 0.33
 const PAD_DROP := 0.08
 ## Where the weapon is held, in model space: in front of the chest plate and close enough
 ## to the centre line that the left arm can reach the handguard.
-const GUN_HOLD := Vector3(0.08, 1.24, -0.28)
-## The left hand's grip in weapon-local space. The gun node is scaled 0.8, so the transform
-## shortens this to a 0.16 m reach down the handguard.
-const FOREGRIP_LOCAL := Vector3(0.0, -0.05, -0.20)
+const GUN_HOLD := Vector3(0.08, 1.24, -0.27)
+## The left hand's grip in weapon-local space: on the handguard, far enough forward of the
+## magwell that the support hand does not sit on the magazine. The gun node is scaled 0.8,
+## so the transform shortens this to a 0.18 m reach down the handguard.
+const FOREGRIP_LOCAL := Vector3(0.0, -0.05, -0.23)
+## How far back along the pistol grip the firing hand wraps, in weapon-local space.
+const GRIP_BACK := 0.02
 
 ## The teammate health bar is drawn screen-constant, like the name tag above it.
 const HP_BAR_WIDTH := 0.9
@@ -230,10 +233,16 @@ func _pose_arms() -> void:
 		return
 	var pad_l := _shoulder_l.position + Vector3(0, -PAD_DROP, 0)
 	var pad_r := _shoulder_r.position + Vector3(0, -PAD_DROP, 0)
+	# The firing hand takes the weapon's own grip, not the weapon's origin, and sits at the
+	# back of it the way a firing hand does: the grip is behind the origin, so the hand lands
+	# on the handle instead of over the magazine.
+	var grip_r: Vector3 = Vector3(0, 0, GRIP_BACK)
+	if _gun.grip != null:
+		grip_r += _gun.grip.position
 	# Elbows hang down and slightly out, the way a rifle is carried: bending them out
 	# level with the shoulders folds the arms across the chest instead.
 	_pose_arm(pad_l, _upper_l, _fore_l, _hand_l, _gun.transform * FOREGRIP_LOCAL, Vector3(-0.45, -1.0, 0.5))
-	_pose_arm(pad_r, _upper_r, _fore_r, _hand_r, _gun.transform * Vector3.ZERO, Vector3(0.45, -1.0, 0.5))
+	_pose_arm(pad_r, _upper_r, _fore_r, _hand_r, _gun.transform * grip_r, Vector3(0.45, -1.0, 0.5))
 
 
 ## Swaps the third-person silhouette when the pawn changes weapons, so what other

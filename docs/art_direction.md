@@ -37,6 +37,10 @@ visor and the weapon's magazine/trim. Players identify class by silhouette width
   or the pawn crouches. Pads and arms ride down with the torso when a pawn crouches.
 - Weapons are 5–8 primitives: receiver, rail, barrel, shroud, grip, mag, stock, optic. The
   magazine size and optic tube scale with the real stats, so a drum mag looks like one.
+- The magazine clears the pistol grip and the foregrip by a finger's width. Offsets are
+  fractions of the receiver length, which on a short receiver put the magazine inside the
+  grip (38 mm on the pistol), so the magazine and its magwell are pulled forward until the
+  gap exists rather than left to the fraction.
 - Worn volumes are rounded (`Kit.rounded_box`): 4–6 mm on machined edges, 12–28 mm on grips,
   pads, helmets and stocks. Rings, hoods and muzzle brakes are tori; a scope body is an open
   tube with a dark liner, so the sight picture is a hole in the model, not a face of it.

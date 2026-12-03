@@ -17,6 +17,12 @@ extends Node3D
 ##    weapon around the hand rather than around its centre of mass.
 
 const BORE_Y := 0.035
+## Gap kept between the back of the magazine and the front of the pistol grip. Every
+## magazine offset used to be a fraction of the receiver length, and a short receiver has
+## no room for that: the pistol's magazine ended 38 mm inside its own grip, the SMG's and
+## the Arc's ran into theirs, and the AR's just touched. The magazine and the magwell it
+## sits in are pulled forward until this gap exists.
+const MAG_GRIP_CLEARANCE := 0.022
 ## Weapon meshes render on the default layer plus bit 5, so a viewmodel-only light rig
 ## can be aimed at them (light_cull_mask) without spilling onto the map.
 const RENDER_LAYER := 1 | (1 << 4)
@@ -41,6 +47,10 @@ var mag_pull := Vector3.ZERO
 ## The magazine's accent strip. Its own material instance, so an energy reload can
 ## pulse that strip without lighting every accent on the weapon.
 var mag_glow: StandardMaterial3D
+## The parts a hand wraps: the pistol grip and, on the heavy guns, the vertical foregrip.
+## Kept as references so the magazine can be measured against them rather than guessed at.
+var grip: Node3D
+var foregrip: Node3D
 var charging: Node3D
 var charging_home := Vector3.ZERO
 var bolt: Node3D
@@ -135,6 +145,17 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 	var lmg: bool = arch == "lmg"
 	var sniper: bool = arch == "sniper"
 	var energy: bool = arch == "energy"
+	# Where the magazine hangs, in weapon space. Forward is -Z, so clearing the grip means
+	# moving the magazine further negative. The rear of the magazine reaches a little past
+	# its own depth because the segments are tilted and the witness panes stand proud.
+	var mag_len: float = clampf(float(stats.mag_size) * 0.006, 0.07, 0.24)
+	# A sidearm's magazine is slimmer front to back, which also keeps it inside the frame.
+	var mag_depth: float = 0.13 if lmg else (w * 1.05 if pistol else w * 1.5)
+	# A segmented magazine tilts and steps, so its rear reaches well past half its depth; a
+	# box magazine is one rounded block.
+	var mag_rear: float = mag_depth * 0.5 + (0.002 if lmg else 0.026)
+	var grip_front: float = l * 0.12 - 0.046
+	var mag_z: float = minf(-l * (0.1 if lmg else 0.16), grip_front - MAG_GRIP_CLEARANCE - mag_rear)
 
 	gun.lower = Node3D.new()
 	gun.lower.name = "Lower"
@@ -186,7 +207,7 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 	_rounded(gun, Vector3(w, h * 0.78, l), Vector3(0, h * 0.18, 0), metal, 0.016, 4)
 	# Magwell and the upper/lower parting line: two cheap details that stop the
 	# receiver reading as one extruded slab.
-	_rounded(gun, Vector3(w * 1.04, h * 0.52, l * 0.2), Vector3(0, -h * 0.34, -l * 0.14), polymer, 0.012, 4)
+	_rounded(gun, Vector3(w * 1.04, h * 0.52, l * 0.2), Vector3(0, -h * 0.34, mag_z), polymer, 0.012, 4)
 	_box(gun, Vector3(w * 1.03, 0.004, l * 0.86), Vector3(0, -h * 0.02, -l * 0.02), material("rubber"))
 	# Chamfered top: a narrower cap reads as a bevel without a bevel modifier, and the
 	# brighter edge material draws the eye along the receiver.
@@ -209,6 +230,7 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 		if arch == "ar" or arch == "lmg":
 			var fg := _box(gun.lower, Vector3(0.03, 0.09, 0.036), Vector3(0, -h * 0.34, -l * 0.95), polymer)
 			fg.rotation.x = -0.14
+			gun.foregrip = fg
 
 	# --- barrel and muzzle --------------------------------------------------
 	# Stepped barrel root: a heavier chamber section before the thin tube, which is what
@@ -304,15 +326,14 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 	if not shotgun:
 		var mag := Node3D.new()
 		mag.name = "Magazine"
-		mag.position = Vector3(0, -h * 0.34, -l * 0.16)
+		mag.position = Vector3(0, -h * 0.34, mag_z)
 		gun.lower.add_child(mag)
 		gun.magazine = mag
 		gun.mag_home = mag.position
 		gun.mag_pull = Vector3(0, -0.5, -0.06)
-		var mag_len: float = clampf(float(stats.mag_size) * 0.006, 0.07, 0.24)
 		if lmg:
 			# Box magazine slung under the receiver, rounded like a stamped drum.
-			mag.position = Vector3(0, -h * 0.55, -l * 0.1)
+			mag.position = Vector3(0, -h * 0.55, mag_z)
 			gun.mag_home = mag.position
 			gun.mag_pull = Vector3(0, -0.42, 0.05)
 			_rounded(mag, Vector3(w * 1.25, 0.11, 0.13), Vector3.ZERO, polymer, 0.02, 5)
@@ -341,6 +362,7 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 	# --- grip, trigger guard, controls -------------------------------------
 	var grip := _rounded(gun.lower, Vector3(0.044, 0.135, 0.062), Vector3(0, -h * 0.62, l * 0.12), polymer, 0.014, 5)
 	grip.rotation.x = 0.24
+	gun.grip = grip
 	# Trigger guard: three thin bars in a U.
 	_box(gun.lower, Vector3(0.008, 0.006, 0.07), Vector3(0, -h * 0.46, l * 0.02), metal)
 	_box(gun.lower, Vector3(0.008, 0.03, 0.006), Vector3(0, -h * 0.47, -l * 0.02), metal)
