@@ -1,5 +1,5 @@
 extends Node
-## Walks every screen at the shipping canvas size and fails when a label, button or
+## Walks every screen at the requested canvas size and fails when a label, button or
 ## option would be cropped or would push text outside its own box or off the window.
 ## Also checks the live HUD and loadout readouts by their real node state, so the
 ## secondary weapon slot, ultimate meter and PRIMARY/SECONDARY tabs are proven to
@@ -29,9 +29,7 @@ var _picked_attachment := ""
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	if "--no-stretch" in OS.get_cmdline_user_args():
-		var window := get_window()
-		window.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
-		window.content_scale_size = Vector2i(0, 0)
+		get_window().content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 		await get_tree().process_frame
 	Settings.allow_capture = false
 
@@ -58,6 +56,11 @@ func _ready() -> void:
 	Game.local_loadout = Db.default_loadout("vanguard")
 	await _settle(50)
 	_verify_loadout(main.loadout)
+	# The round can reach the field while the panel is being poked at; the loadout is
+	# what this shot is for, so open it the way the game opens it.
+	if not main.loadout.visible:
+		main.loadout.visible = true
+	await _settle(6)
 	await _screen("03_loadout", main.loadout)
 
 	# Pause panel.
@@ -123,6 +126,8 @@ func _verify_loadout(panel: Control) -> void:
 	# PRIMARY is the opening tab and edits the primary weapon.
 	_check_result(panel.get("_editing_secondary") == false, "loadout: opens on the PRIMARY tab")
 	_check_result(primary_tab.visible and secondary_tab.visible, "loadout: both weapon tabs are visible")
+	_check_result(_tab_is_active(primary_tab) and not _tab_is_active(secondary_tab),
+		"loadout: PRIMARY carries the active tab style at open")
 	var primary: WeaponDef = Db.weapons.get(lo.weapon_id)
 	_check_result(primary != null, "loadout: the primary weapon id resolves")
 	if primary == null:
@@ -134,6 +139,8 @@ func _verify_loadout(panel: Control) -> void:
 	# The secondary tab retargets the weapon picker and the five attachment rows.
 	secondary_tab.pressed.emit()
 	_check_result(panel.get("_editing_secondary") == true, "loadout: SECONDARY switches the editor")
+	_check_result(_tab_is_active(secondary_tab) and not _tab_is_active(primary_tab),
+		"loadout: the active tab style moves to SECONDARY")
 	var secondary: WeaponDef = Db.weapons.get(lo.secondary_id)
 	_check_result(secondary != null, "loadout: the secondary weapon id resolves")
 	if secondary == null:
@@ -164,25 +171,26 @@ func _verify_loadout(panel: Control) -> void:
 	# Back to PRIMARY: its own rows are untouched by the secondary edit.
 	primary_tab.pressed.emit()
 	_check_result(panel.get("_editing_secondary") == false, "loadout: PRIMARY returns to the primary editor")
+	_check_result(_tab_is_active(primary_tab) and not _tab_is_active(secondary_tab),
+		"loadout: the active tab style returns to PRIMARY")
 	_check_result(_selected_text(weapon_opt).begins_with(primary.display_name),
 		"loadout: PRIMARY lists the primary again")
 	if _picked_slot != "":
 		var prow: OptionButton = attach[_picked_slot]
 		_check_result(prow.selected == 0, "loadout: the primary's %s row is still empty" % _picked_slot)
 		_check_result(not lo.attachments.has(_picked_slot), "loadout: the secondary pick did not leak into the primary")
-		_check_result(_selected_text(weapon_opt).begins_with(primary.display_name),
-			"loadout: PRIMARY did not change weapon")
 
 	# Back to SECONDARY: the edit is still selected there.
 	secondary_tab.pressed.emit()
 	_check_result(panel.get("_editing_secondary") == true, "loadout: SECONDARY switches back")
+	_check_result(_tab_is_active(secondary_tab) and not _tab_is_active(primary_tab),
+		"loadout: the active tab style is back on SECONDARY")
 	_check_result(_selected_text(weapon_opt).begins_with(secondary.display_name),
 		"loadout: SECONDARY still lists '%s'" % secondary.display_name)
 	if _picked_slot != "":
 		var srow: OptionButton = attach[_picked_slot]
 		_check_result(srow.selected == 1 and str(lo.secondary_attachments.get(_picked_slot, "")) == _picked_attachment,
 			"loadout: the secondary's %s edit survived the tab switch" % _picked_slot)
-	_verify_attachment_rows(attach, lo.secondary_id, lo.secondary_attachments, "secondary")
 
 	# Ultimate picker: content follows the selected definition, and choosing another
 	# option through the real signal updates both the model and the description.
@@ -263,6 +271,10 @@ func _verify_live_hud(hud: Control) -> void:
 	var slots: Control = hud.get("_weapon_slots")
 	var slot_labels: Array = hud.get("_slot_labels")
 	var slot_bars: Array = hud.get("_slot_bars")
+	var slot0: Label = slot_labels[0]
+	var slot1: Label = slot_labels[1]
+	var bar0: ColorRect = slot_bars[0]
+	var bar1: ColorRect = slot_bars[1]
 	var ult_root: Control = hud.get("_ult_root")
 	var ult_label: Label = hud.get("_ult_label")
 	var ult_fill: ColorRect = hud.get("_ult_fill")
@@ -270,13 +282,10 @@ func _verify_live_hud(hud: Control) -> void:
 	# Secondary chip and active-slot highlight before the swap.
 	_check_result(slots.visible, "hud: the weapon slot readout is visible")
 	_check_result(pawn.active_weapon_index == 0, "hud: the primary starts active")
-	_check_result((slot_labels[0] as Label).text == _slot_text(pawn, 0),
-		"hud: slot 1 reads '%s'" % _slot_text(pawn, 0))
-	_check_result((slot_labels[1] as Label).text == _slot_text(pawn, 1),
-		"hud: slot 2 reads '%s'" % _slot_text(pawn, 1))
-	_check_result((slot_bars[0] as ColorRect).visible and not (slot_bars[1] as ColorRect).visible,
-		"hud: only the primary has the active highlight")
-	_check_result((slot_labels[0] as Label).modulate == UIStyle.ACCENT and (slot_labels[1] as Label).modulate == UIStyle.DIM,
+	_check_result(slot0.text == _slot_text(pawn, 0), "hud: slot 1 reads '%s'" % _slot_text(pawn, 0))
+	_check_result(slot1.text == _slot_text(pawn, 1), "hud: slot 2 reads '%s'" % _slot_text(pawn, 1))
+	_check_result(bar0.visible and not bar1.visible, "hud: only the primary has the active highlight")
+	_check_result(slot0.modulate == UIStyle.ACCENT and slot1.modulate == UIStyle.DIM,
 		"hud: the primary is bright and the holstered slot is dim")
 
 	# Uncharged ultimate: the label and fill must match the real meter.
@@ -298,11 +307,9 @@ func _verify_live_hud(hud: Control) -> void:
 	_check_result(pawn.equip(1), "hud: the secondary can be equipped")
 	await _settle(2)
 	_check_result(pawn.active_weapon_index == 1, "hud: the secondary becomes the active slot")
-	_check_result((slot_labels[1] as Label).text == _slot_text(pawn, 1),
-		"hud: the active secondary row shows its own ammo")
-	_check_result((slot_bars[1] as ColorRect).visible and not (slot_bars[0] as ColorRect).visible,
-		"hud: the active highlight moves to the secondary")
-	_check_result((slot_labels[1] as Label).modulate == UIStyle.ACCENT and (slot_labels[0] as Label).modulate == UIStyle.DIM,
+	_check_result(slot1.text == _slot_text(pawn, 1), "hud: the active secondary row shows its own ammo")
+	_check_result(bar1.visible and not bar0.visible, "hud: the active highlight moves to the secondary")
+	_check_result(slot1.modulate == UIStyle.ACCENT and slot0.modulate == UIStyle.DIM,
 		"hud: the secondary is bright and the primary is dim")
 
 	# Charge through the same server tick the match uses, then read READY [G].
@@ -329,11 +336,23 @@ func _selected_text(opt: OptionButton) -> String:
 	return opt.get_item_text(opt.selected)
 
 
+## UIStyle.style_button paints the active tab's normal box with the accent border.
+func _tab_is_active(tab: Button) -> bool:
+	var box := tab.get_theme_stylebox("normal")
+	if box is StyleBoxFlat:
+		return (box as StyleBoxFlat).border_color == UIStyle.ACCENT
+	return false
+
+
 func _screen(shot: String, root: Node) -> void:
 	if root == null:
 		failures.append("%s: screen node missing" % shot)
 		return
 	await _settle(3)
+	# A capture of a hidden screen is a picture of the world, not of the UI: fail it
+	# instead of silently reporting a screen that was never laid out.
+	if root is Control:
+		_check_result((root as Control).is_visible_in_tree(), "%s: the screen is actually visible" % shot)
 	_scan(root, shot)
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()

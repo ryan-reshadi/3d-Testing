@@ -166,6 +166,10 @@ func _ready() -> void:
 	_key(KEY_R, true)
 	await _physics(3)
 	_key(KEY_R, false)
+	if not pawn.weapon.reloading:
+		print("RELOAD_DEBUG ammo=%d reserve=%d alive=%s frozen=%s phase=%d ui_block=%s intent=%s wish=%s cooldown=%.2f" % [
+			pawn.weapon.ammo, pawn.weapon.reserve, str(pawn.is_alive), str(Game.is_frozen()), Game.phase,
+			str(Game.ui_blocks_gameplay), pawn.intent.get_class(), str(pawn.intent.wish_reload), pawn.weapon.cooldown])
 	check(pawn.weapon.reloading, "R starts a reload")
 	await _physics(150)
 	check(not pawn.weapon.reloading, "the reload finishes")
@@ -274,6 +278,15 @@ func _flat_speed() -> float:
 	return Vector2(pawn.velocity.x, pawn.velocity.z).length()
 
 
+## Every measured frame is a live, unfrozen frame: bots can wipe a team mid-check, and
+## a deploy freeze would otherwise be read as the input or the weapon being broken.
+func _physics(n: int) -> void:
+	for i in n:
+		while not (Game.is_live() and not Game.is_frozen()):
+			await get_tree().physics_frame
+		await get_tree().physics_frame
+
+
 ## Waits for a live, unfrozen round, so a phase change cannot be read as broken input.
 func _wait_live(timeout: float = 25.0) -> void:
 	var until := Time.get_ticks_msec() / 1000.0 + timeout
@@ -286,11 +299,6 @@ func _wait_live(timeout: float = 25.0) -> void:
 func _frames(n: int) -> void:
 	for i in n:
 		await get_tree().process_frame
-
-
-func _physics(n: int) -> void:
-	for i in n:
-		await get_tree().physics_frame
 
 
 func _wait_phase(target: int, timeout: float) -> bool:

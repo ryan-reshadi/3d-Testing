@@ -29,6 +29,10 @@ var _mag_home := Vector3.ZERO
 var _mag_glow_energy := 1.0
 var _bob := 0.0
 var _sprint_dip := 0.0
+## The smoothed hip/ADS/sway pose, kept apart from the gun node's transform: the node
+## is base + reload overlay, so it cannot double as the smoothing state.
+var _base_pos := Vector3.ZERO
+var _base_rot := Vector3.ZERO
 
 # Pushed further from the eye than a real rifle would be: at 0.16 m the receiver's rear
 # sits on the near plane and the viewmodel eats the lower third of the screen.
@@ -207,9 +211,12 @@ func _process(delta: float) -> void:
 	var bob_amt := 0.006 * (1.0 - ads * 0.8)
 	var bob_off := Vector3(cos(_bob) * bob_amt, absf(sin(_bob)) * bob_amt * 0.8, 0)
 
-	_sprint_dip = lerpf(_sprint_dip, 1.0 if pawn.is_sprinting() else 0.0, delta * 6.0)
-	_sway = _sway.lerp(_sway_target, clampf(delta * 10.0, 0.0, 1.0))
-	_sway_target = _sway_target.lerp(Vector2.ZERO, delta * 6.0)
+	# Exponential factors stay inside (0, 1) at any frame time. A raw delta * rate clamps
+	# to 1 on a hitch and extrapolates past the target above it, which snapped the sway
+	# and the sprint dip in a single frame.
+	_sprint_dip = lerpf(_sprint_dip, 1.0 if pawn.is_sprinting() else 0.0, 1.0 - exp(-delta * 6.0))
+	_sway = _sway.lerp(_sway_target, 1.0 - exp(-delta * 10.0))
+	_sway_target = _sway_target.lerp(Vector2.ZERO, 1.0 - exp(-delta * 6.0))
 
 	_kick = maxf(0.0, _kick - delta * 7.0)
 	_reload_t = maxf(0.0, _reload_t - delta)
@@ -228,8 +235,13 @@ func _process(delta: float) -> void:
 	rot.x -= _kick * 0.09
 	rot.z += _sprint_dip * 0.25
 
-	_gun.position = _gun.position.lerp(pos, clampf(delta * 18.0, 0.0, 1.0))
-	_gun.rotation = _gun.rotation.lerp(rot, clampf(delta * 18.0, 0.0, 1.0))
+	# Smooth a base pose of our own, never the node's transform. Lerping the node fed its
+	# reload overlay back into the base every frame, so the gun settled at
+	# target + overlay/k (about 3x the authored dip at 60 fps) and snapped back at the
+	# end of a reload. The exponential factor is also hitch-proof: it never reaches 1.
+	var k := 1.0 - exp(-delta * 18.0)
+	_base_pos = _base_pos.lerp(pos, k)
+	_base_rot = _base_rot.lerp(rot, k)
 	# The reload overlay goes on top of the smoothed pose, not through it: the choreography
 	# is already smooth, and lerping it would turn the magazine's slap into mush. It is
 	# exactly zero at both ends, so starting or finishing a reload cannot pop the pose.
@@ -238,8 +250,10 @@ func _process(delta: float) -> void:
 		ReloadAnim.sample(stats.archetype, t, _reload_rounds, _reload_pose)
 	else:
 		ReloadAnim.rest(_reload_pose)
-	_gun.position += _reload_pose["gun_pos"] as Vector3
-	_gun.rotation += _reload_pose["gun_rot"] as Vector3
+	# Compose, never accumulate: the overlay is added to the smoothed base afresh each
+	# frame, so it cannot leak into the sway/ADS pose.
+	_gun.position = _base_pos + (_reload_pose["gun_pos"] as Vector3)
+	_gun.rotation = _base_rot + (_reload_pose["gun_rot"] as Vector3)
 	_apply_parts()
 	# The magazine, grip and stock sit between the eye and the sight line: a shooter
 	# loses them behind the weapon when aiming, so hide them once ADS engages. A reload
@@ -263,6 +277,8 @@ func _rebuild_gun_state() -> void:
 	_reload_total = 0.0
 	_reload_rounds = 0
 	_reload_pose = ReloadAnim.rest_pose()
+	_base_pos = _hip_pos
+	_base_rot = _hip_rot
 	_mag_home = Vector3.ZERO
 	_mag_glow_energy = 1.0
 	if _gun == null:
