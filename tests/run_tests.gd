@@ -51,6 +51,7 @@ func _ready() -> void:
 	_test_loadouts()
 	_test_audio_assets()
 	_test_ui()
+	_test_ability_pick()
 	_test_reload_anim()
 	await _test_reload_pose()
 	await _test_movement()
@@ -374,6 +375,76 @@ func _test_ui() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	check(is_instance_valid(hud_ui), "HUD survived a draw pass")
+
+	Game.phase = previous_phase
+	Game.local_loadout = previous_loadout
+	layer.queue_free()
+	await get_tree().process_frame
+
+
+# --- loadout: picking abilities ---------------------------------------------
+
+## Two of three abilities is a choice, so a click has to be able to clear a slot: the old
+## handler refilled the slot it had just emptied (the pool loop reached the removed ability
+## first), the same box came back ticked, and a class was stuck with its opening pair.
+func _test_ability_pick() -> void:
+	print("[ability pick]")
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var previous_phase := Game.phase
+	var previous_loadout := Game.local_loadout
+	Game.phase = Game.Phase.LOADOUT
+	Game.mode = Db.mode("elimination")
+	Game.local_loadout = Db.default_loadout("vanguard")
+	Game.local_loadout.sanitize()
+
+	var panel = _instantiate_ui("res://ui/loadout.gd", layer)
+	check(panel != null, "loadout panel built for the ability check")
+	if panel != null:
+		panel.refresh()
+		var lo: Loadout = panel.loadout
+		var boxes: Array = panel.get("_ability_checks")
+		var deploy: Button = panel.get("_deploy")
+		var hint: Label = panel.get("_ability_hint")
+		var cls: ClassDef = Db.classes[lo.class_id]
+		check(cls.abilities.size() == 3, "the class offers three abilities (got %d)" % cls.abilities.size())
+		check(boxes.size() == 3, "the panel shows three ability boxes")
+		check(lo.ability_ids.size() == 2, "a loadout opens with two abilities")
+		check(deploy != null and not deploy.disabled, "deploy is available for a full kit")
+		check(hint != null and not hint.visible, "no hint while both slots are filled")
+
+		# Clear one: the slot stays open and the same box stays unticked.
+		(boxes[0] as CheckBox).button_pressed = false
+		check(lo.ability_ids.size() == 1, "unselecting an ability leaves the slot open (got %d)" % lo.ability_ids.size())
+		check(not (boxes[0] as CheckBox).button_pressed, "the box the player cleared stays cleared")
+		check(deploy.disabled, "deploy waits for the second ability")
+		check(hint.visible and hint.text != "", "the panel says which slot is open")
+
+		# Fill it with a different one: the cleared ability must not come back with it.
+		(boxes[2] as CheckBox).button_pressed = true
+		check(lo.ability_ids.has(str(cls.abilities[2])), "the newly picked ability is equipped")
+		check(not lo.ability_ids.has(str(cls.abilities[0])), "the cleared ability stays unequipped (%s)" % str(lo.ability_ids))
+		check(lo.ability_ids.size() == 2, "two abilities are equipped again")
+		check(not deploy.disabled, "deploy comes back with a full kit")
+
+		# A third pick while two are equipped replaces the oldest, not the newest.
+		(boxes[0] as CheckBox).button_pressed = true
+		check(lo.ability_ids.has(str(cls.abilities[0])), "the newest pick is equipped")
+		check(not lo.ability_ids.has(str(cls.abilities[1])), "the oldest pick made room (%s)" % str(lo.ability_ids))
+		check(lo.ability_ids.size() == 2, "still exactly two abilities")
+		check(not (boxes[1] as CheckBox).button_pressed, "the evicted box is unticked")
+		check(lo.is_valid(), "the edited loadout is still valid")
+
+		# Every class can reach its third ability, not just the one under test.
+		for cid in Db.class_order:
+			var c: ClassDef = Db.classes[cid]
+			if c.abilities.size() < 3:
+				continue
+			var probe := Loadout.new(str(cid), str(c.weapons[0]))
+			probe.ability_ids = [str(c.abilities[0]), str(c.abilities[2])]
+			probe.sanitize()
+			check(probe.ability_ids == [str(c.abilities[0]), str(c.abilities[2])],
+				"%s keeps the two abilities that were picked (%s)" % [cid, str(probe.ability_ids)])
 
 	Game.phase = previous_phase
 	Game.local_loadout = previous_loadout

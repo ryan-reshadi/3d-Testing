@@ -12,6 +12,7 @@ var _ultimate_option: OptionButton
 var _ultimate_desc: Label
 var _ability_checks: Array = []
 var _ability_descs: Array = []
+var _ability_hint: Label
 var _attach_options: Dictionary = {}
 var _stats_label: Label
 var _header: Label
@@ -70,7 +71,7 @@ func _build() -> void:
 	_class_row.add_theme_constant_override("v_separation", 6)
 	left.add_child(_class_row)
 	left.add_child(UIStyle.separator())
-	left.add_child(UIStyle.make_label("ABILITIES  (pick 2 of 3)", 13, UIStyle.DIM))
+	left.add_child(UIStyle.make_label("ABILITIES  (pick 2 of 3 — click again to clear)", 13, UIStyle.DIM))
 	var abilities_box := VBoxContainer.new()
 	abilities_box.add_theme_constant_override("separation", 6)
 	left.add_child(abilities_box)
@@ -92,6 +93,11 @@ func _build() -> void:
 		desc.visible = false
 		row.add_child(desc)
 		_ability_descs.append(desc)
+	# Says what is missing when a slot is open, because Deploy is disabled until both are
+	# filled and a greyed button on its own does not explain itself.
+	_ability_hint = UIStyle.make_label("", 11, UIStyle.WARN)
+	_ability_hint.visible = false
+	left.add_child(_ability_hint)
 
 	left.add_child(UIStyle.separator())
 	left.add_child(UIStyle.make_label("ULTIMATE  (pick 1)", 13, UIStyle.DIM))
@@ -357,6 +363,7 @@ func _rebuild_ability_checks() -> void:
 		else:
 			cb.visible = false
 			desc.visible = false
+	_apply_ability_state()
 
 
 func _on_ability_toggled(index: int) -> void:
@@ -368,6 +375,8 @@ func _on_ability_toggled(index: int) -> void:
 	if cb.button_pressed:
 		if not loadout.ability_ids.has(gid):
 			loadout.ability_ids.append(gid)
+		# A third pick evicts the ability chosen first, so the newest click always wins
+		# rather than being silently ignored by a full set.
 		while loadout.ability_ids.size() > 2:
 			var dropped: String = loadout.ability_ids.pop_front()
 			for i in 3:
@@ -375,18 +384,33 @@ func _on_ability_toggled(index: int) -> void:
 				if other != null and other.id == dropped:
 					(_ability_checks[i] as CheckBox).set_pressed_no_signal(false)
 	else:
+		# A cleared ability stays cleared: the slot is left open for the player to fill
+		# with one of the others. Refilling it here re-ticked the same box — the pool loop
+		# reached the ability just removed first — so unselecting looked like a no-op and
+		# the class was stuck with its default pair.
 		loadout.ability_ids.erase(gid)
-	if loadout.ability_ids.size() < 2:
-		for other_id in cls.abilities:
-			if loadout.ability_ids.size() >= 2:
-				break
-			if not loadout.ability_ids.has(str(other_id)):
-				loadout.ability_ids.append(str(other_id))
-		for i in 3:
-			var g: GadgetDef = Db.gadget(str(cls.abilities[i])) if i < cls.abilities.size() else null
-			if g != null:
-				(_ability_checks[i] as CheckBox).set_pressed_no_signal(loadout.ability_ids.has(g.id))
+	_apply_ability_state()
 	Audio.play_ui("ui_click")
+
+
+## Paints the boxes from the chosen list and keeps the rest of the panel honest about it:
+## a loadout with one ability cannot be deployed, so the button is disabled and the hint
+## says which slot is open.
+func _apply_ability_state() -> void:
+	var cls: ClassDef = Db.classes[loadout.class_id]
+	if cls == null:
+		return
+	for i in 3:
+		var g: GadgetDef = Db.gadget(str(cls.abilities[i])) if i < cls.abilities.size() else null
+		if g != null and i < _ability_checks.size():
+			(_ability_checks[i] as CheckBox).set_pressed_no_signal(loadout.ability_ids.has(g.id))
+	var open := 2 - loadout.ability_ids.size()
+	if _ability_hint != null:
+		_ability_hint.visible = open > 0
+		var word := "ability" if open == 1 else "abilities"
+		_ability_hint.text = "Pick %d more %s to deploy." % [open, word]
+	if _deploy != null:
+		_deploy.disabled = loadout.ability_ids.size() != 2
 
 
 func _rebuild_ultimate_list() -> void:
@@ -459,6 +483,11 @@ func _update_stats() -> void:
 
 func _deploy_pressed() -> void:
 	if Game.phase != Game.Phase.LOADOUT:
+		return
+	# Deploying with a slot open would let sanitize() pick the second ability for the
+	# player, which is exactly the choice this panel exists to hand over. The Enter key
+	# path lands here too, so the guard has to live in the handler, not on the button.
+	if loadout.ability_ids.size() != 2:
 		return
 	loadout.sanitize()
 	Game.local_loadout = loadout.duplicate_loadout()
