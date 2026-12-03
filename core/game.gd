@@ -911,7 +911,10 @@ func on_pawn_died(pawn: Pawn, killer: Pawn, cause: String) -> void:
 	_feed_log.append({ "killer": killer.display_name if killer != null else "—", "victim": pawn.display_name, "weapon": weapon_name })
 	if _feed_log.size() > 8:
 		_feed_log.pop_front()
-	if killer != null and killer == local_pawn:
+	# Only the authority announces a kill here. A client shooter gets its own confirmation
+	# through `_hit_confirm`, which already carries killed=true; emitting on the client too
+	# would double the marker for the shot that ended the target.
+	if killer != null and killer == local_pawn and multiplayer.is_server():
 		Events.local_hit_confirmed.emit(false, true)
 	if pawn.is_local:
 		enter_spectate()
