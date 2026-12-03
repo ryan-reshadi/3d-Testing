@@ -53,6 +53,7 @@ func _ready() -> void:
 	_test_ui()
 	_test_ability_pick()
 	await _test_model_arms()
+	await _test_physics_robustness()
 	_test_reload_anim()
 	await _test_reload_pose()
 	await _test_movement()
@@ -454,6 +455,126 @@ func _test_ability_pick() -> void:
 
 
 # --- movement ---------------------------------------------------------------
+
+# --- physics robustness -----------------------------------------------------
+
+## A bare room: floor slab, optional ceiling, optional thin platform.
+func _make_room(gap: float) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.collision_layer = Kit.WORLD_LAYER
+	body.collision_mask = 0
+	add_child(body)
+	var floor_cs := CollisionShape3D.new()
+	var floor_shape := BoxShape3D.new()
+	floor_shape.size = Vector3(24, 1, 24)
+	floor_cs.shape = floor_shape
+	floor_cs.position = Vector3(0, -0.5, 0)
+	body.add_child(floor_cs)
+	if gap > 0.0:
+		var ceil_cs := CollisionShape3D.new()
+		var ceil_shape := BoxShape3D.new()
+		ceil_shape.size = Vector3(8, 0.4, 8)
+		ceil_cs.shape = ceil_shape
+		ceil_cs.position = Vector3(0, gap + 0.2, 0)
+		body.add_child(ceil_cs)
+	return body
+
+
+## Physics bugs a player actually feels: the body must never end up inside or under the
+## level. Standing up is a stance change the solver has to resolve, and a floor snap is a
+## downward teleport search, so both can push a capsule through the floor if they are not
+## bounded by the geometry they happen in.
+func _test_physics_robustness() -> void:
+	print("[physics robustness]")
+
+	# 1. Standing up under a ceiling that a standing pawn does not fit under. Growing the
+	#    capsule into the ceiling made the solver shove the body downward (it settled 17 cm
+	#    inside the floor slab). The stance has to wait for headroom instead.
+	var room := _make_room(1.5)
+	await get_tree().physics_frame
+	var pawn := _make_pawn("vanguard")
+	pawn.global_position = Vector3(0, 0.05, 0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	pawn.intent.wish_crouch = true
+	for i in 25:
+		await get_tree().physics_frame
+	check(pawn.crouch_frac > 0.9, "pawn crouches under a low ceiling (%.2f)" % pawn.crouch_frac)
+	pawn.intent.wish_crouch = false
+	var lowest := 99.0
+	for i in 40:
+		await get_tree().physics_frame
+		lowest = minf(lowest, pawn.global_position.y)
+	check(pawn.crouch_frac > 0.85, "a pawn stays crouched while the ceiling is too low (%.2f)" % pawn.crouch_frac)
+	check(lowest > -0.06, "standing up under a ceiling must not sink the body (y=%.3f)" % lowest)
+	check(pawn.global_position.y > -0.06, "the body is still on the floor (y=%.3f)" % pawn.global_position.y)
+	pawn.queue_free()
+	room.queue_free()
+	await get_tree().physics_frame
+
+	# 2. Headroom returns once the pawn walks out: it may stand again.
+	var room2 := _make_room(0.0)
+	await get_tree().physics_frame
+	var pawn2 := _make_pawn("ranger")
+	pawn2.global_position = Vector3(0, 0.05, 0)
+	await get_tree().physics_frame
+	pawn2.intent.wish_crouch = true
+	for i in 20:
+		await get_tree().physics_frame
+	pawn2.intent.wish_crouch = false
+	for i in 40:
+		await get_tree().physics_frame
+	check(pawn2.crouch_frac < 0.05, "a pawn stands back up in the open (%.2f)" % pawn2.crouch_frac)
+	check(absf(pawn2.get("_shape").height - Pawn.STAND_HEIGHT) < 0.02, "the standing capsule is restored (%.2f)" % pawn2.get("_shape").height)
+	pawn2.queue_free()
+	room2.queue_free()
+	await get_tree().physics_frame
+
+	# 3. Real map, real walls: sprint into a wall and slide into it. The pawn has to end on
+	#    the floor, inside the arena, and still be alive.
+	var host := Node3D.new()
+	add_child(host)
+	var map := Foundry.new()
+	host.add_child(map)
+	map.build()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var space := host.get_world_3d().direct_space_state
+	var sank: Array = []
+	var escaped: Array = []
+	for spot in [Vector3(-27, 1.1, 0), Vector3(27, 1.1, 0), Vector3(0, 1.1, 27), Vector3(0, 1.1, -27),
+			Vector3(-24, 1.1, -24), Vector3(24, 1.1, 24)]:
+		for d in [Vector2(0, 1), Vector2(0, -1), Vector2(1, 0), Vector2(-1, 0)]:
+			var runner := _make_pawn("ranger")
+			runner.global_position = spot
+			await get_tree().physics_frame
+			await get_tree().physics_frame
+			# The floor the pawn is standing on: straight down from just above its feet, so a
+			# ceiling over the spot cannot be mistaken for the ground.
+			var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+				spot + Vector3.UP * 1.4, spot + Vector3.DOWN * 20.0, Kit.WORLD_LAYER))
+			var floor_y: float = (floor_hit["position"] as Vector3).y if not floor_hit.is_empty() else spot.y
+			runner.intent.move_dir = d
+			runner.intent.wish_sprint = true
+			for i in 30:
+				await get_tree().physics_frame
+			runner.intent.wish_slide = true
+			var low := 99.0
+			for i in 55:
+				await get_tree().physics_frame
+				low = minf(low, runner.global_position.y)
+			if low < floor_y - 0.6:
+				sank.append("%s dir %s ended y=%.2f (floor %.2f)" % [str(spot), str(d), low, floor_y])
+			var end := runner.global_position
+			if absf(end.x) > 33.0 or absf(end.z) > 33.0:
+				escaped.append("%s dir %s ended at %s" % [str(spot), str(d), str(end)])
+			runner.queue_free()
+			await get_tree().physics_frame
+	check(sank.is_empty(), "sliding into a wall never puts the body under the floor (%d: %s)" % [sank.size(), str(sank.slice(0, 2))])
+	check(escaped.is_empty(), "sliding into a wall never puts the body outside the arena (%d: %s)" % [escaped.size(), str(escaped.slice(0, 2))])
+	host.queue_free()
+	await get_tree().physics_frame
+
 
 # --- model arms -------------------------------------------------------------
 

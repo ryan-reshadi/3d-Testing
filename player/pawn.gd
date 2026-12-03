@@ -355,13 +355,41 @@ func _start_slide() -> void:
 	Audio.play_3d("slide", global_position, -8.0)
 
 
+## True when a standing capsule fits where the body is. Growing the collider inside
+## geometry leaves the solver to resolve the overlap, and it resolves it by shoving the
+## body: under a 1.5 m ceiling the pawn ended up 11 cm inside the floor slab, and in a
+## tighter pocket it is dropped through the level. So the stance waits for headroom.
+func has_headroom() -> bool:
+	if not is_inside_tree() or not is_alive:
+		return true
+	var probe := CapsuleShape3D.new()
+	# Slightly smaller than the body, so resting against a wall or a floor is not a hit.
+	probe.radius = CAPSULE_RADIUS - 0.03
+	probe.height = STAND_HEIGHT - 0.12
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = probe
+	query.transform = Transform3D(Basis.IDENTITY, global_position + Vector3.UP * (STAND_HEIGHT * 0.5))
+	query.collision_mask = Kit.MOVE_MASK
+	query.exclude = [get_rid()]
+	query.margin = 0.01
+	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+
+
 func _update_pose(delta: float) -> void:
 	var want := 1.0 if (intent.wish_crouch or is_sliding()) else 0.0
-	crouch_frac = move_toward(crouch_frac, want, delta * 6.0)
-	if _shape != null:
-		_shape.height = lerpf(STAND_HEIGHT, CROUCH_HEIGHT, crouch_frac)
-	if _collider != null:
-		_collider.position.y = _shape.height * 0.5
+	var target := want
+	# Never stand up into a ceiling or a ledge: keep the crouched stance until the capsule
+	# actually fits, then the usual rate carries it up.
+	if want < crouch_frac and not has_headroom():
+		target = crouch_frac
+	crouch_frac = move_toward(crouch_frac, target, delta * 6.0)
+	# The collider is rebuilt only when the height really changes: touching the shape every
+	# physics frame made the physics server re-create it even while standing still.
+	var height := lerpf(STAND_HEIGHT, CROUCH_HEIGHT, crouch_frac)
+	if _shape != null and absf(_shape.height - height) > 0.0005:
+		_shape.height = height
+		if _collider != null:
+			_collider.position.y = height * 0.5
 	if head != null:
 		head.position.y = lerpf(EYE_STAND, EYE_CROUCH, crouch_frac)
 	if model != null:

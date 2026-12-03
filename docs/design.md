@@ -40,6 +40,10 @@ LOADOUT (choose kit) → FREEZE (3 s, frozen) → LIVE (2:30) → ROUND_END (4 s
   blocks ADS, starts only above 4 m/s.
 - Camera: headbob scaled by speed (halved while aiming), 1.4° lean from strafing.
 - Standing capsule 1.8 m, crouched 1.2 m, eye height 1.62 → 1.02 m.
+- Standing up needs headroom: while a standing capsule would overlap the level, the stance
+  holds crouched. The collider is never grown into geometry, because the solver resolves
+  that overlap by moving the body — under a low step that move is downward, through the
+  floor.
 
 ## Aiming down sights
 
