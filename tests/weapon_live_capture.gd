@@ -547,8 +547,11 @@ func _prove_see_through(pawn: Pawn, wid: String, glass_rect: Rect2) -> void:
 
 	check(sight_idle < 0.01, "%s: the comparison frames are frozen (idle %.4f)" % [wid, sight_idle])
 	check(sight_trans > 0.70, "%s: the window passes the scene behind it (%.0f%% of the light)" % [wid, sight_trans * 100.0])
-	check(body_trans >= 0.0, "%s: an opaque control patch exists beside the sight" % wid)
-	if body_trans >= 0.0:
+	# -1.0 is the "no patch found" sentinel. A measured patch sits near zero, and the sign
+	# of the remaining 0.1% is frame noise: test that metal was found, then that it is
+	# opaque, instead of reading the noise as a missing patch.
+	check(body_trans > -1.0, "%s: an opaque control patch exists beside the sight" % wid)
+	if body_trans > -1.0:
 		check(body_trans < 0.20, "%s: the receiver blocks the same backdrop (%.0f%% transmitted)" % [wid, body_trans * 100.0])
 		check(sight_trans > body_trans + 0.4, "%s: glass transmits far more than solid metal (%.2f vs %.2f)" % [wid, sight_trans, body_trans])
 
