@@ -21,6 +21,9 @@ const STAND_HEIGHT := 1.8
 const CROUCH_HEIGHT := 1.2
 const CAPSULE_RADIUS := 0.4
 const EYE_STAND := 1.62
+## How far below the head node a hit still counts as a head hit. The head node is the eye
+## line; the band under it covers the neck and the top of the shoulders.
+const HEAD_BAND := 0.18
 const EYE_CROUCH := 1.02
 const VOID_Y := -8.0
 const SWAP_TIME := 0.35
@@ -474,6 +477,16 @@ func get_head_position() -> Vector3:
 	return global_position + Vector3.UP * EYE_STAND
 
 
+## Whether a hit at `hit_pos` landed on the head. Measured as a height band under the head
+## node rather than as a distance to its centre: the head point sits inside the capsule, so
+## a ray aimed at it always enters the surface 0.3-0.4 m away and a distance test can never
+## register a headshot. Crouching moves the head node, so the band follows the pose.
+func is_head_hit(hit_pos: Vector3) -> bool:
+	if head == null:
+		return false
+	return hit_pos.y >= head.global_position.y - HEAD_BAND
+
+
 func get_chest_position() -> Vector3:
 	return global_position + Vector3.UP * (1.2 * lerpf(1.0, 0.72, crouch_frac))
 
@@ -520,12 +533,13 @@ func heal(amount: float) -> float:
 	return health.heal(amount)
 
 
-func take_damage(amount: float, source: Pawn, headshot: bool = false, _hit_pos: Vector3 = Vector3.ZERO) -> void:
+## Returns the damage actually applied, so the shooter can print what landed.
+func take_damage(amount: float, source: Pawn, headshot: bool = false, _hit_pos: Vector3 = Vector3.ZERO) -> float:
 	if not is_alive:
-		return
+		return 0.0
 	var applied := health.apply_damage(amount, source, headshot)
 	if applied <= 0.0:
-		return
+		return 0.0
 	if source != null and source != self:
 		source.damage_dealt += applied
 		if source.ultimate != null:
@@ -533,6 +547,7 @@ func take_damage(amount: float, source: Pawn, headshot: bool = false, _hit_pos: 
 	if camera != null and is_local:
 		camera.add_trauma(0.28 if headshot else 0.16)
 	Events.pawn_damaged.emit(self, applied, headshot)
+	return applied
 
 
 func _on_health_died(killer: Node) -> void:

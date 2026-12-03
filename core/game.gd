@@ -737,14 +737,16 @@ func _resolve_shot(shooter: Pawn, origin: Vector3, dir: Vector3) -> void:
 			Audio.play_3d("impact", pos, -8.0)
 			return
 		var dist := origin.distance_to(pos)
-		var headshot := pos.distance_to(victim.get_head_position()) < 0.32
+		var headshot := victim.is_head_hit(pos)
 		var headshot_mult := shooter.stats.headshot_mult
 		var damage_mult := 1.0
 		if shooter.ultimate != null:
 			headshot_mult += shooter.ultimate.headshot_bonus()
 			damage_mult = shooter.ultimate.damage_multiplier()
 		var dmg := shooter.stats.damage_at(dist) * (headshot_mult if headshot else 1.0) * damage_mult
-		_apply_damage(shooter, victim, dmg, headshot, pos)
+		var applied := _apply_damage(shooter, victim, dmg, headshot, pos)
+		# The kill signal has already fired inside take_damage, so liveness is the answer.
+		_report_hit(shooter, victim, pos, applied, headshot, not victim.is_alive)
 	elif healing:
 		# A support weapon only ever mends pawns; props and walls just take the hit.
 		Audio.play_3d("impact", pos, -8.0)
@@ -833,12 +835,47 @@ func _resolve_aoe(attacker: Pawn, center: Vector3, radius: float, damage: float)
 		_apply_damage(attacker, p, damage * falloff, false, p.get_chest_position())
 
 
-func _apply_damage(attacker: Pawn, victim: Pawn, amount: float, headshot: bool, hit_pos: Vector3) -> void:
+func _apply_damage(attacker: Pawn, victim: Pawn, amount: float, headshot: bool, hit_pos: Vector3) -> float:
 	if victim == null or not victim.is_alive:
-		return
-	victim.take_damage(amount, attacker, headshot, hit_pos)
+		return 0.0
+	var applied := victim.take_damage(amount, attacker, headshot, hit_pos)
 	if multiplayer.is_server() and Net.online:
 		Net.send_hurt(victim.slot, amount, headshot)
+	return applied
+
+
+## Shot confirmation for the player who fired: the hitmarker and the floating damage number
+## read from one scheme (white body, yellow headshot, red kill). A client resolves its shots
+## on the host, so the host sends the confirmation back rather than the client guessing.
+func _report_hit(shooter: Pawn, victim: Pawn, pos: Vector3, amount: float, headshot: bool, killed: bool) -> void:
+	if shooter == null or amount <= 0.0:
+		return
+	if shooter.is_local:
+		Events.local_hit_confirmed.emit(headshot, killed)
+		DamageNumber.spawn(pos, amount, headshot, killed, _number_side(victim))
+	elif Net.online and multiplayer.is_server():
+		Net.send_hit_confirm(shooter.peer_id, pos, amount, headshot, killed)
+
+
+## The direction a damage number steps away from the impact: the victim's own right, so it
+## lands beside the body rather than over the crosshair or the name plate above its head.
+func _number_side(victim: Pawn) -> Vector3:
+	if victim != null:
+		return victim.global_transform.basis.x.normalized()
+	if local_pawn != null and local_pawn.camera != null:
+		return local_pawn.camera.global_transform.basis.x.normalized()
+	return Vector3.RIGHT
+
+
+func apply_remote_hit_confirm(pos: Vector3, amount: float, headshot: bool, killed: bool) -> void:
+	if multiplayer.is_server():
+		return
+	Events.local_hit_confirmed.emit(headshot, killed)
+	# The shooter is this client, so its own camera gives the lateral direction.
+	var side := Vector3.ZERO
+	if local_pawn != null and local_pawn.camera != null:
+		side = local_pawn.camera.global_transform.basis.x.normalized()
+	DamageNumber.spawn(pos, amount, headshot, killed, side)
 
 
 func apply_remote_hurt(slot: int, amount: float, headshot: bool) -> void:

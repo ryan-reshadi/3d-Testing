@@ -60,12 +60,15 @@ do not stretch. Emissives are flat colours with energy multipliers.
 
 ## VFX and feel
 
-- Muzzle flash: billboarded quad + point light, 50 ms, randomised rotation and scale.
+- Muzzle flash: billboarded radial sprite + point light, 50 ms, fitted to 6% of the
+  frame height at the muzzle so every weapon's shot reads the same size on screen.
 - Viewmodel: recoil kick, sway lag behind the mouse, sprint dip, and a per-weapon reload:
   the magazine leaves the well and a fresh one is seated, plus bolt, pump, charging handle
   or shell feed depending on the weapon.
 - Camera: trauma-based shake (`trauma²`), landing dip scaled by fall speed, slide roll.
-- Hit feedback: hitmarker (white), kill marker (orange), hitmark click, damage vignette.
+- Hit feedback: hitmarker white on a body hit, yellow on a headshot, red on the kill, and a
+  floating damage number at the impact point in the same three colours; hitmark click and
+  damage vignette. One scheme, defined in `ui/damage_number.gd`, shared by marker and number.
 - Abilities: opaque ring bursts, translucent barrier, small orbiting drone with a red eye.
 
 ## Audio

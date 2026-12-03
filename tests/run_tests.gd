@@ -56,6 +56,7 @@ func _ready() -> void:
 	await _test_movement()
 	await _test_secondary_weapons()
 	await _test_weapon_net()
+	await _test_hit_feedback()
 	await _test_ultimate_kinds()
 	await _test_ultimates()
 	await _test_bot_weapon_swap()
@@ -1271,6 +1272,99 @@ func _test_support_healing() -> void:
 ## Unit direction from a pawn's eye to another pawn's chest.
 func _aim_at(from: Pawn, to: Pawn) -> Vector3:
 	return (to.get_chest_position() - from.get_eye_position()).normalized()
+
+
+# --- hit feedback -------------------------------------------------------------
+
+## A body hit reports white, a head hit yellow, the killing hit red, and each one drops a
+## damage number at the impact point in the matching colour.
+func _test_hit_feedback() -> void:
+	print("[hit feedback]")
+	var host := Node3D.new()
+	add_child(host)
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	var previous_world := Game.world
+	var previous_pawns_root := Game.pawns_root
+	var previous_effects := Game.effects_root
+	var previous_map := Game.map
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	Game.attach_world(host, pawns_root, fx, null)
+	Game.phase = Game.Phase.LIVE
+	var floor_node := _make_floor()
+
+	var shooter := _make_pawn("ranger")
+	var victim := _make_pawn("vanguard")
+	shooter.slot = 900
+	victim.slot = 901
+	victim.team = 1
+	shooter.global_position = Vector3(0, 0.2, 0)
+	victim.global_position = Vector3(0, 0.2, -6)
+	Game.pawns = [shooter, victim]
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	var hits: Array = []
+	var sink := func(headshot: bool, killed: bool) -> void:
+		hits.append([headshot, killed])
+	Events.local_hit_confirmed.connect(sink)
+
+	# The band under the head node is the head; the chest is not.
+	check(victim.is_head_hit(victim.global_position + Vector3.UP * 1.62), "a hit at the head node is a headshot")
+	check(not victim.is_head_hit(victim.get_chest_position()), "a hit at the chest is not a headshot")
+	check(victim.is_head_hit(victim.global_position + Vector3.UP * 1.52), "the neck is still inside the head band")
+
+	# Body hit: white marker, white number, and it lands next to the impact.
+	victim.health.hp = victim.health.max_hp
+	Game.request_shot(shooter, shooter.get_eye_position(), _aim_at(shooter, victim))
+	check(hits.size() == 1, "a body hit confirms exactly once (got %d)" % hits.size())
+	if hits.size() == 1:
+		check(hits[0] == [false, false], "a body hit reports a body hit (%s)" % str(hits[0]))
+	var body_number := _last_number(fx)
+	check(body_number != null, "a body hit spawns a damage number")
+	if body_number != null:
+		check(body_number.modulate.is_equal_approx(DamageNumber.HIT), "the body number is white (%s)" % str(body_number.modulate))
+		check(int(body_number.text) > 0, "the body number shows the damage (%s)" % body_number.text)
+		check(body_number.global_position.distance_to(victim.get_chest_position()) < 1.2, "the number sits where the shot landed")
+
+	# Headshot: yellow marker and yellow number.
+	victim.health.hp = victim.health.max_hp
+	var head_dir := (victim.get_head_position() - shooter.get_eye_position()).normalized()
+	Game.request_shot(shooter, shooter.get_eye_position(), head_dir)
+	check(hits.size() == 2 and hits[1] == [true, false], "a level shot at the head confirms a headshot (%s)" % str(hits.slice(1)))
+	var head_number := _last_number(fx)
+	check(head_number != null and head_number.modulate.is_equal_approx(DamageNumber.HEADSHOT), "the headshot number is yellow")
+
+	# Killing hit: red marker and red number.
+	victim.health.hp = 4.0
+	Game.request_shot(shooter, shooter.get_eye_position(), _aim_at(shooter, victim))
+	check(not victim.is_alive, "the finishing shot kills the target")
+	check(hits.size() >= 3 and hits[hits.size() - 1] == [false, true], "the kill confirms as a kill (%s)" % str(hits[hits.size() - 1]))
+	var kill_number := _last_number(fx)
+	check(kill_number != null and kill_number.modulate.is_equal_approx(DamageNumber.KILL), "the kill number is red")
+	check(DamageNumber.color_for(true, true) == DamageNumber.KILL, "a headshot kill still reads as a kill")
+
+	Events.local_hit_confirmed.disconnect(sink)
+	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	shooter.queue_free()
+	victim.queue_free()
+	floor_node.queue_free()
+	host.queue_free()
+	await get_tree().process_frame
+
+
+## The most recent number spawned under `root`, or null.
+func _last_number(root: Node) -> Label3D:
+	var found: Label3D = null
+	for child in root.get_children():
+		if child is Label3D:
+			found = child
+	return found
 
 
 # --- integration: a real 4v4 bot round --------------------------------------

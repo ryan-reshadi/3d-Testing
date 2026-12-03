@@ -9,6 +9,7 @@ const ULT_CHARGE := Color(0.32, 0.55, 0.72)
 var show_scoreboard: bool = false
 var _hitmarker: float = 0.0
 var _hitmarker_kill: bool = false
+var _hitmarker_head: bool = false
 var _toast: String = ""
 var _toast_t: float = 0.0
 var _damage_flash: float = 0.0
@@ -32,10 +33,11 @@ func _ready() -> void:
 
 
 func _on_hit(headshot: bool, killed: bool) -> void:
-	_hitmarker = 0.32
+	# Kill wins over headshot: a headshot kill still reads as a kill, and the damage number
+	# beside it already says how it landed.
 	_hitmarker_kill = killed
-	if killed:
-		_hitmarker = 0.5
+	_hitmarker_head = headshot and not killed
+	_hitmarker = 0.5 if killed else 0.32
 	if headshot:
 		Audio.play_local("hitmark", -10.0, 1.3)
 
@@ -312,7 +314,7 @@ func _draw_hitmarker() -> void:
 	if _hitmarker <= 0.0:
 		return
 	var center := size * 0.5
-	var color := Color(1.0, 0.55, 0.4) if _hitmarker_kill else Color(1, 1, 1)
+	var color := DamageNumber.color_for(_hitmarker_head, _hitmarker_kill)
 	color.a = clampf(_hitmarker * 4.0, 0.0, 1.0)
 	var s := 12.0 + (0.3 - minf(_hitmarker, 0.3)) * 18.0
 	draw_line(center + Vector2(-s, -s), center + Vector2(-s * 0.45, -s * 0.45), color, 2.5)

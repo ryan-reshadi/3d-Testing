@@ -195,6 +195,11 @@ func _hurt(slot: int, amount: float, headshot: bool) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
+func _hit_confirm(pos: Vector3, amount: float, headshot: bool, killed: bool) -> void:
+	Game.apply_remote_hit_confirm(pos, amount, headshot, killed)
+
+
+@rpc("authority", "call_remote", "reliable")
 func _heal(slot: int, amount: float) -> void:
 	Game.apply_remote_heal(slot, amount)
 
@@ -236,6 +241,12 @@ func send_despawn() -> void:
 func send_hurt(slot: int, amount: float, headshot: bool) -> void:
 	if online and multiplayer.is_server():
 		_hurt.rpc(slot, amount, headshot)
+
+
+## The shooter's own hit feedback, back to the client that fired it.
+func send_hit_confirm(peer_id: int, pos: Vector3, amount: float, headshot: bool, killed: bool) -> void:
+	if online and multiplayer.is_server() and peer_id > 1:
+		_hit_confirm.rpc_id(peer_id, pos, amount, headshot, killed)
 
 
 func send_heal(slot: int, amount: float) -> void:
