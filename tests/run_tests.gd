@@ -52,6 +52,7 @@ func _ready() -> void:
 	_test_audio_assets()
 	_test_ui()
 	_test_ability_pick()
+	await _test_model_arms()
 	_test_reload_anim()
 	await _test_reload_pose()
 	await _test_movement()
@@ -453,6 +454,80 @@ func _test_ability_pick() -> void:
 
 
 # --- movement ---------------------------------------------------------------
+
+# --- model arms -------------------------------------------------------------
+
+## Both endpoints of a capsule segment, from its node transform and the length it was
+## built with.
+func _segment_ends(node: Node3D, length: float) -> Array:
+	var half := node.basis.y.normalized() * (length * 0.5)
+	return [node.position + half, node.position - half]
+
+
+## The third-person body carries its weapon with both hands, so each sleeve has to start on
+## a shoulder pad and end on a grip. It used to be one capsule pinned at chest height and
+## swung forward by the walk cycle, which read as floating forearms with a gap under each
+## pad. This measures the chain as built: top of the upper arm on the pad, forearm joined at
+## the elbow, hand on its grip, and the hold intact while the weapon pitches and the body
+## crouches.
+func _test_model_arms() -> void:
+	print("[model arms]")
+	var holder := Node3D.new()
+	add_child(holder)
+	var model := PawnModel.new()
+	holder.add_child(model)
+	model.build(Db.classes["vanguard"], Color(0.3, 0.6, 1.0), Db.default_loadout("vanguard"), "Model")
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var gun: Node3D = model.get("_gun")
+	var hand_l: MeshInstance3D = model.get("_hand_l")
+	var hand_r: MeshInstance3D = model.get("_hand_r")
+	check(gun != null and hand_l != null and hand_r != null, "the body carries a weapon with two hands")
+
+	var pads := [model.get("_shoulder_l"), model.get("_shoulder_r")]
+	var uppers := [model.get("_upper_l"), model.get("_upper_r")]
+	var fores := [model.get("_fore_l"), model.get("_fore_r")]
+	for side in 2:
+		var pad_center: Vector3 = pads[side].position + Vector3(0, -PawnModel.PAD_DROP, 0)
+		var upper_ends := _segment_ends(uppers[side], PawnModel.UPPER_ARM)
+		var upper_off := minf(upper_ends[0].distance_to(pad_center), upper_ends[1].distance_to(pad_center))
+		var elbow: Vector3 = upper_ends[0] if upper_ends[0].distance_to(pad_center) > upper_ends[1].distance_to(pad_center) else upper_ends[1]
+		check(upper_off < 0.03, "arm %d starts on its shoulder pad (%.3f m off)" % [side, upper_off])
+		var fore_ends := _segment_ends(fores[side], PawnModel.FOREARM)
+		var elbow_off := minf(fore_ends[0].distance_to(elbow), fore_ends[1].distance_to(elbow))
+		var wrist: Vector3 = fore_ends[0] if fore_ends[0].distance_to(elbow) > fore_ends[1].distance_to(elbow) else fore_ends[1]
+		check(elbow_off < 0.03, "arm %d forearm joins the elbow (%.3f m off)" % [side, elbow_off])
+		var hand: MeshInstance3D = hand_l if side == 0 else hand_r
+		var wrist_off := wrist.distance_to(hand.position)
+		check(wrist_off < 0.02, "hand %d sits at the end of its forearm (%.3f m off)" % [side, wrist_off])
+
+	var stand_pad_y: float = pads[0].position.y - PawnModel.PAD_DROP
+	var pad_l: Vector3 = pads[0].position + Vector3(0, -PawnModel.PAD_DROP, 0)
+	var grip_l: Vector3 = gun.transform * PawnModel.FOREGRIP_LOCAL
+	var grip_r: Vector3 = gun.transform * Vector3.ZERO
+	check(pad_l.distance_to(grip_l) < PawnModel.UPPER_ARM + PawnModel.FOREARM,
+		"the left arm can reach the handguard (%.3f m for a %.3f m arm)" % [pad_l.distance_to(grip_l), PawnModel.UPPER_ARM + PawnModel.FOREARM])
+	check(hand_r.position.distance_to(grip_r) < 0.03, "the right hand holds the weapon's grip (%.3f m off)" % hand_r.position.distance_to(grip_r))
+	check(hand_l.position.distance_to(grip_l) < 0.03, "the left hand holds the handguard (%.3f m off)" % hand_l.position.distance_to(grip_l))
+
+	# Weapon pitched up and body folded: the hold has to follow both.
+	model.set_aim_pitch(0.5)
+	model.set_crouch(1.0)
+	await get_tree().process_frame
+	grip_r = gun.transform * Vector3.ZERO
+	grip_l = gun.transform * PawnModel.FOREGRIP_LOCAL
+	check(hand_r.position.distance_to(grip_r) < 0.04, "the right hand follows the weapon as it pitches (%.3f m off)" % hand_r.position.distance_to(grip_r))
+	check(hand_l.position.distance_to(grip_l) < 0.04, "the left hand follows the weapon as it pitches (%.3f m off)" % hand_l.position.distance_to(grip_l))
+	var pad_low: Vector3 = pads[0].position + Vector3(0, -PawnModel.PAD_DROP, 0)
+	var low_ends := _segment_ends(uppers[0], PawnModel.UPPER_ARM)
+	var low_off := minf(low_ends[0].distance_to(pad_low), low_ends[1].distance_to(pad_low))
+	check(low_off < 0.03, "the sleeve stays on the shoulder at full crouch (%.3f m off)" % low_off)
+	check(pad_low.y < stand_pad_y - 0.2, "the shoulders ride down with the crouch (%.3f m)" % pad_low.y)
+	check(pads[1].position.y - PawnModel.PAD_DROP < stand_pad_y - 0.2, "both shoulders ride down with the crouch")
+
+	holder.queue_free()
+
 
 func _test_movement() -> void:
 	print("[movement]")

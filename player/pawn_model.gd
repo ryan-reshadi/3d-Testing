@@ -14,8 +14,14 @@ var _visor_plate: MeshInstance3D
 var _pack: MeshInstance3D
 var _leg_l: Node3D
 var _leg_r: Node3D
-var _arm_l: Node3D
-var _arm_r: Node3D
+## Arm chain per side: upper arm, forearm and a hand, all posed in model space onto the
+## weapon's two grips.
+var _upper_l: Node3D
+var _upper_r: Node3D
+var _fore_l: Node3D
+var _fore_r: Node3D
+var _hand_l: MeshInstance3D
+var _hand_r: MeshInstance3D
 var _gun: Node3D
 var _shoulder_l: Node3D
 var _shoulder_r: Node3D
@@ -37,6 +43,23 @@ var display_name: String = ""
 var is_visible_enemy: bool = true
 
 const HIP := 0.95
+## Arm reach. The chain starts at the shoulder pad's centre and has to cover both grips
+## on the widest class (0.33 m pads, 0.28 m of weapon in front of the chest): 0.70 m puts
+## the right hand on the weapon's origin (GunModel's origin is the grip) and lets the left
+## arm cross to the handguard on a Vanguard.
+const UPPER_ARM := 0.35
+const FOREARM := 0.35
+## Arm pivot height while standing, and the pad centre below it: the sleeve starts inside
+## the pad, so there is no seam and no gap for it to drift through.
+const SHOULDER_Y := 1.34
+const SHOULDER_X := 0.33
+const PAD_DROP := 0.08
+## Where the weapon is held, in model space: in front of the chest plate and close enough
+## to the centre line that the left arm can reach the handguard.
+const GUN_HOLD := Vector3(0.08, 1.24, -0.28)
+## The left hand's grip in weapon-local space. The gun node is scaled 0.8, so the transform
+## shortens this to a 0.16 m reach down the handguard.
+const FOREGRIP_LOCAL := Vector3(0.0, -0.05, -0.20)
 
 ## The teammate health bar is drawn screen-constant, like the name tag above it.
 const HP_BAR_WIDTH := 0.9
@@ -84,12 +107,21 @@ func build(class_def: ClassDef, p_team_color: Color, loadout: Loadout, p_name: S
 	add_child(_pack)
 
 	# Shoulders scale with armour: Vanguards visibly wider than Sentinels.
-	_shoulder_l = _limb(Vector3(0.16 * bulk, 0.16 * bulk, 0.2), suit, Vector3(-0.33 * bulk, 1.42, 0), 0.07 * bulk)
-	_shoulder_r = _limb(Vector3(0.16 * bulk, 0.16 * bulk, 0.2), suit, Vector3(0.33 * bulk, 1.42, 0), 0.07 * bulk)
+	_shoulder_l = _limb(Vector3(0.16 * bulk, 0.16 * bulk, 0.2), suit, Vector3(-SHOULDER_X * bulk, SHOULDER_Y + PAD_DROP, 0), 0.07 * bulk)
+	_shoulder_r = _limb(Vector3(0.16 * bulk, 0.16 * bulk, 0.2), suit, Vector3(SHOULDER_X * bulk, SHOULDER_Y + PAD_DROP, 0), 0.07 * bulk)
 
-	_arm_l = _limb_capsule(0.055, 0.46, suit, Vector3(-0.3 * bulk, 1.2, 0))
-	_arm_l.position = Vector3(-0.3 * bulk, 1.2, 0)
-	_arm_r = _limb_capsule(0.055, 0.46, suit, Vector3(0.3 * bulk, 1.2, 0))
+	# The sleeves are a two-bone chain hanging off the pads, not one limb pinned to the
+	# chest: the top of the chain is inside shoulder geometry, and _pose_arms() puts the
+	# far end on a grip, so the arm can never separate from the body.
+	var hand_mat := Kit.solid_material(team_color.darkened(0.55))
+	_upper_l = _segment(0.055, UPPER_ARM, suit)
+	_fore_l = _segment(0.05, FOREARM, suit)
+	_hand_l = Kit.make_rounded_box(Vector3(0.085, 0.1, 0.085), hand_mat, 0.024, 3)
+	add_child(_hand_l)
+	_upper_r = _segment(0.055, UPPER_ARM, suit)
+	_fore_r = _segment(0.05, FOREARM, suit)
+	_hand_r = Kit.make_rounded_box(Vector3(0.085, 0.1, 0.085), hand_mat, 0.024, 3)
+	add_child(_hand_r)
 
 	_leg_l = _limb_capsule(0.075, 0.55, suit, Vector3(-0.13, 0.9, 0))
 	_leg_r = _limb_capsule(0.075, 0.55, suit, Vector3(0.13, 0.9, 0))
@@ -100,7 +132,7 @@ func build(class_def: ClassDef, p_team_color: Color, loadout: Loadout, p_name: S
 	var gun_model := GunModel.build(gun_stats, accent)
 	gun_model.scale = Vector3.ONE * 0.8
 	_gun = gun_model
-	_gun.position = Vector3(0.14, 1.26, -0.26)
+	_gun.position = GUN_HOLD
 	add_child(_gun)
 
 	_tag_color = team_color.lightened(0.25)
@@ -146,6 +178,64 @@ func _limb_capsule(radius: float, length: float, mat: Material, pivot: Vector3) 
 	return root
 
 
+## One arm segment: a capsule centred on its own node, so a segment is placed by its two
+## endpoints and needs no pivot offset.
+func _segment(radius: float, length: float, mat: Material) -> Node3D:
+	var root := Node3D.new()
+	add_child(root)
+	root.add_child(Kit.make_capsule(radius, length, mat, 10))
+	return root
+
+
+## Basis whose local Y runs along `dir`, used to lay a capsule between two points. The
+## reference axis only picks the roll, which a round capsule does not show.
+static func _limb_basis(dir: Vector3) -> Basis:
+	var y := dir.normalized()
+	var ref := Vector3.FORWARD if absf(y.dot(Vector3.FORWARD)) < 0.9 else Vector3.RIGHT
+	var x := ref.cross(y).normalized()
+	return Basis(x, y, x.cross(y).normalized())
+
+
+## Analytic two-bone IK: the upper arm leaves `shoulder` and the hand lands on `target`,
+## with the elbow bent out toward `pole`. A target past full reach leaves the arm straight
+## and pointing at it, which still keeps the chain together.
+func _pose_arm(shoulder: Vector3, upper: Node3D, fore: Node3D, hand: MeshInstance3D, target: Vector3, pole: Vector3) -> void:
+	var to := target - shoulder
+	var dist := to.length()
+	if dist < 0.02:
+		return
+	var dir := to / dist
+	var upper_dir := dir
+	var reach := UPPER_ARM + FOREARM
+	if dist < reach - 0.001:
+		var cos_a := clampf((UPPER_ARM * UPPER_ARM + dist * dist - FOREARM * FOREARM) / (2.0 * UPPER_ARM * dist), -1.0, 1.0)
+		var axis := dir.cross(pole)
+		if axis.length() > 0.001:
+			upper_dir = dir.rotated(axis.normalized(), acos(cos_a))
+	var elbow := shoulder + upper_dir * UPPER_ARM
+	var fore_dir := target - elbow
+	fore_dir = fore_dir.normalized() if fore_dir.length() > 0.001 else upper_dir
+	upper.position = shoulder + upper_dir * (UPPER_ARM * 0.5)
+	upper.basis = _limb_basis(upper_dir)
+	fore.position = elbow + fore_dir * (FOREARM * 0.5)
+	fore.basis = _limb_basis(fore_dir)
+	hand.position = elbow + fore_dir * FOREARM
+	hand.basis = _limb_basis(fore_dir)
+
+
+## Poses both arms onto the weapon each frame, so the hands stay on the grips while the
+## weapon pitches and the body crouches.
+func _pose_arms() -> void:
+	if _gun == null or _upper_l == null:
+		return
+	var pad_l := _shoulder_l.position + Vector3(0, -PAD_DROP, 0)
+	var pad_r := _shoulder_r.position + Vector3(0, -PAD_DROP, 0)
+	# Elbows hang down and slightly out, the way a rifle is carried: bending them out
+	# level with the shoulders folds the arms across the chest instead.
+	_pose_arm(pad_l, _upper_l, _fore_l, _hand_l, _gun.transform * FOREGRIP_LOCAL, Vector3(-0.45, -1.0, 0.5))
+	_pose_arm(pad_r, _upper_r, _fore_r, _hand_r, _gun.transform * Vector3.ZERO, Vector3(0.45, -1.0, 0.5))
+
+
 ## Swaps the third-person silhouette when the pawn changes weapons, so what other
 ## players see always matches what is actually being fired.
 func set_weapon(stats: ComputedStats) -> void:
@@ -153,7 +243,7 @@ func set_weapon(stats: ComputedStats) -> void:
 		_gun.queue_free()
 	var gun_model := GunModel.build(stats, accent)
 	gun_model.scale = Vector3.ONE * 0.8
-	gun_model.position = Vector3(0.14, 1.26, -0.26)
+	gun_model.position = GUN_HOLD
 	_gun = gun_model
 	add_child(_gun)
 
@@ -327,15 +417,12 @@ func _process(delta: float) -> void:
 	if on_floor and speed > 0.4:
 		_leg_l.rotation.x = swing
 		_leg_r.rotation.x = -swing
-		_arm_l.rotation.x = -swing * 0.5
 	else:
 		_leg_l.rotation.x = lerpf(_leg_l.rotation.x, 0.0, delta * 8.0)
 		_leg_r.rotation.x = lerpf(_leg_r.rotation.x, 0.0, delta * 8.0)
 
-	_arm_r.rotation.x = -1.15 + _aim_pitch * 0.8
-	_arm_l.rotation.x = -0.95 + _aim_pitch * 0.8
-	_arm_l.rotation.z = 0.35
-	_arm_r.rotation.z = -0.2
+	# The walk cycle does not swing the arms: both hands are on the weapon, so the hold
+	# moves with the gun. Swinging a sleeve on its own is what walked the hand off it.
 	_head.rotation.x = _aim_pitch * 0.6
 
 	if _gun != null:
@@ -349,9 +436,14 @@ func _process(delta: float) -> void:
 	_visor.position.y = lerpf(1.67, 1.33, _crouch)
 	_visor_plate.position.y = lerpf(1.67, 1.33, _crouch)
 	_pack.position.y = lerpf(1.28, 0.96, _crouch)
-	_gun.position.y = lerpf(1.26, 0.95, _crouch)
+	_gun.position.y = lerpf(GUN_HOLD.y, 0.95, _crouch)
+	# Pads ride down with the torso. They used to stay at standing height, which left a
+	# crouched pawn holding its weapon from shoulders that were still up there.
+	_shoulder_l.position.y = lerpf(SHOULDER_Y + PAD_DROP, 1.10, _crouch)
+	_shoulder_r.position.y = lerpf(SHOULDER_Y + PAD_DROP, 1.10, _crouch)
 	_leg_l.rotation.x += _crouch * 0.9
 	_leg_r.rotation.x -= _crouch * 0.9
+	_pose_arms()
 	_update_tag()
 
 

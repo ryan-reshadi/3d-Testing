@@ -32,6 +32,9 @@ visor and the weapon's magazine/trim. Players identify class by silhouette width
 - **Ranger**: narrow, upright, light shoulders.
 - **Warden**: medium bulk with a lift on the shoulders (support rig).
 - **Sentinel**: slim, tall visor, smallest armour plates.
+- Limbs are chains, not floating capsules: a sleeve starts inside its shoulder pad and its
+  hand is posed onto a grip, so an arm cannot come away from the body as the weapon pitches
+  or the pawn crouches. Pads and arms ride down with the torso when a pawn crouches.
 - Weapons are 5–8 primitives: receiver, rail, barrel, shroud, grip, mag, stock, optic. The
   magazine size and optic tube scale with the real stats, so a drum mag looks like one.
 - Worn volumes are rounded (`Kit.rounded_box`): 4–6 mm on machined edges, 12–28 mm on grips,
