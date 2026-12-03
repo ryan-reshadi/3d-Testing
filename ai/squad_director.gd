@@ -20,7 +20,12 @@ var push_until: float = 0.0
 var push_point := Vector3.ZERO
 var suppress_until: float = 0.0
 var suppress_point := Vector3.ZERO
-var last_tick: float = -1.0
+## Simulated seconds, advanced by the delta Game hands to tick(). Contacts, push and
+## suppress windows all live on this clock. It used to be Time.get_ticks_msec() with
+## the delta added to the throttle stamp, which let the stamp run past the wall clock
+## under a fixed-fps run; the guard then rejected every later tick, roles and claims
+## were never assigned, and every bot froze at its spawn as a default 'support'.
+var clock: float = 0.0
 var coordinator_slot: int = -1
 
 var _rng := RandomNumberGenerator.new()
@@ -33,7 +38,7 @@ func setup(p_team: int, p_lanes: Array) -> void:
 
 
 func now() -> float:
-	return Time.get_ticks_msec() / 1000.0
+	return clock
 
 
 func report_contact(enemy: Pawn, pos: Vector3) -> void:
@@ -51,6 +56,7 @@ func hear_noise(pos: Vector3, _radius: float, source_team: int) -> void:
 
 
 func tick(delta: float, team_pawns: Array, enemies: Array) -> void:
+	clock += delta
 	team_alive = 0
 	for p in team_pawns:
 		if p.is_alive:
@@ -60,11 +66,7 @@ func tick(delta: float, team_pawns: Array, enemies: Array) -> void:
 		if e.is_alive:
 			enemy_alive += 1
 
-	last_tick += delta if last_tick >= 0.0 else 0.0
-	var stamp := now()
-	if last_tick >= 0.0 and stamp - last_tick < 0.35:
-		return
-	last_tick = stamp
+	var stamp := clock
 
 	# Prune stale contacts.
 	for key in contacts.keys():

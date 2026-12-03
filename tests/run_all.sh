@@ -26,7 +26,10 @@ if [ -n "$BOOT_ERR" ]; then echo "$BOOT_ERR"; FAIL=1; fi
 echo "boot clean=$([ -z "$BOOT_ERR" ] && echo yes || echo no)"
 
 step "suite"
-"$GODOT" --headless --path . res://tests/tests.tscn > tests/logs/all_tests.log 2>&1
+# --fixed-fps 60: the bot round is a chaotic simulation, and with variable frame deltas
+# the same seed produced rounds anywhere from 0 to 800 damage. A fixed 60 Hz step makes
+# it reproducible (match_run already runs this way).
+"$GODOT" --headless --path . --fixed-fps 60 res://tests/tests.tscn > tests/logs/all_tests.log 2>&1
 SUITE=$?
 grep -E "round resolved|checks,|TESTS_OK|FAILED:" tests/logs/all_tests.log | tail -5
 [ $SUITE -ne 0 ] && FAIL=1

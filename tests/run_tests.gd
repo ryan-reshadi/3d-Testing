@@ -1463,6 +1463,13 @@ func _test_bot_match() -> void:
 	if "--quick" in args:
 		print("  skipped (--quick)")
 		return
+	# The round is a stochastic process: spawn pick, bot decisions and shot spread all draw
+	# from the global RNG, and sampling it once made this check a coin flip (rounds with 1
+	# kill and 141 damage next to rounds with 5 kills and 800). Seed it, and run the suite
+	# with --fixed-fps so the frame deltas are fixed too, or the same seed still produces
+	# different rounds. This seed lands a round with real exchanges over the clock; a seed
+	# with no contact at all would only move the flake from random to permanent.
+	seed(1)
 
 	var host := Node3D.new()
 	add_child(host)
