@@ -42,6 +42,13 @@ grep -E "result:|checks,|MATCH_RUN|FAILED:" tests/logs/all_match.log | tail -4
 [ $MATCHRUN -ne 0 ] && FAIL=1
 echo "match exit=$MATCHRUN"
 
+step "net hit feedback (client shooter gets the host's marker + number)"
+bash tests/net_hit_feedback.sh > tests/logs/all_net_hit_feedback.log 2>&1
+NET_HIT=$?
+grep -E "SERVER_HIT|CLIENT_HIT|CLIENT_MARKER|CLIENT_MISS|NET_HIT" tests/logs/all_net_hit_feedback.log | tail -14
+[ $NET_HIT -ne 0 ] && FAIL=1
+echo "net hit feedback exit=$NET_HIT"
+
 step "input drive (headless)"
 "$GODOT" --headless --path . res://tests/input_drive.tscn > tests/logs/all_input.log 2>&1
 INPUT=$?
@@ -95,22 +102,6 @@ PAUSE=$?
 grep -E "checks,|PAUSE_MENU|FAILED:" tests/logs/all_pause.log | tail -4
 [ $PAUSE -ne 0 ] && FAIL=1
 echo "pause menu exit=$PAUSE"
-
-step "pause menu (escape buttons take a real click)"
-"$GODOT" --path . res://tests/pause_menu.tscn --resolution 1280x720 --position -4000,-4000 \
-  --audio-driver Dummy > tests/logs/all_pause.log 2>&1
-PAUSE=$?
-grep -E "checks,|PAUSE_MENU|FAILED:" tests/logs/all_pause.log | tail -4
-[ $PAUSE -ne 0 ] && FAIL=1
-echo "pause menu exit=$PAUSE"
-
-step "spawn review (bay view from each spawn + walk out)"
-"$GODOT" --path . res://tests/spawn_review.tscn --resolution 1280x720 --position -4000,-4000 \
-  --audio-driver Dummy > tests/logs/all_spawn_review.log 2>&1
-SPAWN_REVIEW=$?
-grep -E "SPAWN_SHOT|SPAWN_REVIEW|SPAWN_PROBLEM|walk" tests/logs/all_spawn_review.log | tail -12
-[ $SPAWN_REVIEW -ne 0 ] && FAIL=1
-echo "spawn review exit=$SPAWN_REVIEW"
 
 step "spawn review (bay view from each spawn + walk out)"
 "$GODOT" --path . res://tests/spawn_review.tscn --resolution 1280x720 --position -4000,-4000 \
