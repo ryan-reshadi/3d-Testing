@@ -34,22 +34,24 @@ var _sprint_dip := 0.0
 var _base_pos := Vector3.ZERO
 var _base_rot := Vector3.ZERO
 
-# Pushed further from the eye than a real rifle would be: at 0.16 m the receiver's rear
-# sits on the near plane and the viewmodel eats the lower third of the screen.
-const HIP_POS := Vector3(0.19, -0.16, -0.78)
-const HIP_ROT := Vector3(-0.02, -0.14, 0.02)
+# Hip holds are authored around the shooter's hands, not around the middle of the frame:
+# the grip sits 0.36-0.52 m from the eye, just inside the bottom-right corner, with the
+# stock behind it and the muzzle converging toward screen centre. The old holds put the
+# whole weapon 0.68-0.82 m out, so it floated in front of the camera like a display model.
+const HIP_POS := Vector3(0.245, -0.190, -0.45)
+const HIP_ROT := Vector3(-0.02, 0.20, 0.02)
 
-# Per-archetype hold: a pistol sits high and near the centre line, long guns are pushed
-# out and down. Silhouette and screen size then differ by weapon, not just by length.
+# Per-archetype hold: a pistol sits nearer the centre line, long guns are pushed out and
+# down. Silhouette and screen size then differ by weapon, not just by length.
 const HOLDS := {
-	"pistol": [Vector3(0.150, -0.182, -0.50), Vector3(-0.01, 0.10, 0.02)],
-	"smg": [Vector3(0.175, -0.172, -0.60), Vector3(-0.02, 0.18, 0.02)],
-	"ar": [Vector3(0.190, -0.165, -0.68), Vector3(-0.02, 0.24, 0.02)],
-	"arc": [Vector3(0.186, -0.168, -0.64), Vector3(-0.02, 0.20, 0.02)],
-	"shotgun": [Vector3(0.198, -0.160, -0.72), Vector3(-0.02, 0.26, 0.03)],
-	"lmg": [Vector3(0.202, -0.162, -0.74), Vector3(-0.02, 0.27, 0.03)],
-	"dmr": [Vector3(0.200, -0.158, -0.74), Vector3(-0.02, 0.27, 0.03)],
-	"sniper": [Vector3(0.208, -0.152, -0.82), Vector3(-0.02, 0.30, 0.03)],
+	"pistol": [Vector3(0.195, -0.170, -0.36), Vector3(-0.01, 0.10, 0.02)],
+	"smg": [Vector3(0.225, -0.180, -0.42), Vector3(-0.02, 0.16, 0.02)],
+	"ar": [Vector3(0.245, -0.190, -0.45), Vector3(-0.02, 0.20, 0.02)],
+	"arc": [Vector3(0.238, -0.186, -0.43), Vector3(-0.02, 0.18, 0.02)],
+	"shotgun": [Vector3(0.255, -0.185, -0.47), Vector3(-0.02, 0.22, 0.03)],
+	"lmg": [Vector3(0.258, -0.188, -0.48), Vector3(-0.02, 0.23, 0.03)],
+	"dmr": [Vector3(0.250, -0.185, -0.47), Vector3(-0.02, 0.22, 0.03)],
+	"sniper": [Vector3(0.265, -0.180, -0.52), Vector3(-0.02, 0.24, 0.03)],
 }
 
 
@@ -112,11 +114,12 @@ func _build_gun() -> void:
 	_gun = model
 	add_child(_gun)
 
-	# The viewmodel renders with the world FOV, so a life-size rifle 0.5 m from the eye
+	# The viewmodel renders with the world FOV, so a life-size rifle 0.4 m from the eye
 	# subtends far more than it would in a dedicated viewmodel pass. The correction is
 	# deliberately partial (square root, not proportional): a sniper must still read
 	# clearly longer than a pistol instead of every weapon filling the same screen box.
-	_base_scale = clampf(0.46 / sqrt(maxf(0.3, model.overall_length)), 0.30, 0.62)
+	# Sized up with the closer holds: a weapon held at arm's length has to look the part.
+	_base_scale = clampf(0.522 / sqrt(maxf(0.3, model.overall_length)), 0.42, 0.80)
 	var hold: Array = HOLDS.get(stats.archetype, [HIP_POS, HIP_ROT])
 	_hip_pos = hold[0]
 	_hip_rot = hold[1]
@@ -223,8 +226,10 @@ func _process(delta: float) -> void:
 	var reloading_now := _reload_t > 0.0
 
 	# ADS puts the real sight line on screen centre, at the height the optic geometry
-	# actually sits, so reticle and sight agree at every weapon scale.
-	var ads_pos := Vector3(0.0, -_sight * _base_scale, -0.52)
+	# actually sits, so reticle and sight agree at every weapon scale. The aim distance
+	# tracks the model scale (0.59/0.52 = 0.522/0.46), so the closer hip hold does not
+	# also push a 35% larger receiver into the sight picture.
+	var ads_pos := Vector3(0.0, -_sight * _base_scale, -0.59)
 	var pos := _hip_pos.lerp(ads_pos, ads)
 	var rot := _hip_rot.lerp(Vector3(0, 0, 0), ads)
 
