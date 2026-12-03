@@ -6,6 +6,24 @@ extends RefCounted
 
 enum State { ADVANCE, ENGAGE, PUSH, HOLD, RETREAT, REGROUP }
 
+## Aim jitter: the aim wanders inside this band, in radians of angle at the target, at
+## skill 0 and skill 1. It used to be 0.050/0.012 behind a 3/s wander rate, and the
+## smoothing filter ate most of the band, so a default bot tracked a player it had just
+## spotted almost perfectly and its first burst was usually the last word. The wider band
+## and faster wander leave about a degree of wander: bursts still land and the squad still
+## trades, but the opening second of a duel is winnable.
+const AIM_ERROR_LOW := 0.10
+const AIM_ERROR_HIGH := 0.028
+## How fast that wander is followed, per second. Too slow and the smoothing filter eats the
+## band (that was the old 3.0); too fast and the aim buzzes instead of drifting.
+const AIM_WANDER_RATE := 12.0
+## Seconds a freshly acquired target is safe from fire, and how fast the view slews onto
+## it. Both were 0.55/0.16 and 6.0/13.0, which snapped a bot's aim onto a new contact.
+const REACTION_LOW := 0.70
+const REACTION_HIGH := 0.24
+const SLEW_LOW := 4.5
+const SLEW_HIGH := 10.5
+
 var pawn: Pawn
 var director: SquadDirector
 
@@ -109,7 +127,7 @@ func _sense(delta: float) -> void:
 
 	if best != null:
 		if best != target:
-			reaction_left = lerpf(0.55, 0.16, skill)
+			reaction_left = lerpf(REACTION_LOW, REACTION_HIGH, skill)
 			target = best
 		last_seen = best.global_position
 		last_seen_time = _tick
@@ -354,6 +372,14 @@ func _nearest_teammate_point() -> Vector3:
 	return best
 
 
+## The jitter the current aim carries, in radians. `settle` is how long the bot has held
+## the angle (0 for a target it just spotted, 1 for one it has tracked): a held angle
+## tightens by 70% but never becomes perfect, so a bot cannot out-snap a player who
+## breaks the line or re-peeks from a new spot.
+func aim_error_scale(settle: float = 0.0) -> float:
+	return lerpf(AIM_ERROR_LOW, AIM_ERROR_HIGH, skill) * (1.0 - clampf(settle, 0.0, 1.0) * 0.7)
+
+
 func _aim(out: IntentSource, delta: float) -> void:
 	var eye := pawn.get_eye_position()
 	var point := eye + (-pawn.global_transform.basis.z) * 20.0
@@ -368,15 +394,15 @@ func _aim(out: IntentSource, delta: float) -> void:
 		point = target.get_chest_position()
 		if _should_headshot():
 			point = target.get_head_position()
-		speed = lerpf(6.0, 13.0, skill)
+		speed = lerpf(SLEW_LOW, SLEW_HIGH, skill)
 		# Error shrinks the longer the bot holds the angle.
 		var settle := clampf((_tick - last_seen_time) / 1.2, 0.0, 1.0)
-		var err_scale := lerpf(0.05, 0.012, skill) * (1.0 - settle * 0.7)
+		var err_scale := aim_error_scale(settle)
 		if director.now() < director.suppress_until and pawn.slot != _nearest_teammate_slot():
 			err_scale *= 0.5
 		aim_error = aim_error.lerp(
 			Vector2(randf_range(-err_scale, err_scale), randf_range(-err_scale, err_scale)),
-			clampf(delta * 3.0, 0.0, 1.0)
+			clampf(delta * AIM_WANDER_RATE, 0.0, 1.0)
 		)
 	elif director.has_recent_contact(6.0):
 		point = director.contact_point() + Vector3(0, 1.4, 0)

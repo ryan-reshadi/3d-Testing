@@ -64,6 +64,7 @@ func _ready() -> void:
 	await _test_spawn_sightlines()
 	await _test_teammate_health()
 	await _test_support_healing()
+	await _test_bot_aim()
 	await _test_bot_match()
 	await _test_match_flow()
 
@@ -1640,6 +1641,76 @@ func _test_spawn_sightlines() -> void:
 			check(absf(wall_z - (Foundry.SPAWN_WALL_Z + 0.5)) <= 0.4, "spawn %d/%d looks at the bay's blast wall (hit |z|=%.2f)" % [team, i, wall_z])
 
 	host.queue_free()
+	await get_tree().process_frame
+
+
+# --- bot aim ----------------------------------------------------------------
+
+## Bot aim is deliberately loose: the jitter is the difference between a squad that can be
+## fought and one that deletes a player the moment it is spotted. This pins the band, that
+## it tightens with skill and with time on target, and that the real aim path applies it.
+func _test_bot_aim() -> void:
+	print("[bot aim]")
+	var previous_phase := Game.phase
+	var previous_difficulty := Settings.bot_difficulty
+	Game.phase = Game.Phase.LIVE
+	Settings.bot_difficulty = 0.55
+	var floor_node := _make_floor()
+
+	var pawn := _make_pawn("ranger")
+	var enemy := _make_pawn("vanguard")
+	enemy.team = 1
+	await get_tree().physics_frame
+	pawn.global_position = Vector3(0, 0.2, 0)
+	enemy.global_position = Vector3(0, 0.2, -20)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	var brain := BotBrain.new(pawn, Game.director_for(0))
+	var intent := IntentSource.new()
+	intent.absolute_aim = true
+	brain.target = enemy
+	brain.last_seen_time = brain._tick
+
+	var fresh := brain.aim_error_scale(0.0)
+	var settled := brain.aim_error_scale(1.0)
+	print("  aim jitter: %.2f deg fresh, %.2f deg settled" % [rad_to_deg(fresh), rad_to_deg(settled)])
+	check(rad_to_deg(fresh) >= 2.0 and rad_to_deg(fresh) <= 5.0,
+		"a default bot carries 2-5 deg of aim jitter (%.2f)" % rad_to_deg(fresh))
+	check(settled < fresh and rad_to_deg(settled) > 0.5,
+		"jitter tightens on a held angle without becoming perfect (%.2f deg)" % rad_to_deg(settled))
+
+	Settings.bot_difficulty = 0.0
+	var rookie_brain := BotBrain.new(pawn, Game.director_for(0))
+	Settings.bot_difficulty = 1.0
+	var veteran_brain := BotBrain.new(pawn, Game.director_for(0))
+	Settings.bot_difficulty = 0.55
+	var rookie := rookie_brain.aim_error_scale(0.0)
+	var veteran := veteran_brain.aim_error_scale(0.0)
+	check(rookie > veteran * 2.0, "a rookie wobbles far more than a veteran (%.3f vs %.3f)" % [rookie, veteran])
+
+	# The real aim function has to carry that jitter: the yaw it hands the pawn wanders off
+	# a stationary target by roughly the design band, and no further.
+	var point := enemy.get_head_position() if brain._should_headshot() else enemy.get_chest_position()
+	var to := point - pawn.get_eye_position()
+	var exact := atan2(-to.x, -to.z)
+	var worst := 0.0
+	for i in 200:
+		brain._aim(intent, 0.016)
+		worst = maxf(worst, absf(angle_difference(intent.aim_yaw, exact)))
+	print("  aim path: worst %.2f deg off a stationary target, slew %.1f" % [rad_to_deg(worst), intent.aim_speed])
+	# The smoothing filter trims the raw band, so the wobble is asserted where it lands: the
+	# old band and rate peaked near 0.4 deg, which the floor rejects.
+	check(rad_to_deg(worst) > 1.0, "the aim path carries a real wobble to the pawn (worst %.2f deg)" % rad_to_deg(worst))
+	check(rad_to_deg(worst) < 5.0, "the aim does not wander off the target (worst %.2f deg)" % rad_to_deg(worst))
+	check(intent.aim_speed >= BotBrain.SLEW_LOW and intent.aim_speed <= BotBrain.SLEW_HIGH,
+		"tracking speed stays inside the designed slew band (%.1f)" % intent.aim_speed)
+
+	Settings.bot_difficulty = previous_difficulty
+	Game.phase = previous_phase
+	enemy.queue_free()
+	pawn.queue_free()
+	floor_node.queue_free()
 	await get_tree().process_frame
 
 
