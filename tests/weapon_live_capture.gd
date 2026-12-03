@@ -112,6 +112,8 @@ func _capture(wid: String) -> void:
 	pawn.rotation.y = pawn.yaw
 	await _frames(30)
 
+	_assert_weapon_identity(wid, pawn)
+
 	if reload_only:
 		await _capture_reload(wid, pawn)
 		return
@@ -127,9 +129,29 @@ func _capture(wid: String) -> void:
 	if hip_only:
 		return
 
+	# A round restart can drop a deploy freeze between weapons, and aiming is refused while
+	# it lasts: pressing into that window measures the freeze, not the optic.
+	for i in 600:
+		if pawn.can_aim():
+			break
+		await get_tree().process_frame
 	_mouse_button(MOUSE_BUTTON_RIGHT, true)
-	await _frames(50)
+	# Wait for the aim blend instead of assuming a frame count: a weapon swap lock or a
+	# slow frame under load can delay it past any fixed number, and a flaky capture is
+	# not evidence about the model.
+	for i in 180:
+		if pawn.ads_frac() > 0.85:
+			break
+		await get_tree().process_frame
 	check(pawn.ads_frac() > 0.85, "%s: ADS completes (%.2f)" % [wid, pawn.ads_frac()])
+	# Engagement is not the pose: the viewmodel keeps lerping for a few frames after
+	# the blend finishes, and every check below measures where the optic actually sits.
+	await _frames(45)
+	if pawn.ads_frac() <= 0.85:
+		# Every check below describes the aimed weapon; running them at the hip would only
+		# bury the one real failure under five meaningless ones.
+		_mouse_button(MOUSE_BUTTON_RIGHT, false)
+		return
 	if pawn.viewmodel != null:
 		var err := pawn.viewmodel.ads_sight_error()
 		check(err.length() < SIGHT_TOLERANCE, "%s: sight line sits on the reticle centre (off by %.4f)" % [wid, err.length()])
@@ -230,6 +252,40 @@ func _capture_reload(wid: String, pawn: Pawn) -> void:
 		check(moved > 0.02, "%s: the magazine leaves the well (%.3f m)" % [wid, moved])
 	else:
 		check(shell_seen, "%s: a shell is fed during the reload" % wid)
+
+
+## The frame must show the weapon it claims. The HUD can name the right gun while the
+## visible viewmodel is the other slot, or a model built from a previous loadout, so
+## check the stats behind the mesh, the mesh length those stats produce, and that only
+## the active slot is on screen. Every shot in this file is of `pawn.viewmodel`.
+func _assert_weapon_identity(wid: String, pawn: Pawn) -> void:
+	var def: WeaponDef = Db.weapons.get(wid, null)
+	var vm: Viewmodel = pawn.viewmodel
+	var vm_id: String = vm.stats.weapon_id if vm != null and vm.stats != null else "none"
+	var gun: GunModel = vm.get_node_or_null("Gun") as GunModel if vm != null else null
+	# Mirrors the builder's contract (GunModel.build): receiver at least 0.24 m, barrel at
+	# least 0.12 m, and the reported length is receiver + barrel.
+	var want := -1.0
+	if def != null:
+		want = maxf(0.24, def.body_scale.z) + maxf(0.12, def.barrel_len)
+	var got := gun.overall_length if gun != null else -1.0
+	var visible_slot := -1
+	for i in pawn.viewmodels.size():
+		if (pawn.viewmodels[i] as Node3D).visible:
+			visible_slot = i if visible_slot < 0 else 99
+	print("WEAPON_IDENTITY %s vm=%s len=%.2f/%.2f slot=%d active=%d" % [
+		wid, vm_id, got, want, visible_slot, pawn.active_weapon_index
+	])
+	check(vm_id == wid, "%s: visible viewmodel is the requested weapon (got %s)" % [wid, vm_id])
+	check(gun != null and absf(got - want) < 0.02,
+		"%s: the model is built from its own stats (%.2f m, expected %.2f)" % [wid, got, want])
+	check(visible_slot == pawn.active_weapon_index,
+		"%s: only the active slot's viewmodel is on screen (visible %d, active %d)" % [wid, visible_slot, pawn.active_weapon_index])
+	if def != null and def.archetype == "pistol":
+		# The solid slide and short barrel are what make the sidearm read compact next to
+		# the rifles; a pistol built at carbine length would pass every check above.
+		check(got < 0.55, "%s: the sidearm stays carbine-short (%.2f m)" % [wid, got])
+		check(gun != null and gun.rear.get_child_count() == 0, "%s: the sidearm has no stock" % wid)
 
 
 func _shot(name: String) -> Image:
@@ -616,6 +672,7 @@ func _check_lit(wid: String, img: Image, rect: Rect2) -> void:
 	if lums.size() > 8:
 		surface = lums[mini(lums.size() - 1, int(float(lums.size()) * 0.92))]
 	var coverage := float(hot) / maxf(1.0, float(sampled))
+	print("LIT %s coverage=%.3f surface=%.3f blown=%d/%d" % [wid, coverage, surface, blown, sampled])
 	check(coverage > 0.06, "%s: weapon covers a lit area (%.0f%% of frame box above 0.30)" % [wid, coverage * 100.0])
 	check(surface > 0.35, "%s: weapon surface is lit, not a dark shape (92nd pct luminance %.2f)" % [wid, surface])
 	check(blown <= maxi(2, sampled / 80), "%s: no blown-out face (%d of %d samples over 0.95)" % [wid, blown, sampled])
