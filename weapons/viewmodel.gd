@@ -14,6 +14,14 @@ var _rig: Node3D
 
 var _base_scale := 0.55
 var _sight := 0.075
+## Muzzle flash size in metres at the muzzle, before the weapon's own scale. A 0.22 m
+## emissive quad one metre from the eye, bloomed at 4x, washed a third of the frame white
+## on every shot; the flash marks the shot, it is not a screen effect.
+const FLASH_SIZE := 0.12
+## Share of the frame height the flash is fitted to. A fixed world size cannot work: the
+## same sprite is a spark on a rifle a metre out and 18% of the frame on a pistol half a
+## metre from the eye, and narrows again under an optic's zoom.
+const FLASH_SCREEN := 0.06
 var _hip_pos := HIP_POS
 var _hip_rot := HIP_ROT
 
@@ -75,18 +83,18 @@ func _rebuild_fx() -> void:
 	if _flash != null:
 		return
 	_flash = MeshInstance3D.new()
+	_flash.name = "Flash"
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.22, 0.22)
+	quad.size = Vector2(FLASH_SIZE, FLASH_SIZE)
 	_flash.mesh = quad
-	var fm := StandardMaterial3D.new()
-	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fm.albedo_color = Color(1.0, 0.85, 0.45, 0.9)
-	fm.emission_enabled = true
-	fm.emission = Color(1.0, 0.8, 0.4)
-	fm.emission_energy_multiplier = 4.0
-	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	# The kit's radial additive sprite, not a flat quad: a solid square at this size reads
+	# as a yellow card pasted on the barrel, and its hard edges are what made the flash
+	# feel like it covered the view. Duplicated so adding billboarding cannot reach the
+	# reticle dots that share the cached material.
+	var fm := (Kit.holo_material(Color(1.0, 0.82, 0.45), 1.8, 2) as StandardMaterial3D).duplicate() as StandardMaterial3D
 	fm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	_flash.material_override = fm
+	_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_flash.visible = false
 	_flash.top_level = false
 	add_child(_flash)
@@ -94,7 +102,8 @@ func _rebuild_fx() -> void:
 	_flash_light = OmniLight3D.new()
 	_flash_light.light_color = Color(1.0, 0.8, 0.45)
 	_flash_light.light_energy = 0.0
-	_flash_light.omni_range = 6.0
+	# A short pool of light on the surroundings, not a lamp that relights the room.
+	_flash_light.omni_range = 3.5
 	add_child(_flash_light)
 
 
@@ -185,10 +194,29 @@ func trigger_fire() -> void:
 	_flash_t = 0.05
 	if _flash != null:
 		_flash.visible = true
-		_flash.rotation.z = randf() * TAU
-		_flash.scale = Vector3.ONE * randf_range(0.8, 1.4)
+		# No size or spin jitter: the sprite is a radial gradient, so spinning it changes
+		# nothing a player can see while it inflated the quad's bounding box by up to 41%,
+		# and a random size swung the footprint 15% either way. The flash is fitted, full
+		# stop: every weapon, every shot, the same share of the frame.
+		_flash.scale = Vector3.ONE * _flash_scale_for_screen()
 	if _flash_light != null:
-		_flash_light.light_energy = 3.5
+		_flash_light.light_energy = 1.8
+
+
+## Scale for the quad that covers FLASH_SCREEN of the frame height where the muzzle is,
+## using the camera's live field of view so an aimed shot is fitted like a hip one.
+func _flash_scale_for_screen() -> float:
+	if _muzzle == null or not is_inside_tree():
+		return 1.0
+	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	if cam == null:
+		return 1.0
+	# Depth along the view axis, not the straight-line distance. The muzzle sits off to the
+	# right and below the eye, so the 3D distance is longer than the distance down the
+	# barrel and fitted every off-centre weapon a few percent too large.
+	var depth := maxf(0.05, -cam.global_transform.basis.z.dot(_muzzle.global_position - cam.global_position))
+	var frame := 2.0 * tan(deg_to_rad(cam.fov * 0.5)) * FLASH_SCREEN * depth
+	return frame / maxf(0.001, FLASH_SIZE * _base_scale)
 
 
 ## `rounds` is how many rounds actually go in: the shotgun feeds one shell per round.
@@ -273,7 +301,7 @@ func _process(delta: float) -> void:
 		if _flash_t <= 0.0 and _flash != null:
 			_flash.visible = false
 	if _flash_light != null:
-		_flash_light.light_energy = maxf(0.0, _flash_light.light_energy - delta * 60.0)
+		_flash_light.light_energy = maxf(0.0, _flash_light.light_energy - delta * 30.0)
 
 
 ## Caches the rest pose of the parts a reload moves. Called once per weapon build.

@@ -14,6 +14,14 @@ extends Node
 const OUT_DIR := "res://artifacts/render"
 const MAIN_SCENE := "res://scenes/main.tscn"
 const SIGHT_TOLERANCE := 0.012
+## The muzzle flash is fitted to this share of the frame height, and the capture asserts
+## it lands there. The band is deliberately tight: the flash used to be a fixed world
+## size, so the roster spread from 6% to 18%, and a loose ceiling would let that return.
+const FLASH_CAP := 0.06
+## Eight tenths of a point: measured 6.3-6.4% across the roster (the projectile's own
+## corners are a touch nearer the eye than its centre), so a 15% size regression or any
+## return of the spin/size jitter lands outside this band.
+const FLASH_TOLERANCE := 0.008
 
 ## A class that may carry each weapon; sanitize() would otherwise swap it out.
 const CARRIER := {
@@ -131,6 +139,7 @@ func _capture(wid: String) -> void:
 	check(not rect.has_point(centre), "%s: reticle centre stays clear of the weapon" % wid)
 	await _shot("w_%s_hip" % wid)
 	await _check_lit(wid, pawn, rect)
+	await _capture_fire(wid, pawn)
 	if hip_only:
 		return
 
@@ -257,6 +266,70 @@ func _capture_reload(wid: String, pawn: Pawn) -> void:
 		check(moved > 0.02, "%s: the magazine leaves the well (%.3f m)" % [wid, moved])
 	else:
 		check(shell_seen, "%s: a shell is fed during the reload" % wid)
+
+
+## Photographs the muzzle flash and measures what it covers. The flash is a 3D quad at
+## the muzzle, so its screen size grows with every step the weapon takes toward the eye:
+## a flash that washes out the frame is a defect, not style. The tree is frozen for the
+## shot because the flash lives 50 ms, and a slow frame between trigger and capture would
+## otherwise photograph a weapon that has stopped firing.
+func _capture_fire(wid: String, pawn: Pawn) -> void:
+	var vm: Viewmodel = pawn.viewmodel
+	if vm == null:
+		failures.append("%s: no viewmodel to flash" % wid)
+		return
+	# The flash lives 50 ms of game time and the frames around it (two full-frame image
+	# grabs in the lit check) can take longer than that, which hid the flash before the
+	# captured frame was drawn. Stopping the viewmodel's own tick holds the timer at full
+	# strength for the two frames the capture needs, then resumes it.
+	vm.set_process(false)
+	vm.trigger_fire()
+	await _frames(2)
+	# The flash is re-parented onto the gun's muzzle node, so it sits under Gun/Muzzle.
+	var flash := vm.find_child("Flash", true, false) as MeshInstance3D
+	check(flash != null and flash.visible, "%s: the muzzle flash shows on the firing frame" % wid)
+	var img := await _shot("w_%s_fire" % wid)
+	if flash != null and flash.visible:
+		var rect := _rect_of(pawn, [flash])
+		var screen := get_viewport().get_visible_rect().size
+		var share := rect.size.y / screen.y
+		print("FLASH %s %.0fx%.0f px (%.1f%% of frame height, target %.0f%%)" % [
+			wid, rect.size.x, rect.size.y, share * 100.0, FLASH_CAP * 100.0
+		])
+		# The flash is *fitted* to the frame, so the measured size belongs inside a tight band:
+		# every weapon within a point of the design value. A loose ceiling would have passed
+		# the old fixed-world-size quad, which measured 18% on the sidearm and over 25% on a
+		# rifle, and would pass a regression that doubles the flash again.
+		check(absf(share - FLASH_CAP) < FLASH_TOLERANCE,
+			"%s: the flash is fitted to %.0f%% of the frame (%.1f%%, allowed %.1f-%.1f%%)" % [
+				wid, FLASH_CAP * 100.0, share * 100.0,
+				(FLASH_CAP - FLASH_TOLERANCE) * 100.0, (FLASH_CAP + FLASH_TOLERANCE) * 100.0
+			])
+		check(not rect.has_point(screen * 0.5), "%s: the flash leaves the aim point clear" % wid)
+		# Geometry alone cannot tell a bright burst from a faded one: read the pixels.
+		if img != null:
+			var peak := _rect_peak_luminance(img, rect, screen)
+			print("FLASH_PEAK %s %.2f" % [wid, peak])
+			check(peak > 0.85, "%s: the flash still reads as a bright burst (peak luminance %.2f)" % [wid, peak])
+	vm.set_process(true)
+	await _frames(2)
+
+
+## Brightest pixel of the captured frame inside the flash's projected rect, in image
+## space. A fitted flash that has faded out still measures 6% by geometry, so the burst
+## itself is checked on the pixels rather than on the node.
+func _rect_peak_luminance(img: Image, rect: Rect2, screen: Vector2) -> float:
+	var k := Vector2(img.get_width(), img.get_height()) / screen
+	var r := Rect2(rect.position * k, rect.size * k)
+	var peak := 0.0
+	var x0 := int(clampf(r.position.x, 0.0, img.get_width() - 1.0))
+	var x1 := int(clampf(r.position.x + r.size.x, 0.0, img.get_width() - 1.0))
+	var y0 := int(clampf(r.position.y, 0.0, img.get_height() - 1.0))
+	var y1 := int(clampf(r.position.y + r.size.y, 0.0, img.get_height() - 1.0))
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			peak = maxf(peak, img.get_pixel(x, y).get_luminance())
+	return peak
 
 
 ## The frame must show the weapon it claims. The HUD can name the right gun while the
