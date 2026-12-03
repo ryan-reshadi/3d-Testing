@@ -9,6 +9,11 @@ const PICKUP_DAMAGE := 20.0
 
 var _is_server := false
 var _map: Foundry
+## Weapon index each pawn was spawned with, recorded on the server as the pawns appear.
+## The client starts asking for its swap as soon as it is live, so "started on the
+## primary" cannot be read back later: the request can land first and make the check
+## fail on timing rather than on behaviour.
+var _spawn_index: Dictionary = {}
 
 
 func _ready() -> void:
@@ -29,6 +34,7 @@ func _ready() -> void:
 	Game.attach_world(host, pawns, effects, _map)
 
 	if _is_server:
+		Events.pawn_spawned.connect(_on_pawn_spawned)
 		var err := Game.host_match(PORT)
 		if err != OK:
 			_fail("host failed: %s" % error_string(err))
@@ -97,6 +103,9 @@ func _reach_live(timeout: float) -> bool:
 
 
 # --- server side -------------------------------------------------------------
+
+func _on_pawn_spawned(p: Pawn) -> void:
+	_spawn_index[p.slot] = p.active_weapon_index
 
 func _server_pickup_flow() -> void:
 	_freeze_bots()
@@ -247,8 +256,9 @@ func _client_pickup_flow() -> void:
 ## A swap is only real if it crosses the wire: the server has to accept the owner's
 ## request, move its own copy of the pawn, and rebroadcast so every client agrees.
 func _server_weapon_flow(victim: Pawn) -> bool:
-	if victim.active_weapon_index != 0:
-		_fail("the remote pawn did not start on its primary (index=%d)" % victim.active_weapon_index)
+	var start_index: int = int(_spawn_index.get(victim.slot, 0))
+	if start_index != 0:
+		_fail("the remote pawn did not start on its primary (index=%d)" % start_index)
 		return false
 	if victim.weapons.size() < 2:
 		_fail("the remote pawn carries only %d weapon(s)" % victim.weapons.size())
