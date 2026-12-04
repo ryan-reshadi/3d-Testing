@@ -4,7 +4,7 @@ extends Node
 ## pause, results.
 
 var world: Node3D
-var map: Foundry
+var map: Arena
 var pawns_root: Node3D
 var effects_root: Node3D
 
@@ -40,10 +40,7 @@ func _build_world() -> void:
 	world.name = "World"
 	add_child(world)
 
-	map = Foundry.new()
-	map.name = "Foundry"
-	world.add_child(map)
-	map.build()
+	_build_map(Settings.map_id)
 
 	pawns_root = Node3D.new()
 	pawns_root.name = "Pawns"
@@ -59,6 +56,34 @@ func _build_world() -> void:
 	menu_cam.far = 300.0
 	world.add_child(menu_cam)
 	menu_cam.current = true
+
+
+## Builds (or rebuilds) the arena. Only legal while no round is live: the menu picker and a
+## host's saved id land here before the first deploy, and a joining client rebuilds during
+## LOADOUT when the host's match state names a different arena.
+func _build_map(id: String) -> void:
+	if map != null and is_instance_valid(map):
+		world.remove_child(map)
+		map.queue_free()
+	map = MapCatalog.create(id)
+	if map == null:
+		map = Foundry.new()
+		map.name = "Foundry"
+	world.add_child(map)
+	map.build()
+	Game.map_id = str(map.map_spec().get("id", id))
+	if pawns_root != null and effects_root != null:
+		Game.attach_world(world, pawns_root, effects_root, map)
+
+
+func _on_arena_changed(id: String) -> void:
+	if Game.phase != Game.Phase.MENU:
+		return
+	_build_map(id)
+
+
+func _on_map_requested(id: String) -> void:
+	_build_map(id)
 
 
 func _build_ui() -> void:
@@ -79,6 +104,8 @@ func _build_ui() -> void:
 	menu.name = "Menu"
 	ui_layer.add_child(menu)
 	menu.play_requested.connect(_on_play_requested)
+	menu.arena_changed.connect(_on_arena_changed)
+	Events.map_requested.connect(_on_map_requested)
 	Events.hud_toast.connect(func(t: String) -> void: menu.set_status(t))
 
 	overlays = load("res://ui/overlays.gd").new()
@@ -95,6 +122,7 @@ func _build_ui() -> void:
 
 func _on_play_requested(mode: String, address: String) -> void:
 	Audio.play_ui("ui_click")
+	Game.set_map_id(Settings.map_id)
 	match mode:
 		"offline":
 			Game.start_offline("Operator")

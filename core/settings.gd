@@ -10,6 +10,9 @@ var invert_y: bool = false
 var show_fps: bool = false
 var bot_difficulty: float = 0.55         ## 0 = rookie, 1 = ruthless
 var headbob_enabled: bool = true
+## The arena the menu is set to. Offline matches and hosted matches use it; clients take
+## the host's id from the match state.
+var map_id: String = "foundry"
 ## Harnesses (headless tests, offscreen frame capture) set this false so the OS
 ## cursor is never grabbed, while gameplay still sees a captured pointer.
 var allow_capture: bool = true
@@ -58,6 +61,7 @@ func save_settings() -> void:
 	cfg.set_value("video", "show_fps", show_fps)
 	cfg.set_value("game", "bot_difficulty", bot_difficulty)
 	cfg.set_value("game", "headbob", headbob_enabled)
+	cfg.set_value("game", "map_id", map_id)
 	cfg.save(PATH)
 
 
@@ -73,4 +77,7 @@ func load_settings() -> void:
 	show_fps = bool(cfg.get_value("video", "show_fps", show_fps))
 	bot_difficulty = float(cfg.get_value("game", "bot_difficulty", bot_difficulty))
 	headbob_enabled = bool(cfg.get_value("game", "headbob", headbob_enabled))
+	map_id = str(cfg.get_value("game", "map_id", map_id))
+	if MapCatalog.get_map(map_id).is_empty() or str(MapCatalog.get_map(map_id).get("status", "")) != "shipped":
+		map_id = MapCatalog.default_id()
 	apply_audio()

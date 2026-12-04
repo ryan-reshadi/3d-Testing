@@ -3,7 +3,12 @@ extends Control
 ## cursor should be visible outside matches.
 
 signal play_requested(mode: String, address: String)
+## The player cycled the arena picker. The main scene rebuilds the world behind the menu.
+signal arena_changed(map_id: String)
 
+var _arena_ids: Array = []
+var _arena_index: int = 0
+var _arena_label: Label
 var _join_field: LineEdit
 var _status: Label
 var _settings_center: CenterContainer
@@ -62,6 +67,25 @@ func _build() -> void:
 	col.add_child(tag)
 	col.add_child(UIStyle.make_wrapped_label("Best of seven. One life a round. No respawns.", 13, UIStyle.DIM))
 	col.add_child(UIStyle.separator())
+
+	# Arena picker: the id is persisted in Settings, and a hosted match broadcasts it to the
+	# clients through the match state so both peers play the same map.
+	var arena_row := HBoxContainer.new()
+	arena_row.add_theme_constant_override("separation", 8)
+	var prev := UIStyle.make_button("‹")
+	prev.custom_minimum_size = Vector2(44, 34)
+	prev.pressed.connect(func() -> void: _cycle_arena(-1))
+	arena_row.add_child(prev)
+	_arena_label = UIStyle.make_wrapped_label("", 12, UIStyle.ACCENT)
+	_arena_label.custom_minimum_size = Vector2(330, 0)
+	_arena_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	arena_row.add_child(_arena_label)
+	var next := UIStyle.make_button("›")
+	next.custom_minimum_size = Vector2(44, 34)
+	next.pressed.connect(func() -> void: _cycle_arena(1))
+	arena_row.add_child(next)
+	col.add_child(arena_row)
+	_refresh_arena()
 
 	var offline := UIStyle.make_button("OFFLINE  —  4v4 vs BOTS", true)
 	offline.pressed.connect(func() -> void: _emit("offline", ""))
@@ -184,6 +208,27 @@ func _toggle_settings() -> void:
 	if not _settings_center.visible:
 		Settings.save_settings()
 		Audio.play_ui("ui_click")
+
+
+func _refresh_arena() -> void:
+	_arena_ids = MapCatalog.ids()
+	if _arena_ids.is_empty():
+		_arena_ids = [MapCatalog.default_id()]
+	_arena_index = maxi(0, _arena_ids.find(Settings.map_id))
+	var entry := MapCatalog.get_map(str(_arena_ids[_arena_index]))
+	_arena_label.text = "ARENA  %s\n%s" % [str(entry.get("name", "Foundry")), str(entry.get("brief", ""))]
+
+
+func _cycle_arena(step: int) -> void:
+	_arena_ids = MapCatalog.ids()
+	if _arena_ids.is_empty():
+		return
+	_arena_index = posmod(_arena_index + step, _arena_ids.size())
+	Settings.map_id = str(_arena_ids[_arena_index])
+	Settings.save_settings()
+	_refresh_arena()
+	Audio.play_ui("ui_click")
+	arena_changed.emit(Settings.map_id)
 
 
 func _emit(mode: String, address: String) -> void:
