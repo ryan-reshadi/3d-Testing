@@ -132,7 +132,8 @@ func _round_one_probe() -> void:
 	stub.wish_fire_pressed = true
 	probe.intent = stub
 
-	check(probe.abilities.cooldowns == [0.0, 0.0], "abilities start the round with no cooldown (%s)" % str(probe.abilities.cooldowns))
+	# Three slots: the two class abilities and the med kit every loadout carries.
+	check(probe.abilities.cooldowns == [0.0, 0.0, 0.0], "abilities start the round with no cooldown (%s)" % str(probe.abilities.cooldowns))
 
 	# --- deploy freeze -------------------------------------------------------
 	var ammo0: int = probe.weapon.ammo
