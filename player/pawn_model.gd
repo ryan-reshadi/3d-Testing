@@ -8,12 +8,27 @@ var accent: Color = Color(0.2, 1.0, 1.0)
 var bulk: float = 1.0
 
 var _torso: MeshInstance3D
+var _chest: MeshInstance3D
 var _head: MeshInstance3D
 var _visor: MeshInstance3D
 var _visor_plate: MeshInstance3D
 var _pack: MeshInstance3D
 var _leg_l: Node3D
 var _leg_r: Node3D
+var _shin_l: Node3D
+var _shin_r: Node3D
+var _foot_l: Node3D
+var _foot_r: Node3D
+## Points on the torso, in torso space. A crouch folds that torso, so the plate on its
+## chest, the pack on its back, the pads on its shoulders and the head above it all ride
+## with the lean instead of being left where the standing body put them.
+var _torso_base := Vector3.ZERO
+var _chest_off := Vector3.ZERO
+var _pack_off := Vector3.ZERO
+var _head_off := Vector3.ZERO
+var _visor_off := Vector3.ZERO
+var _visor_plate_off := Vector3.ZERO
+var _pad_off := Vector3.ZERO
 ## Arm chain per side: upper arm, forearm and a hand, all posed in model space onto the
 ## weapon's two grips.
 var _upper_l: Node3D
@@ -44,6 +59,9 @@ var _tracked: bool = false
 var _glow_t: float = 0.0
 
 var _walk_cycle: float = 0.0
+## Lead of each thigh in the walk cycle, in radians, before the crouch fold is added.
+var _step_l: float = 0.0
+var _step_r: float = 0.0
 var _crouch: float = 0.0
 var _aim_pitch: float = 0.0
 var _dead: bool = false
@@ -51,7 +69,28 @@ var _dead_t: float = 0.0
 var display_name: String = ""
 var is_visible_enemy: bool = true
 
-const HIP := 0.95
+## Hip pivot: the top of the leg chain. Standing, the thigh, the shin and the boot sum to
+## exactly this, so the body stands on the floor; folding them is what lowers a crouch.
+const HIP := 0.9
+const THIGH_LEN := 0.44
+const SHIN_LEN := 0.375
+const HIP_X := 0.13
+const BOOT_H := 0.085
+## Where the ankle sits with both bones straight down. The boot's sole is the floor.
+const ANKLE_Y := HIP - THIGH_LEN - SHIN_LEN
+## Where the hips ride in a full crouch, and how far back: a squat, knees out in front and
+## the weight over the heels.
+const CROUCH_HIP := 0.62
+const CROUCH_HIP_Z := 0.05
+## Where the torso's centre rides in a full crouch, and how far it folds over the hips. One
+## target poses the whole folded body: the head, plate, pack and pads are rigid points on
+## this torso, so the crouch reads as a body that folded, not one that shrank where it stood.
+const CROUCH_TORSO := Vector3(0.0, 0.6, 0.02)
+const CROUCH_LEAN := -0.55
+## How far the weapon comes forward of the chest plate once the torso leans over it.
+const CROUCH_GUN_GAP := 0.05
+## The name tag hangs this far above the head, so it descends with the body.
+const TAG_ABOVE_HEAD := 0.49
 ## Arm reach. The chain starts at the shoulder pad's centre and has to cover both grips
 ## on the widest class (0.33 m pads, 0.28 m of weapon in front of the chest): 0.70 m puts
 ## the right hand on the weapon's origin (GunModel's origin is the grip) and lets the left
@@ -110,11 +149,13 @@ func build(class_def: ClassDef, p_team_color: Color, loadout: Loadout, p_name: S
 	# the class is still width-first (bulk) before colour.
 	_torso = Kit.make_rounded_box(Vector3(0.5 * bulk, 0.62, 0.28 * bulk), suit, 0.06 * bulk, 4)
 	_torso.position = Vector3(0, 1.22, 0)
+	_torso_base = _torso.position
 	add_child(_torso)
 
 	var chest := Kit.make_rounded_box(Vector3(0.34 * bulk, 0.2, 0.06), Kit.solid_material(team_color, 0.6), 0.022, 4)
 	chest.position = Vector3(0, 1.36, -0.16 * bulk)
 	add_child(chest)
+	_chest = chest
 
 	_head = Kit.make_rounded_box(Vector3(0.22, 0.24, 0.22), suit, 0.075, 5)
 	_head.position = Vector3(0, 1.66, 0)
@@ -154,8 +195,11 @@ func build(class_def: ClassDef, p_team_color: Color, loadout: Loadout, p_name: S
 	_hand_r = Kit.make_rounded_box(Vector3(0.085, 0.1, 0.085), hand_mat, 0.024, 3)
 	add_child(_hand_r)
 
-	_leg_l = _limb_capsule(0.075, 0.55, suit, Vector3(-0.13, 0.9, 0))
-	_leg_r = _limb_capsule(0.075, 0.55, suit, Vector3(0.13, 0.9, 0))
+	# The legs are chains too: hip, knee, ankle and a boot, so a crouch folds them under a
+	# planted foot instead of scissoring two rigid capsules out from under the body.
+	var boot_mat := Kit.solid_material(team_color.darkened(0.62))
+	_leg_l = _leg_chain(-HIP_X, suit, boot_mat)
+	_leg_r = _leg_chain(HIP_X, suit, boot_mat)
 
 	# Same builder the first-person viewmodel uses, so a bot's silhouette matches the
 	# weapon it actually shoots: a Sentinel carries a long scoped rifle, a Vanguard an LMG.
@@ -181,6 +225,13 @@ func build(class_def: ClassDef, p_team_color: Color, loadout: Loadout, p_name: S
 	_tag.position = Vector3(0, 2.15, 0)
 	add_child(_tag)
 	_tag.visible = false
+	# Taken after everything is placed, so a fold of the torso carries each of them with it.
+	_chest_off = _chest.position - _torso.position
+	_pack_off = _pack.position - _torso.position
+	_head_off = _head.position - _torso.position
+	_visor_off = _visor.position - _head.position
+	_visor_plate_off = _visor_plate.position - _head.position
+	_pad_off = _shoulder_r.position - _torso.position
 	_build_health_bar()
 
 
@@ -207,6 +258,33 @@ func _limb_capsule(radius: float, length: float, mat: Material, pivot: Vector3) 
 	mesh.position = Vector3(0, -length * 0.5, 0)
 	root.add_child(mesh)
 	return root
+
+
+## A leg from the hip down: the thigh hangs off the hip pivot, the shin off the knee and the
+## boot off the ankle, so the chain can fold twice and still keep the sole on the floor.
+func _leg_chain(x: float, suit: Material, boot_mat: Material) -> Node3D:
+	var thigh := _limb_capsule(0.088, THIGH_LEN, suit, Vector3(x, HIP, 0))
+	var shin := Node3D.new()
+	shin.position = Vector3(0, -THIGH_LEN, 0)
+	thigh.add_child(shin)
+	var shin_mesh := Kit.make_capsule(0.072, SHIN_LEN, suit, 10)
+	shin_mesh.position = Vector3(0, -SHIN_LEN * 0.5, 0)
+	shin.add_child(shin_mesh)
+	var foot := Node3D.new()
+	foot.position = Vector3(0, -SHIN_LEN, 0)
+	shin.add_child(foot)
+	# The boot hangs off the ankle with its toe forward, so the sole is what touches the ground.
+	var boot := Kit.make_rounded_box(Vector3(0.19, BOOT_H, 0.28), boot_mat, 0.04, 4)
+	boot.position = Vector3(0, -BOOT_H * 0.5, -0.05)
+	foot.add_child(boot)
+	# The rest of the chain is kept here: the hip node is the only handle the pose needs.
+	if x < 0.0:
+		_shin_l = shin
+		_foot_l = foot
+	else:
+		_shin_r = shin
+		_foot_r = foot
+	return thigh
 
 
 ## One arm segment: a capsule centred on its own node, so a segment is placed by its two
@@ -427,6 +505,62 @@ func set_crouch(frac: float) -> void:
 	_crouch = clampf(frac, 0.0, 1.0)
 
 
+## The stance above the hips. Standing, this is the model as built; crouched, the torso folds
+## over the hips and every part above the waist is a rigid point on that torso, so the chest
+## plate, pack, pads and visor travel with the lean. The head alone stays upright, so a
+## crouched pawn still looks where it aims.
+func _pose_stance() -> void:
+	var lean := CROUCH_LEAN * _crouch
+	var torso := _torso_base.lerp(CROUCH_TORSO, _crouch)
+	_torso.position = torso
+	_torso.rotation.x = lean
+	_chest.position = torso + _chest_off.rotated(Vector3.RIGHT, lean)
+	_chest.rotation.x = lean
+	_pack.position = torso + _pack_off.rotated(Vector3.RIGHT, lean)
+	_pack.rotation.x = lean
+	_head.position = torso + _head_off.rotated(Vector3.RIGHT, lean)
+	_visor.position = _head.position + _visor_off
+	_visor_plate.position = _head.position + _visor_plate_off
+	_shoulder_l.position = torso + Vector3(-_pad_off.x, _pad_off.y, _pad_off.z).rotated(Vector3.RIGHT, lean)
+	_shoulder_r.position = torso + _pad_off.rotated(Vector3.RIGHT, lean)
+	# The weapon rides at chest height, clear of the chest plate as that leans forward.
+	if _gun != null:
+		_gun.position = Vector3(GUN_HOLD.x, torso.y + GUN_HOLD.y - _torso_base.y, GUN_HOLD.z - CROUCH_GUN_GAP * _crouch)
+	_tag.position.y = _head.position.y + TAG_ABOVE_HEAD
+
+
+## Both legs, solved from the hip to an ankle planted on the floor, with the walk stride
+## riding on top of the fold: a deeper crouch shortens the leg instead of pushing the boot
+## through the floor, and the boot is levelled once the leg folds so the sole stays flat.
+func _pose_legs(hip: float, hip_z: float) -> void:
+	var fold := leg_fold(hip, hip_z)
+	for side in 2:
+		var leg: Node3D = _leg_l if side == 0 else _leg_r
+		var shin: Node3D = _shin_l if side == 0 else _shin_r
+		var foot: Node3D = _foot_l if side == 0 else _foot_r
+		var step: float = _step_l if side == 0 else _step_r
+		leg.position = Vector3(-HIP_X if side == 0 else HIP_X, hip, hip_z)
+		# The solve is for a body standing still; a stride leads the thigh further, damped
+		# once the leg is folded so a crouch-walk is a shuffle instead of a march.
+		leg.rotation.x = lerpf(step, fold.x + step * 0.35, _crouch)
+		shin.rotation.x = -fold.y * _crouch
+		# Standing, the boot swings with the shin; folded, it is levelled onto the floor.
+		foot.rotation.x = -(leg.rotation.x + shin.rotation.x) * _crouch
+
+
+## Two-bone fold from a hip at `hip` height, riding `hip_z` metres back, to an ankle at
+## ANKLE_Y under the body. Returns the thigh's angle from straight down and the knee's bend,
+## both positive the way the model turns, so the knee leads forward.
+static func leg_fold(hip: float, hip_z: float) -> Vector2:
+	var dy := maxf(0.001, hip - ANKLE_Y)
+	var dz := -hip_z
+	var d := clampf(sqrt(dy * dy + dz * dz), absf(THIGH_LEN - SHIN_LEN) + 0.001, THIGH_LEN + SHIN_LEN - 0.001)
+	var hip_off := acos(clampf((THIGH_LEN * THIGH_LEN + d * d - SHIN_LEN * SHIN_LEN) / (2.0 * THIGH_LEN * d), -1.0, 1.0))
+	var knee := PI - acos(clampf((THIGH_LEN * THIGH_LEN + SHIN_LEN * SHIN_LEN - d * d) / (2.0 * THIGH_LEN * SHIN_LEN), -1.0, 1.0))
+	# The line from the hip to the ankle, then the knee swings forward off it.
+	return Vector2(atan2(-dz, dy) + hip_off, knee)
+
+
 func set_dead() -> void:
 	if _dead:
 		return
@@ -464,12 +598,13 @@ func _process(delta: float) -> void:
 
 	_walk_cycle += delta * clampf(speed, 0.0, 12.0) * 1.5
 	var swing := sin(_walk_cycle) * clampf(speed / 7.0, 0.0, 1.0) * 0.7
+	# A stride is a lead on each thigh: the legs themselves are solved as one chain below.
 	if on_floor and speed > 0.4:
-		_leg_l.rotation.x = swing
-		_leg_r.rotation.x = -swing
+		_step_l = swing
+		_step_r = -swing
 	else:
-		_leg_l.rotation.x = lerpf(_leg_l.rotation.x, 0.0, delta * 8.0)
-		_leg_r.rotation.x = lerpf(_leg_r.rotation.x, 0.0, delta * 8.0)
+		_step_l = lerpf(_step_l, 0.0, delta * 8.0)
+		_step_r = lerpf(_step_r, 0.0, delta * 8.0)
 
 	# The walk cycle does not swing the arms: both hands are on the weapon, so the hold
 	# moves with the gun. Swinging a sleeve on its own is what walked the hand off it.
@@ -478,21 +613,12 @@ func _process(delta: float) -> void:
 	if _gun != null:
 		_gun.rotation.x = _aim_pitch * 0.85
 
-	# Crouch: lower the whole silhouette and fold the legs.
-	var target_hip := lerpf(HIP, 0.62, _crouch)
-	position.y = lerpf(position.y, target_hip - HIP, delta * 10.0)
-	_torso.position.y = lerpf(1.22, 0.9, _crouch)
-	_head.position.y = lerpf(1.66, 1.32, _crouch)
-	_visor.position.y = lerpf(1.67, 1.33, _crouch)
-	_visor_plate.position.y = lerpf(1.67, 1.33, _crouch)
-	_pack.position.y = lerpf(1.28, 0.96, _crouch)
-	_gun.position.y = lerpf(GUN_HOLD.y, 0.95, _crouch)
-	# Pads ride down with the torso. They used to stay at standing height, which left a
-	# crouched pawn holding its weapon from shoulders that were still up there.
-	_shoulder_l.position.y = lerpf(SHOULDER_Y + PAD_DROP, 1.10, _crouch)
-	_shoulder_r.position.y = lerpf(SHOULDER_Y + PAD_DROP, 1.10, _crouch)
-	_leg_l.rotation.x += _crouch * 0.9
-	_leg_r.rotation.x -= _crouch * 0.9
+	# Stance: a crouch is a fold, not a body that shrank where it stood. The hips drop into
+	# a squat, the legs fold onto boots that stay planted, and the torso leans over them.
+	var hip := lerpf(HIP, CROUCH_HIP, _crouch)
+	var hip_z := lerpf(0.0, CROUCH_HIP_Z, _crouch)
+	_pose_stance()
+	_pose_legs(hip, hip_z)
 	_pose_arms()
 	_update_tag()
 	_update_reveal_glow(delta)

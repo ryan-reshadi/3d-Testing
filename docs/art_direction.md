@@ -35,6 +35,9 @@ visor and the weapon's magazine/trim. Players identify class by silhouette width
 - Limbs are chains, not floating capsules: a sleeve starts inside its shoulder pad and its
   hand is posed onto a grip, so an arm cannot come away from the body as the weapon pitches
   or the pawn crouches. Pads and arms ride down with the torso when a pawn crouches.
+- A crouch is a fold, not a shrunken body: the hips drop, the legs bend at the knee with the
+  boots planted on the floor, and the torso leans over them carrying the chest plate, pack,
+  pads and visor with it.
 - Weapons are 5–8 primitives: receiver, rail, barrel, shroud, grip, mag, stock, optic. The
   magazine size and optic tube scale with the real stats, so a drum mag looks like one.
 - The magazine clears the pistol grip and the foregrip by a finger's width. Offsets are
