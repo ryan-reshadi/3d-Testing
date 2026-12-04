@@ -34,6 +34,10 @@ const SLOT_FALLBACK := {
 	"barrel": "the standard barrel.",
 }
 
+## Smallest change worth printing. A float that differs in its last bit is not a balance
+## change, and "2.20 -> 2.20s" would read as one.
+const DELTA_EPS := 0.005
+
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -497,6 +501,33 @@ func _update_ultimate_desc() -> void:
 	_ultimate_desc.text = "%s\n%.0fs alone · +%d%% per 100 damage" % [u.description, u.charge_time, per_100]
 
 
+## The same weapon and passive with nothing mounted: the diff is exactly the set the
+## player chose, so a number can only move because of the option that moves it.
+func _baseline(def: WeaponDef) -> ComputedStats:
+	if def == null:
+		return null
+	return ComputedStats.build(def, [], loadout.passive if loadout != null else "")
+
+
+## One stat: base -> current when the option moved it, today's single value when not.
+## Only a changed number carries an arrow, so an unmounted weapon reads as it always did.
+func _cell(label: String, before: float, now: float, fmt: String, unit: String = "") -> String:
+	if absf(now - before) < DELTA_EPS:
+		return "%s %s%s" % [label, fmt % now, unit]
+	return "%s %s→%s%s" % [label, fmt % before, fmt % now, unit]
+
+
+## Range falloff is two numbers on one line: each half moves on its own.
+func _falloff(before: ComputedStats, now: ComputedStats) -> String:
+	var start := "%dm" % int(now.falloff_start)
+	if absf(now.falloff_start - before.falloff_start) >= 0.5:
+		start = "%d→%dm" % [int(before.falloff_start), int(now.falloff_start)]
+	var end := "%dm" % int(now.falloff_end)
+	if absf(now.falloff_end - before.falloff_end) >= 0.5:
+		end = "%d→%dm" % [int(before.falloff_end), int(now.falloff_end)]
+	return "FALLOFF %s, %s" % [start, end]
+
+
 func _update_stats() -> void:
 	if loadout == null:
 		return
@@ -504,31 +535,42 @@ func _update_stats() -> void:
 	if stats == null:
 		_stats_label.text = "No weapon equipped."
 		return
-	if stats.is_healing():
-		var mate := "PRIMARY %s · %d   |   SECONDARY %s · %d" % [
-			loadout.computed(false).display_name.to_upper(), loadout.computed(false).mag_size,
-			loadout.computed(true).display_name.to_upper(), loadout.computed(true).mag_size,
+	var before := _baseline(Db.weapons.get(stats.weapon_id, null))
+	if before == null:
+		before = stats
+	var primary := loadout.computed(false)
+	var secondary := loadout.computed(true)
+	var mate := ""
+	if primary != null and secondary != null:
+		mate = "PRIMARY %s · %d   |   SECONDARY %s · %d" % [
+			primary.display_name.to_upper(), primary.mag_size,
+			secondary.display_name.to_upper(), secondary.mag_size,
 		]
-		_stats_label.text = "HEAL %d per hit   ·   RPM %d   ·   MAG %d   ·   RELOAD %.2fs\nADS %.2fs   ·   FALLOFF %dm–%dm   ·   MOVE x%.2f\n%s\nSUPPORT FIRE — teammates are mended, enemies take no damage." % [
-			int(stats.heal), int(stats.rpm), stats.mag_size, stats.reload_time,
-			stats.ads_time, int(stats.falloff_start), int(stats.falloff_end), stats.move_mult,
+	if stats.is_healing():
+		_stats_label.text = "%s   ·   %s   ·   %s\n%s   ·   %s\n%s   ·   %s\n%s\nSUPPORT FIRE — teammates are mended, enemies take no damage." % [
+			_cell("HEAL", before.heal, stats.heal, "%d", " per hit"),
+			_cell("RPM", before.rpm, stats.rpm, "%d"),
+			_cell("MAG", float(before.mag_size), float(stats.mag_size), "%d"),
+			_cell("RELOAD", before.reload_time, stats.reload_time, "%.2f", "s"),
+			_cell("ADS", before.ads_time, stats.ads_time, "%.2f", "s"),
+			_falloff(before, stats),
+			_cell("MOVE", before.move_mult, stats.move_mult, "x%.2f"),
 			mate,
 		]
 		return
 	var ttk := stats.time_to_kill(100.0, 30.0)
-	var primary := loadout.computed(false)
-	var secondary := loadout.computed(true)
-	var both := ""
-	if primary != null and secondary != null:
-		both = "PRIMARY %s · %d   |   SECONDARY %s · %d" % [
-			primary.display_name.to_upper(), primary.mag_size,
-			secondary.display_name.to_upper(), secondary.mag_size,
-		]
-	_stats_label.text = "DAMAGE %d   ·   RPM %d   ·   MAG %d   ·   RELOAD %.2fs\nADS %.2fs   ·   ZOOM %.1fx   ·   TTK %.2fs @30m (body)\nHEADSHOT x%.1f   ·   FALLOFF %dm–%dm   ·   MOVE x%.2f\n%s" % [
-		int(stats.damage), int(stats.rpm), stats.mag_size, stats.reload_time,
-		stats.ads_time, stats.zoom, ttk, stats.headshot_mult,
-		int(stats.falloff_start), int(stats.falloff_end), stats.move_mult,
-		both,
+	_stats_label.text = "%s   ·   %s   ·   %s\n%s   ·   %s   ·   %s\n%s   ·   %s   ·   %s\n%s\n%s" % [
+		_cell("DAMAGE", before.damage, stats.damage, "%d"),
+		_cell("RPM", before.rpm, stats.rpm, "%d"),
+		_cell("MAG", float(before.mag_size), float(stats.mag_size), "%d"),
+		_cell("RELOAD", before.reload_time, stats.reload_time, "%.2f", "s"),
+		_cell("ADS", before.ads_time, stats.ads_time, "%.2f", "s"),
+		_cell("ZOOM", before.zoom, stats.zoom, "%.1f", "x"),
+		_cell("TTK", before.time_to_kill(100.0, 30.0), ttk, "%.2f", "s @30m (body)"),
+		_cell("HEADSHOT", before.headshot_mult, stats.headshot_mult, "x%.1f"),
+		_cell("MOVE", before.move_mult, stats.move_mult, "x%.2f"),
+		_falloff(before, stats),
+		mate,
 	]
 
 

@@ -227,6 +227,7 @@ func _verify_loadout(panel: Control) -> void:
 	# The line under the five rows: a hovered row shows its own slot, and a pick shows
 	# the option's own description while clearing brings the fallback back.
 	_verify_attachment_desc(panel, lo, attach)
+	_verify_stats_delta(panel, lo)
 
 
 ## Every description in data has to be reachable in the one line under the rows: the
@@ -269,6 +270,49 @@ func _verify_attachment_desc(panel: Control, lo: Loadout, attach: Dictionary) ->
 	opt.item_selected.emit(0)
 	_check_result(line.text.begins_with(none),
 		"loadout: clearing the %s row returns the fallback (got '%s')" % [slot, line.text])
+
+
+## A pick has to show what it did to the numbers: the readout compares the weapon with
+## nothing mounted to the same weapon with the option, and clearing drops the diff again.
+func _verify_stats_delta(panel: Control, lo: Loadout) -> void:
+	var label: Label = panel.get("_stats_label")
+	var row_opt: OptionButton = panel.get("_attach_options").get("mag") as OptionButton
+	_check_result(label != null, "loadout: the stats readout exists")
+	_check_result(row_opt != null and row_opt.item_count > 1, "loadout: the mag row offers an option")
+	if label == null or row_opt == null or row_opt.item_count <= 1:
+		return
+	var primary_tab: Button = panel.get("_primary_tab")
+	primary_tab.pressed.emit()
+	var def: WeaponDef = Db.weapons.get(lo.weapon_id, null)
+	var ids: Array = Db.attachments_for(lo.weapon_id, "mag")
+	var pick: AttachmentDef = ids[0]
+	var before := ComputedStats.build(def, [], lo.passive)
+	var after := ComputedStats.build(def, [pick], lo.passive)
+	# The pick under test must move the number the line is read for.
+	_check_result(before.mag_size != after.mag_size,
+		"loadout: '%s' changes the magazine (%d -> %d)" % [pick.display_name, before.mag_size, after.mag_size])
+	var item := 1
+	for i in ids.size():
+		if (ids[i] as AttachmentDef).id == pick.id:
+			item = i + 1
+	row_opt.select(item)
+	row_opt.item_selected.emit(item)
+	var want := "MAG %d→%d" % [before.mag_size, after.mag_size]
+	_check_result(label.text.contains(want), "loadout: the readout shows '%s' (got '%s')" % [want, _stat_line(label.text, "MAG")])
+	_check_result(not label.text.contains("DAMAGE %d→" % int(before.damage)),
+		"loadout: an unmoved stat keeps a single value (got '%s')" % _stat_line(label.text, "DAMAGE"))
+	row_opt.select(0)
+	row_opt.item_selected.emit(0)
+	_check_result(label.text.contains("MAG %d" % before.mag_size) and not label.text.contains("MAG %d→" % before.mag_size),
+		"loadout: clearing the pick drops the delta (got '%s')" % _stat_line(label.text, "MAG"))
+
+
+## The "MAG 30→45" piece of a readout line, for a failure that names the number.
+func _stat_line(text: String, key: String) -> String:
+	for part in text.split("·"):
+		if part.strip_edges().begins_with(key):
+			return part.strip_edges()
+	return text
 
 
 ## Every attachment row must list exactly this weapon's options and select the
