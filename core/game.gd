@@ -839,6 +839,10 @@ func request_shot(shooter: Pawn, origin: Vector3, dir: Vector3, blight: bool = f
 
 
 func resolve_remote_shot(slot: int, origin: Vector3, dir: Vector3, sender_peer: int, blight: bool = false) -> void:
+	# Deploy freeze and the round's aftermath are not live: a shot sent then changes
+	# nothing. Only the client blocks it, so the check has to be here as well.
+	if phase != Phase.LIVE:
+		return
 	var p := pawn_by_slot(slot)
 	if p == null or not p.is_alive:
 		return
@@ -929,6 +933,8 @@ func request_damage(attacker: Pawn, target: Pawn, amount: float, headshot: bool)
 
 
 func resolve_remote_direct(attacker_slot: int, target_slot: int, amount: float, headshot: bool, sender_peer: int) -> void:
+	if phase != Phase.LIVE:
+		return
 	var a := pawn_by_slot(attacker_slot)
 	var t := pawn_by_slot(target_slot)
 	if a == null or t == null:
@@ -950,6 +956,8 @@ func request_aoe(attacker: Pawn, center: Vector3, radius: float, damage: float) 
 
 
 func resolve_remote_aoe(slot: int, center: Vector3, radius: float, damage: float, sender_peer: int) -> void:
+	if phase != Phase.LIVE:
+		return
 	var a := pawn_by_slot(slot)
 	if a == null:
 		return
@@ -1073,6 +1081,8 @@ func apply_remote_kill(victim_slot: int, killer_slot: int, cause: String) -> voi
 
 
 func resolve_remote_mark(slot: int, target_slot: int, duration: float, sender_peer: int) -> void:
+	if phase != Phase.LIVE:
+		return
 	var a := pawn_by_slot(slot)
 	var t := pawn_by_slot(target_slot)
 	if a == null or t == null:
@@ -1237,6 +1247,8 @@ func resolve_ability(attacker: Pawn, index: int, origin: Vector3, dir: Vector3, 
 func resolve_remote_ability(sender_peer: int, slot: int, index: int, origin: Vector3, dir: Vector3, dest: Vector3) -> void:
 	if not multiplayer.is_server():
 		return
+	if phase != Phase.LIVE:
+		return
 	var p := pawn_by_slot(slot)
 	if p == null or not p.is_alive:
 		return
@@ -1306,6 +1318,8 @@ func request_heal(healer: Pawn, target: Pawn, amount: float) -> void:
 
 func resolve_remote_heal_direct(healer_slot: int, target_slot: int, amount: float, sender_peer: int) -> void:
 	if not multiplayer.is_server():
+		return
+	if phase != Phase.LIVE:
 		return
 	var h := pawn_by_slot(healer_slot)
 	var t := pawn_by_slot(target_slot)
