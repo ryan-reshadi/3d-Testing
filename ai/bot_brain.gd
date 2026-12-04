@@ -840,9 +840,8 @@ func _aim(out: IntentSource, delta: float) -> void:
 		point = patient.get_chest_position()
 		speed = 9.0
 	elif target != null and target.is_alive and _tick - last_seen_time < 4.0:
-		point = target.get_chest_position()
-		if _should_headshot():
-			point = target.get_head_position()
+		# The same point the fire gate measures against, or the two disagree at arm's length.
+		point = _aim_point(target)
 		speed = lerpf(SLEW_LOW, SLEW_HIGH, skill)
 		# Error shrinks the longer the bot holds the angle.
 		var settle := clampf((_tick - last_seen_time) / 1.2, 0.0, 1.0)
@@ -885,6 +884,17 @@ func _should_headshot() -> bool:
 	return dist < 22.0 and skill > 0.45
 
 
+## The point the weapon is actually levelled at: the head when this bot is going for one,
+## the chest otherwise. `_aim` and the fire gate both have to use it. The gate used to
+## measure the chest while `_aim` put the reticle on the head, and at arm's length the two
+## are 15-28 degrees apart — far outside the 3-10 degree firing tolerance — so two bots that
+## had closed on each other held fire permanently and circled instead of shooting.
+func _aim_point(enemy: Pawn) -> Vector3:
+	if enemy == null:
+		return Vector3.ZERO
+	return enemy.get_head_position() if _should_headshot() else enemy.get_chest_position()
+
+
 func _trigger(out: IntentSource, delta: float) -> void:
 	out.wish_ads = state == State.ENGAGE or state == State.HOLD or _should_scope()
 	out.wish_fire = false
@@ -923,7 +933,7 @@ func _trigger(out: IntentSource, delta: float) -> void:
 		return
 
 	var forward := -pawn.global_transform.basis.z
-	var need := (target.get_chest_position() - pawn.get_eye_position()).normalized()
+	var need := (_aim_point(target) - pawn.get_eye_position()).normalized()
 	var angle := rad_to_deg(forward.angle_to(need))
 	var tolerance := lerpf(9.0, 3.0, skill) + (4.0 if state == State.PUSH else 0.0)
 	if angle > tolerance:
