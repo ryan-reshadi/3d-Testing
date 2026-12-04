@@ -120,9 +120,13 @@ Lane waypoints handed to the AI director: `(−20, 0, 0)`, `(0, 2.4, 0)`, `(20, 
   room; the corridor connects the two landings, which gives an SMG or shotgun a crossing the
   long lanes and the bridge cannot watch.
 - Both flights are walked, not jumped: `Pawn.STEP_HEIGHT` (0.75 m, the same height the nav
-  bake lets a bot climb) carries a body up each riser while it holds forward.
-  `tests/run_tests.gd` (`_test_stairs`) walks both flights, checks that a 1.2 m cover panel
-  still stops the body, and that the step height matches the baked `agent_max_climb`.
+  bake lets a bot climb) carries a body up each riser while it holds forward. The step is
+  triggered by the riser the body actually ran into (`Pawn._riser_under`), not by how much
+  of the frame's run the solver cut: the old rule only fired square on, so an oblique
+  approach slid along the face without climbing at all.
+  `tests/run_tests.gd` (`_test_stairs`) walks both flights square on and steered 20° and
+  30° off the riser, checks that a 1.2 m cover panel still stops the body, and that the step
+  height matches the baked `agent_max_climb`.
 - The staircase treads are solid blocks from the floor to their top, not slabs hanging over
   it. With 0.6 m slabs the upper treads left a crouch-height crawlspace underneath, and that
   was the one spot in the arena where a sliding body could share space with level geometry.

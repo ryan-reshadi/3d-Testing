@@ -497,9 +497,9 @@ func _test_underpass() -> void:
 
 ## A riser is a wall to CharacterBody3D, so the pawn used to stop dead at the first tread and
 ## every step had to be jumped. Both flights have to carry a body that only holds forward:
-## the bridge stairs (0.6 m rises) and the stairwell (0.5 m), and waist-high cover must keep
-## stopping it so the step rule is a stair rule and not a ramp. The view is checked too: the
-## body snaps up a tread, the camera has to arrive behind it.
+## the bridge stairs (0.6 m rises) and the stairwell (0.5 m), square on and steered at an
+## angle, and waist-high cover must keep stopping it so the step rule is a stair rule and not
+## a ramp. The view is checked too: the body snaps up a tread, the camera arrives behind it.
 func _test_stairs() -> void:
 	print("[stairs]")
 	var host := Node3D.new()
@@ -550,8 +550,34 @@ func _test_stairs() -> void:
 	well.queue_free()
 	await get_tree().physics_frame
 
+	# Steering at a flight is the normal case, not the exception: a body that only climbed
+	# square to the riser slid along the face and never got up at all.
+	var angled := _make_pawn("ranger")
+	angled.global_position = Vector3(0, 0.1, 12.5)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	angled.intent.move_dir = Vector2(0.36, -1).normalized()
+	for i in 105:
+		await get_tree().physics_frame
+	if angled.global_position.y < Foundry.BRIDGE_Y - 0.15:
+		walked.append("bridge at 20 degrees: ended %s" % str(angled.global_position.snapped(Vector3(0.01, 0.01, 0.01))))
+	angled.queue_free()
+	await get_tree().physics_frame
+
+	var skewed := _make_pawn("ranger")
+	skewed.global_position = Vector3(4.0, Foundry.UNDER_Y + 0.1, 0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	skewed.intent.move_dir = Vector2(1, 0.58).normalized()
+	for i in 120:
+		await get_tree().physics_frame
+	if skewed.global_position.y < -0.3:
+		walked.append("stairwell at 30 degrees: ended %s" % str(skewed.global_position.snapped(Vector3(0.01, 0.01, 0.01))))
+	skewed.queue_free()
+	await get_tree().physics_frame
+
 	check(walked.is_empty(), "the stairs are walked up, not jumped (%d: %s)"
-		% [walked.size(), str(walked.slice(0, 2))])
+		% [walked.size(), str(walked.slice(0, 3))])
 
 	var cover := _make_pawn("ranger")
 	cover.global_position = Vector3(9, 0.1, 9)

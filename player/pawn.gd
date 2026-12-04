@@ -25,6 +25,13 @@ const STEP_HEIGHT := 0.75
 ## How fast the eye catches up with the body after a step, in 1/s. The collider snaps to
 ## the tread; the view does not, or every riser would read as a 0.6 m stutter.
 const STEP_SMOOTH := 14.0
+## How far past a riser's face the body lands when it steps up: enough of the foot over the
+## tread that it does not work its way back off the edge, and inside the 0.75 m stairwell
+## treads so the body clears the next riser.
+const STEP_LAND := 0.15
+## The shallowest angle at which a wall still counts as a riser to walk up. Facing it at less
+## than this is sliding alongside it, not climbing it.
+const STEP_FACING := 0.35
 const ACCEL_GROUND := 58.0
 const ACCEL_AIR := 14.0
 const STAND_HEIGHT := 1.8
@@ -350,13 +357,12 @@ func _apply_movement(delta: float) -> void:
 		velocity.y -= GRAVITY * delta
 		_fall_speed = maxf(_fall_speed, -velocity.y)
 
-	# The run the body asked for, read before the slide: a step is only worth trying when
-	# the solver cut that run short.
+	# The run the body asked for, read before the slide: it is the direction a riser has to
+	# stand across to be a step rather than a wall to slide along.
 	var asked := Vector3(velocity.x, 0.0, velocity.z) * delta
-	var before := global_position
 	move_and_slide()
 	if is_on_floor():
-		_step_up(before, asked)
+		_step_up(asked)
 
 	if is_on_floor() and not _was_on_floor:
 		if _fall_speed > 5.0 and camera != null:
@@ -376,28 +382,37 @@ func _apply_movement(delta: float) -> void:
 
 
 ## Walks up a riser instead of stopping dead against it, which is what lets a body climb a
-## flight of stairs without jumping. The run is only worth re-trying when the solver cut it
-## short; the body then rises clear of the riser, steps forward far enough that its centre
-## is over the tread (a per-frame run of a few centimetres would put it straight back down
-## where it came from), and settles onto the surface found under that spot. The stride has
-## to be clear at step height, which is what keeps a chest-high wall a wall.
-func _step_up(before: Vector3, asked: Vector3) -> void:
+## flight of stairs without jumping. The trigger is the riser itself: a body walking at an
+## angle only loses the part of its run that goes into the wall, so no measure of "did the
+## solver cut this frame short" fires, and steering at the stairs (or along a stairwell,
+## where the flight itself runs across the view) left the body sliding along the face and
+## never climbing at all. What is measured instead is the wall the body ran into: if it
+## stands across the run, the body rises clear of it, lands just past the face, and settles
+## onto the surface found there.
+##
+## The landing is taken from the contact point, not from the frame's motion, so it is the
+## same small step onto the tread however obliquely the riser was met. The lift and the
+## stride both have to be clear, which is what keeps a chest-high wall a wall.
+func _step_up(asked: Vector3) -> void:
 	var flat := Vector3(asked.x, 0.0, asked.z)
-	var run := flat.length()
-	if run < 0.0005:
+	if flat.length() < 0.0005:
 		return
-	var moved := global_position - before
-	var progress := Vector2(moved.x, moved.z).dot(Vector2(flat.x, flat.z) / run)
-	if progress > run * 0.5:
+	var riser := _riser_under(flat.normalized())
+	if riser.is_empty():
 		return
+	var out: Vector3 = riser["normal"]
+	var contact: Vector3 = riser["position"]
 	var start := global_transform
 	# No room overhead means there is no step to take, only a ceiling to walk under.
 	if test_move(start, Vector3.UP * STEP_HEIGHT):
 		return
+	var into := Vector3(-out.x, 0.0, -out.z).normalized()
+	# The contact sits on the capsule's skin, so this is how far the face still is; the floor
+	# of a radius keeps the landing on the tread even when the contact is reported short.
+	var gap := maxf(0.0, Vector2(global_position.x - contact.x, global_position.z - contact.z).dot(Vector2(out.x, out.z)))
+	var stride := into * (maxf(gap, CAPSULE_RADIUS) + STEP_LAND)
 	var lifted := Transform3D(start.basis, start.origin + Vector3.UP * STEP_HEIGHT)
-	# Half a body length past the riser: the arena's treads are 0.75-1.0 m deep, so this
-	# cannot stride over one and land on the step behind it.
-	var stride := flat / run * maxf(run, 0.5)
+	# Clear at step height, or the body is being asked to step into something taller.
 	if test_move(lifted, stride):
 		return
 	var spot := lifted.origin + stride
@@ -414,6 +429,29 @@ func _step_up(before: Vector3, asked: Vector3) -> void:
 	velocity.y = 0.0
 	# The body takes the whole step at once; the eye is left behind for the camera to follow.
 	_step_view = clampf(_step_view + rise, 0.0, STEP_HEIGHT)
+
+
+## The wall this frame's run ran into, or empty when the body is not pressed against one
+## that stands across it. Sliding along a face gives a normal almost square to the run, which
+## is the difference between walking up a stair and brushing past a wall.
+func _riser_under(dir: Vector3) -> Dictionary:
+	var best := {}
+	var best_facing := STEP_FACING
+	for i in get_slide_collision_count():
+		var col := get_slide_collision(i)
+		var normal := col.get_normal()
+		# A floor or a ceiling is not a riser, whatever the body is doing on it.
+		if normal.y > 0.3 or normal.y < -0.9:
+			continue
+		var flat := Vector3(normal.x, 0.0, normal.z)
+		if flat.length() < 0.001:
+			continue
+		flat = flat.normalized()
+		var facing := -flat.dot(dir)
+		if facing > best_facing:
+			best_facing = facing
+			best = {"normal": flat, "position": col.get_position()}
+	return best
 
 
 func _start_slide() -> void:
