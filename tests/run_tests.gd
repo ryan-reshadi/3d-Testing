@@ -83,6 +83,7 @@ func _ready() -> void:
 	await _test_role_lock()
 	await _test_cover_use()
 	await _test_suppression()
+	await _test_support_rear()
 	await _test_role_line()
 	await _test_debug_overlay()
 	await _test_bot_match()
@@ -3058,6 +3059,82 @@ func _test_role_lock() -> void:
 	Game.phase = previous_phase
 	Game.mode = previous_mode
 	floor_node.queue_free()
+	await get_tree().process_frame
+
+
+# --- support works the back ---------------------------------------------------
+
+## The support trails the squad and mends from there: it never closes on the enemy like the
+## assault does, it does not shoot at what its weapon cannot hurt, and its station sits
+## behind the ally it is treating.
+func _test_support_rear() -> void:
+	print("[support rear]")
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	var previous_mode := Game.mode
+	var previous_world := Game.world
+	Game.phase = Game.Phase.LIVE
+	Game.mode = null
+	Game.pawns = []
+	var world_host := Node3D.new()
+	add_child(world_host)
+	Game.world = world_host
+	var floor_node := _make_floor()
+
+	var director := SquadDirector.new()
+	director.setup(0, [Vector3(-10, 0, 0), Vector3(0, 0, 0), Vector3(10, 0, 0)])
+	var entry := _make_pawn("vanguard")
+	entry.slot = 100
+	entry.team = 0
+	entry.global_position = Vector3(0, 0.2, 0)
+	var wounded := _make_pawn("ranger")
+	wounded.slot = 102
+	wounded.team = 0
+	wounded.global_position = Vector3(2, 0.2, 3)
+	var healer := _make_pawn("support")
+	healer.slot = 103
+	healer.team = 0
+	healer.global_position = Vector3(-2, 0.2, 12)
+	var foe := _make_pawn("vanguard")
+	foe.slot = 200
+	foe.team = 1
+	foe.global_position = Vector3(0, 0.2, -18)
+	Game.pawns = [entry, wounded, healer, foe]
+	await get_tree().physics_frame
+	wounded.health.hp = wounded.health.max_hp * 0.35
+	director.report_contact(foe, foe.global_position)
+
+	var brain := BotBrain.new(healer, director)
+	var out := StubIntent.new()
+	for i in 8:
+		brain.think(0.05, out)
+	check(brain.patient == wounded, "the healer treats the wounded teammate, not the enemy")
+	check(brain.state != BotBrain.State.PUSH, "the support never joins the push")
+	check(brain.state != BotBrain.State.ENGAGE,
+		"the support holds the rear instead of closing on the enemy (%s)" % brain.state_name())
+	check(brain.waypoint.distance_to(foe.global_position) > entry.global_position.distance_to(foe.global_position),
+		"the support stations further from the enemy than the entry does (%s)" % str(brain.waypoint))
+	check(brain.waypoint.distance_to(wounded.global_position) > 4.0,
+		"the support stands off behind the patient, not on top of it (%.1f m)" % brain.waypoint.distance_to(wounded.global_position))
+	check(healer.aim_debug == wounded, "the support aims at the patient it is mending")
+
+	# Nothing to mend: it still holds the rear and does not shoot a weapon that cannot hurt.
+	wounded.health.hp = wounded.health.max_hp
+	brain.think(0.05, out)
+	check(brain.patient == null, "a healthy squad leaves the healer nobody to mend")
+	check(not out.wish_fire, "the support does not fire at enemies its weapon cannot hurt")
+	check(brain.state == BotBrain.State.HOLD,
+		"the support keeps its rear station with nothing to mend (%s)" % brain.state_name())
+
+	healer.intent = StubIntent.new()
+	for p in [entry, wounded, healer, foe]:
+		p.queue_free()
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.mode = previous_mode
+	Game.world = previous_world
+	floor_node.queue_free()
+	world_host.queue_free()
 	await get_tree().process_frame
 
 

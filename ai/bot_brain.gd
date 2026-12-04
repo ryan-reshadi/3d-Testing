@@ -41,6 +41,13 @@ const LOOKAHEAD := 1.2
 const COVER_MEMORY := 2.0
 const PEEK_HOLD := 0.8
 const PEEK_TIME := 1.2
+## The support works from the back of the squad: it stations this far behind the most
+## forward teammate, and this far behind the ally it is mending.
+const SUPPORT_TRAIL := 8.0
+const HEAL_STANDOFF := 12.0
+## A healer further than this from its patient is out of position and walks back to the
+## rear station instead of pressing on with the assault.
+const HEAL_REACH := 18.0
 
 var pawn: Pawn
 var director: SquadDirector
@@ -182,7 +189,13 @@ func _sense(_delta: float) -> void:
 
 	# Support weapons cannot hurt anyone, so the bot looks for someone to heal instead
 	# of an enemy: the worst wound within reach and line of sight wins.
-	patient = _find_patient() if pawn.stats != null and pawn.stats.heal > 0.0 else null
+	patient = _find_patient() if _healer() else null
+
+
+## True for an operator whose weapon mends allies. A Warden in the support role carries a
+## gun, so it still shoots: it just does it from the same rear station.
+func _healer() -> bool:
+	return pawn.stats != null and pawn.stats.heal > 0.0
 
 
 func _find_patient() -> Pawn:
@@ -242,9 +255,18 @@ func _decide(_delta: float) -> void:
 	if hp < 0.45 and _under_fire() and not director.is_executing():
 		_commit_state(State.COVER)
 		return
+	# 3. A healer that has lost its patient is out of position: walk back to the rear
+	# station rather than pressing on with the assault.
+	if _healer() and patient != null and pawn.global_position.distance_to(patient.global_position) > HEAL_REACH:
+		_commit_state(State.HOLD)
+		return
 	if visible and hp > 0.3:
 		if director.is_executing() and (role == SquadDirector.ROLE_ENTRY or role == SquadDirector.ROLE_FLANK):
 			_commit_state(State.PUSH)
+		elif role == SquadDirector.ROLE_SUPPORT:
+			# The support fights from behind the squad, not in front of it: it keeps the rear
+			# station and mends from there instead of closing on the enemy like the assault.
+			_commit_state(State.HOLD)
 		else:
 			_commit_state(State.ENGAGE)
 		# A badly hurt operator fights from behind something, but only once it is actually
@@ -545,6 +567,52 @@ func _sharp_turn(dir: Vector3) -> bool:
 	return rad_to_deg(vel.normalized().angle_to(dir.normalized())) > 60.0
 
 
+## Where the support works from. Every other role holds the claim the director gave it; the
+## support stations behind the squad's front line, and behind the ally it is mending, so it
+## heals the push instead of joining it.
+func _hold_station() -> Vector3:
+	var claim := director.claim_for(pawn.slot)
+	if director.role_for(pawn.slot) != SquadDirector.ROLE_SUPPORT:
+		return claim if claim != Vector3.ZERO else pawn.global_position
+	var front := _front_teammate()
+	if front == Vector3.ZERO:
+		return claim if claim != Vector3.ZERO else pawn.global_position
+	var threat := _threat_point()
+	var axis := threat - front
+	axis.y = 0.0
+	if axis.length() < 0.5:
+		axis = front - pawn.global_position
+		axis.y = 0.0
+	if axis.length() < 0.5:
+		return claim if claim != Vector3.ZERO else pawn.global_position
+	axis = axis.normalized()
+	var station := front - axis * SUPPORT_TRAIL
+	if patient != null and is_instance_valid(patient) and patient.is_alive:
+		var behind := patient.global_position - axis * HEAL_STANDOFF
+		# Stand off behind the patient, but never give up the rear line to do it.
+		if (front - behind).dot(axis) >= SUPPORT_TRAIL:
+			station = behind
+	return station
+
+
+## The living teammate closest to the threat: the line the support stays behind.
+func _front_teammate() -> Vector3:
+	var threat := _threat_point()
+	if threat == Vector3.ZERO:
+		return Vector3.ZERO
+	var best := Vector3.ZERO
+	var best_d := 1e9
+	for raw_mate in Game.pawns_of(pawn.team):
+		var mate := raw_mate as Pawn
+		if mate == null or mate == pawn or not mate.is_alive:
+			continue
+		var d: float = mate.global_position.distance_to(threat)
+		if d < best_d:
+			best_d = d
+			best = mate.global_position
+	return best
+
+
 ## Teammates within arm's reach push a bot sideways, which is what stops a pair from
 ## walking into the same doorway and wedging.
 func _separation() -> Vector3:
@@ -583,8 +651,7 @@ func _goal_point() -> Vector3:
 				return director.push_point
 			return director.claim_for(pawn.slot)
 		State.HOLD:
-			var claim := director.claim_for(pawn.slot)
-			return claim if claim != Vector3.ZERO else pawn.global_position
+			return _hold_station()
 		State.COVER:
 			return cover_goal if cover_goal != Vector3.ZERO else pawn.global_position
 		State.SUPPRESS:
@@ -799,6 +866,12 @@ func _trigger_heal(out: IntentSource) -> void:
 ## range, and return to the primary once it is back in the fight.
 func _manage_weapons(out: IntentSource) -> void:
 	if pawn.weapons.size() < 2 or Game.is_frozen() or pawn.swap_lock > 0.0:
+		return
+	# A support keeps the heal weapon up come what may: swapping to a sidearm stops the
+	# mending, which is the one job the rear line exists for.
+	if pawn.stats_primary != null and pawn.stats_primary.heal > 0.0:
+		if pawn.active_weapon_index != 0 and pawn.weapons[0] != null and not pawn.weapons[0].reloading:
+			out.wish_weapon = IntentSource.WEAPON_PRIMARY
 		return
 	var primary: Weapon = pawn.weapons[0]
 	var secondary: Weapon = pawn.weapons[1]
