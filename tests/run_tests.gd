@@ -4727,14 +4727,21 @@ func _test_pings() -> void:
 	check(Pings.place(0, 900, "Vanta", Vector3(25, 0, 0), -1), "ground twenty metres away is news")
 	Pings.clear()
 
-	# A callout on a body follows that body while it lives.
+	# A callout on a body names that body but stays on the spot it was called at: the squad is
+	# sent to where the contact was reported, not chasing it across the map.
 	Pings.place(0, 900, "Vanta", foe.global_position, foe.slot)
 	var on_foe: Pings.Ping = Pings.visible_for(0)[0]
+	var called_at: Vector3 = foe.global_position
 	check(on_foe.is_enemy(), "an enemy callout names the enemy")
 	check(on_foe.mat != null and on_foe.mat.no_depth_test, "the world marker ignores depth, so it reads through walls")
 	check(on_foe.label != null and on_foe.label.no_depth_test and on_foe.label.text.contains("Vanta"), "the world marker names who placed it")
+	# The marker wears the placing squad's colour whether it names an enemy or the ground.
+	var team_col: Color = Game.team_color(0)
+	check(on_foe.color.is_equal_approx(team_col), "an enemy callout is drawn in the squad's team colour")
+	check(on_foe.mat != null and Color(on_foe.mat.albedo_color.r, on_foe.mat.albedo_color.g, on_foe.mat.albedo_color.b).is_equal_approx(team_col),
+		"the world marker's material carries the same team colour")
 	foe.global_position = Vector3(24, 0.2, 4)
-	check(on_foe.position_of().distance_to(Vector3(24, 0.2, 4)) < 0.01, "an enemy callout follows the enemy")
+	check(on_foe.position_of().distance_to(called_at) < 0.01, "an enemy callout stays on the spot it was called at")
 	check(not Pings.place(0, 900, "Vanta", foe.global_position, foe.slot), "one enemy is not called twice")
 	Pings.clear()
 

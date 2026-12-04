@@ -262,7 +262,10 @@ and bots place them too, from the same sense pass that reports contacts.
   with depth testing off; the HUD adds a screen marker pinned to the point (or to the frame's
   edge in its direction when the point is behind the player) and a ring on the radar. **The
   marker always carries the placer's name**, so the squad can see who is calling as well as
-  what they are calling about, and a teammate's call is announced once in a toast.
+  what they are calling about, and a teammate's call is announced once in a toast. Every
+  callout wears the placing squad's team colour, and one on an enemy stays on the spot it was
+  called at: `ENEMY` or `RALLY` on the plate carries the intent, so the marker never chases a
+  target across the map.
 - **It does not spam.** One callout lands per enemy body, or per 5 m of ground, in four
   seconds, and a bot additionally waits eight. A player holding the key, three bots looking
   at the same enemy and a healer calling a street all produce one marker.

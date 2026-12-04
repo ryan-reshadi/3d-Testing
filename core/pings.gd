@@ -33,7 +33,8 @@ const MAX_PER_TEAM := 4
 const MARK_HEIGHT := 2.2
 
 
-## One callout. `enemy_slot` names the body it is about, or -1 for a piece of ground.
+## One callout. `enemy_slot` names the body it is about, or -1 for a piece of ground; it is
+## only a name — the marker stays on `pos`, the point the call was placed at.
 class Ping:
 	var team: int = 0
 	var slot: int = -1
@@ -53,13 +54,10 @@ class Ping:
 	func is_enemy() -> bool:
 		return enemy_slot >= 0
 
-	## Where the callout is right now. A ping on a body follows that body while it lives, so
-	## a squad told about an enemy is never sent to where the enemy used to stand.
+	## Where the callout is: the spot the call was made on. A callout on a body names that body
+	## but does not follow it, so the squad is sent to the contact's last reported position
+	## instead of a marker that chases the target across the map.
 	func position_of() -> Vector3:
-		if enemy_slot >= 0:
-			var enemy := Game.pawn_by_slot(enemy_slot)
-			if enemy != null and is_instance_valid(enemy) and enemy.is_alive and enemy.team != team:
-				return enemy.global_position
 		return pos
 
 
@@ -245,7 +243,9 @@ func _spawn_marker(ping: Ping) -> void:
 	var root := _ensure_root()
 	if root == null:
 		return
-	ping.color = Color(1.0, 0.45, 0.3) if ping.is_enemy() else Game.team_color(ping.team)
+	# A callout belongs to the squad that placed it, so it always wears that squad's colour:
+	# ENEMY or RALLY on the plate is what says whether it is about a body or the ground.
+	ping.color = Game.team_color(ping.team)
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -296,7 +296,7 @@ func _spawn_marker(ping: Ping) -> void:
 	node.global_position = ping.position_of()
 
 
-## The markers breathe, fade out over their last second and follow the body they name. Only
+## The markers breathe, fade out over their last second and hold the spot they name. Only
 ## the viewer's own squad's callouts are drawn: a ping is team communication.
 func _process(delta: float) -> void:
 	_expire()

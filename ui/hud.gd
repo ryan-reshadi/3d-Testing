@@ -460,9 +460,9 @@ static func visible_pings(pawn: Pawn) -> Array:
 
 
 ## Squad callouts, drawn over the world and through walls: a diamond on the point, the name
-## of the pawn who placed it and how far away it is. A callout behind the player or off the
-## edge is pinned to the frame in the direction it lies, so a call across the map still says
-## which way to turn.
+## of the pawn who placed it and how far away it is, all in that squad's team colour. A
+## callout behind the player or off the edge is pinned to the frame in the direction it lies,
+## so a call across the map still says which way to turn.
 func _draw_pings(pawn: Pawn) -> void:
 	if pawn == null or pawn.camera == null:
 		return
@@ -476,7 +476,7 @@ func _draw_pings(pawn: Pawn) -> void:
 		if not in_view:
 			screen = ping_screen_pos(screen, size, behind)
 		var alpha: float = clampf((Pings.LIFE - ping.age()) / 1.2, 0.0, 1.0)
-		var col: Color = UIStyle.WARN if ping.is_enemy() else UIStyle.TEAM[pawn.team]
+		var col: Color = UIStyle.TEAM[ping.team]
 		col.a = alpha * (0.95 if in_view else 0.65)
 		_draw_ping_mark(screen, col, in_view)
 		var dist := int(pawn.global_position.distance_to(ping.position_of()))
@@ -561,7 +561,7 @@ func _draw_radar(pawn: Pawn) -> void:
 	# Callouts sit on the radar as a ring around their point: something the squad was told
 	# about is worth finding on the map, not only in the view.
 	for ping in visible_pings(pawn):
-		var col: Color = UIStyle.WARN if ping.is_enemy() else UIStyle.TEAM[my_team]
+		var col: Color = UIStyle.TEAM[ping.team]
 		_draw_radar_ping(center, radius, scale_px, pawn, ping.position_of(), col)
 
 	draw_string(UIStyle.font(), center + Vector2(-radius, radius + 16), "RADAR", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UIStyle.DIM)
