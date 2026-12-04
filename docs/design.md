@@ -252,6 +252,33 @@ so their movement, weapon handling and damage path are identical to a human's.
 `F3` shows the squad's plan, each bot's state, role and element, its local advantage, its
 cover distance, whether it is suppressing, the squad's focus target, and path remaining.
 
+## Pings
+
+A ping is a squad callout: a spot to look at, or an enemy to take. `MMB` places one from
+behind the crosshair — the enemy under it if there is one, otherwise the surface behind it —
+and bots place them too, from the same sense pass that reports contacts.
+
+- **It reads through walls.** The world marker is a beam, a diamond and a name plate drawn
+  with depth testing off; the HUD adds a screen marker pinned to the point (or to the frame's
+  edge in its direction when the point is behind the player) and a ring on the radar. **The
+  marker always carries the placer's name**, so the squad can see who is calling as well as
+  what they are calling about, and a teammate's call is announced once in a toast.
+- **It does not spam.** One callout lands per enemy body, or per 5 m of ground, in four
+  seconds, and a bot additionally waits eight. A player holding the key, three bots looking
+  at the same enemy and a healer calling a street all produce one marker.
+- **Answering one is optional.** The callout goes on the team's blackboard for five seconds
+  as a nudge, not an order. A bot moves on it only when it has nothing better to do: no
+  contact of its own in the last second, over 50% health, not under fire, not the last alive,
+  not in the squad's reset, and within 45 m. The answer is a standoff eight metres on the
+  squad's own side of the marker, on cover if there is any — never the marker itself, which
+  is where whatever placed it is waiting. Pushing a callout is a way to reinforce an angle,
+  not a reason to abandon a fight.
+- **The support holds the rear line and heals the caller.** It never displaces for a ping;
+  instead a teammate with a live callout scores 1.8× as a patient, so the body the squad is
+  working off stays standing longer than the nearest scrape does.
+- **Two intents, one key.** An enemy ping and a ground ping are the whole grammar: "take
+  this" and "look here". `F3` marks a bot that is answering one.
+
 ## Progression (light RPG layer)
 
 Kills and round wins award XP; levels gate nothing in this build (all attachments are

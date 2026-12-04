@@ -30,6 +30,7 @@ to the 80 m Dune Vault; the choice is saved and travels to LAN clients in the ma
 | Sprint / Crouch / Slide | `Shift` / `Ctrl` / `C` |
 | Jump | `Space` |
 | Fire / Aim down sights | `LMB` / `RMB` |
+| Ping a spot or an enemy | `MMB` |
 | Reload | `R` |
 | Abilities | `Q`, `E` |
 | Ultimate | `G` |

@@ -20,6 +20,7 @@ Settings="*res://core/settings.gd"
 Profile="*res://core/profile.gd"
 Net="*res://core/net.gd"
 Game="*res://core/game.gd"
+Pings="*res://core/pings.gd"
 
 [display]
 

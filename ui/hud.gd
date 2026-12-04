@@ -51,6 +51,7 @@ func _ready() -> void:
 	Events.damage_direction.connect(_on_damage_direction)
 	Events.ultimate_ready.connect(_on_ultimate_ready)
 	Events.round_started.connect(_on_round_started)
+	Events.ping_placed.connect(_on_ping_placed)
 	_build_readouts()
 
 
@@ -116,6 +117,7 @@ func _draw() -> void:
 	_draw_blight(pawn)
 	_draw_hitmarker()
 	_draw_damage_directions(pawn)
+	_draw_pings(pawn)
 	_draw_kill_feed()
 	_draw_radar(pawn)
 	_draw_abilities(pawn)
@@ -431,6 +433,71 @@ func damage_screen_angle(forward: Vector3, right: Vector3, direction: Vector3) -
 	return atan2(flat.dot(side), flat.dot(ahead))
 
 
+## A teammate's callout is announced once, by name: the marker says where it is, this says
+## who placed it and what it is about. The local player's own ping is not announced back
+## at them — they just made it.
+func _on_ping_placed(team: int, _pos: Vector3, placer_slot: int, placer_name: String, enemy_slot: int) -> void:
+	var me := Game.local_pawn
+	if me == null or team != me.team or placer_slot == me.slot:
+		return
+	_on_toast("%s  ·  %s" % [placer_name.to_upper(), "ENEMY SPOTTED" if enemy_slot >= 0 else "RALLY HERE"])
+	Audio.play_local("ability_pulse", -18.0, 1.5)
+
+
+## Squad callouts, drawn over the world and through walls: a diamond on the point, the name
+## of the pawn who placed it and how far away it is. A callout behind the player or off the
+## edge is pinned to the frame in the direction it lies, so a call across the map still says
+## which way to turn.
+func _draw_pings(pawn: Pawn) -> void:
+	if pawn == null or pawn.camera == null:
+		return
+	var cam := pawn.camera
+	var frame := Rect2(Vector2(26.0, 126.0), size - Vector2(52.0, 152.0))
+	for ping in Pings.visible_for(pawn.team):
+		var point: Vector3 = ping.position_of() + Vector3.UP * 1.9
+		var behind := cam.is_position_behind(point)
+		var screen := cam.unproject_position(point)
+		var in_view: bool = not behind and frame.has_point(screen)
+		if not in_view:
+			screen = ping_screen_pos(screen, size, behind)
+		var alpha: float = clampf((Pings.LIFE - ping.age()) / 1.2, 0.0, 1.0)
+		var col: Color = UIStyle.WARN if ping.is_enemy() else UIStyle.TEAM[pawn.team]
+		col.a = alpha * (0.95 if in_view else 0.65)
+		_draw_ping_mark(screen, col, in_view)
+		var dist := int(pawn.global_position.distance_to(ping.position_of()))
+		var kind := "ENEMY" if ping.is_enemy() else "RALLY"
+		_text_centered(screen + Vector2(0.0, 30.0), "%s  ·  %s  ·  %dm" % [ping.placer.to_upper(), kind, dist], 11, col)
+
+
+## Where a callout marker is pinned when its point is behind the camera or off the frame: on
+## the edge, along the direction the point lies in screen space. Kept out of the draw call so
+## the clamp can be asserted without a display.
+static func ping_screen_pos(screen: Vector2, view: Vector2, behind: bool) -> Vector2:
+	var centre := view * 0.5
+	var dir := screen - centre
+	if behind:
+		dir = -dir
+	if dir.length() < 1.0:
+		dir = Vector2(0.0, 1.0)
+	dir = dir.normalized()
+	var half := centre - Vector2(52.0, 52.0)
+	# Scale the direction out to the first edge it meets, which keeps the marker inside the
+	# frame whatever angle it comes from.
+	var k := minf(half.x / maxf(absf(dir.x), 0.001), half.y / maxf(absf(dir.y), 0.001))
+	return centre + dir * k
+
+
+func _draw_ping_mark(at: Vector2, col: Color, full: bool) -> void:
+	var r := 8.0 if full else 5.0
+	var pts := PackedVector2Array([
+		at + Vector2(0.0, -r), at + Vector2(r, 0.0), at + Vector2(0.0, r), at + Vector2(-r, 0.0),
+	])
+	draw_colored_polygon(pts, Color(col.r, col.g, col.b, col.a * 0.22))
+	pts.append(pts[0])
+	draw_polyline(pts, col, 1.6)
+	draw_circle(at, 1.5, col)
+
+
 func _draw_kill_feed() -> void:
 	var feed: Array = Game.recent_kills()
 	var y := 110.0
@@ -473,6 +540,12 @@ func _draw_radar(pawn: Pawn) -> void:
 			var col: Color = UIStyle.WARN if enemy.is_marked() else (UIStyle.TEAM[enemy.team] as Color)
 			_draw_radar_dot(center, radius, scale_px, pawn, enemy.global_position, col, 3.2)
 
+	# Callouts sit on the radar as a ring around their point: something the squad was told
+	# about is worth finding on the map, not only in the view.
+	for ping in Pings.visible_for(my_team):
+		var col: Color = UIStyle.WARN if ping.is_enemy() else UIStyle.TEAM[my_team]
+		_draw_radar_ping(center, radius, scale_px, pawn, ping.position_of(), col)
+
 	draw_string(UIStyle.font(), center + Vector2(-radius, radius + 16), "RADAR", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UIStyle.DIM)
 
 
@@ -483,6 +556,15 @@ func _draw_radar_dot(center: Vector2, radius: float, scale_px: float, pawn: Pawn
 	if offset.length() > radius - dot:
 		offset = offset.normalized() * (radius - dot)
 	draw_circle(center + offset, dot, color)
+
+
+func _draw_radar_ping(center: Vector2, radius: float, scale_px: float, pawn: Pawn, world_pos: Vector3, color: Color) -> void:
+	var flat := world_pos - pawn.global_position
+	var local := flat.rotated(Vector3.UP, -pawn.yaw)
+	var offset := Vector2(local.x, local.z) * scale_px
+	if offset.length() > radius - 5.0:
+		offset = offset.normalized() * (radius - 5.0)
+	draw_arc(center + offset, 4.0, 0.0, TAU, 12, color, 1.4)
 
 
 func _draw_abilities(pawn: Pawn) -> void:

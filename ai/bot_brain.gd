@@ -49,6 +49,23 @@ const HEAL_STANDOFF := 12.0
 ## rear station instead of pressing on with the assault.
 const HEAL_REACH := 18.0
 
+## A bot calls a contact in at most once every this many seconds, and only one the squad has
+## not been told about already (Pings refuses the duplicate). A squad that pings everything
+## it sees is noise, and noise is worse than silence.
+const PING_COOLDOWN := 8.0
+## After a call the squad already had, the bot waits this long rather than its full cooldown.
+const PING_RETRY := 2.5
+## Only a contact this close to the bot is worth a callout.
+const PING_RANGE := 45.0
+## How far a bot will come to answer someone else's callout, and how far short of the marker
+## it stops. The answer is a standoff on the squad's own side of the point: walking onto a
+## marker is walking into whatever pre-aimed it.
+const PING_ANSWER_RANGE := 45.0
+const PING_STANDOFF := 8.0
+## A healer leans toward the body that is calling contacts: keeping the squad's eyes alive
+## is worth more than mending whoever happens to be nearest.
+const HEAL_PING_BONUS := 1.8
+
 var pawn: Pawn
 var director: SquadDirector
 
@@ -76,6 +93,7 @@ var _pause_left: float = 0.0
 var _strafe_dir: float = 1.0
 var _strafe_timer: float = 0.0
 var _ability_cd: float = 0.0
+var _ping_cd: float = 0.0
 var _stuck_timer: float = 0.0
 var _last_pos := Vector3.ZERO
 var _crouch_hold: bool = false
@@ -113,6 +131,7 @@ func think(delta: float, out: IntentSource) -> void:
 	_burst_pause = maxf(0.0, _burst_pause - delta)
 	_pause_left = maxf(0.0, _pause_left - delta)
 	_ability_cd = maxf(0.0, _ability_cd - delta)
+	_ping_cd = maxf(0.0, _ping_cd - delta)
 	reaction_left = maxf(0.0, reaction_left - delta)
 
 	_ensure_agent()
@@ -183,6 +202,7 @@ func _sense(_delta: float) -> void:
 		last_seen = best.global_position
 		last_seen_time = _tick
 		director.report_contact(best, best.global_position)
+		_maybe_ping(best)
 		# A cover bot that can see an enemy is doing its job: call the suppression window
 		# the rest of the squad reads before it steps out.
 		if director.role_for(pawn.slot) == SquadDirector.ROLE_COVER:
@@ -221,10 +241,67 @@ func _find_patient() -> Pawn:
 		if not space.intersect_ray(q).is_empty():
 			continue
 		var score := missing / maxf(4.0, dist)
+		# The body doing the calling is the body the squad is working off: keeping it
+		# standing matters more than mending the nearest scrape.
+		if director.ping_from(mate.slot):
+			score *= HEAL_PING_BONUS
 		if score > best_score:
 			best_score = score
 			best = mate
 	return best
+
+
+# --- callouts ----------------------------------------------------------------
+
+## Calls a contact in when it is news. `Pings.place` refuses a body or a patch of ground the
+## squad already has, so this can be tried every time a bot sees someone: a player holding
+## the key, three bots looking at the same enemy and a healer calling a street all collapse
+## to one marker, and the cooldown is the only other limiter.
+func _maybe_ping(enemy: Pawn) -> void:
+	if enemy == null or not enemy.is_alive or _ping_cd > 0.0:
+		return
+	if pawn.global_position.distance_to(enemy.global_position) > PING_RANGE:
+		return
+	if Game.place_ping(pawn.team, pawn.slot, pawn.display_name, enemy.global_position, enemy.slot, true):
+		_ping_cd = PING_COOLDOWN
+	else:
+		_ping_cd = PING_RETRY
+
+
+## Whether this bot is in a position to answer a callout at all. A ping is a nudge, not an
+## order: a bot that is fighting, hurt, alone or already committed keeps doing its job, and
+## the support stays on the rear line it is supposed to hold.
+func answers_ping() -> bool:
+	if not director.has_ping():
+		return false
+	if state != State.ADVANCE and state != State.HOLD:
+		return false
+	if director.role_for(pawn.slot) == SquadDirector.ROLE_SUPPORT:
+		return false
+	if pawn.health.ratio() < 0.5 or _under_fire():
+		return false
+	if director.last_alive() or director.plan_phase() == SquadDirector.PLAN_RESET:
+		return false
+	if pawn.global_position.distance_to(director.ping_target()) > PING_ANSWER_RANGE:
+		return false
+	# A contact of the bot's own wins: nobody is told about a street while the bot is
+	# already trading shots with someone.
+	if target != null and _tick - last_seen_time < 1.0:
+		return false
+	return true
+
+
+## Where the squad answers a callout from: a standoff on its own side of the marker, behind
+## cover if there is any within reach. Looking from a place the squad already holds beats
+## walking onto the marker, which is where the thing that placed it is waiting.
+func _ping_approach() -> Vector3:
+	var point := director.ping_target()
+	var home := Game.spawn_position_for(pawn.team) - point
+	home.y = 0.0
+	var axis := home.normalized() if home.length() > 0.5 else Vector3.ZERO
+	var standoff: Vector3 = point + axis * PING_STANDOFF
+	var cover := director.find_cover(standoff, point, 6.0, [pawn.global_position])
+	return cover if cover != Vector3.ZERO else standoff
 
 
 func _can_see(enemy: Pawn) -> bool:
@@ -682,6 +759,10 @@ func _goal_point() -> Vector3:
 				return director.push_point
 			return director.claim_for(pawn.slot)
 		State.HOLD:
+			# A held bot is the one with the spare attention: a callout moves its station
+			# when it has nothing of its own to watch.
+			if answers_ping():
+				return _ping_approach()
 			return _hold_station()
 		State.COVER:
 			return cover_goal if cover_goal != Vector3.ZERO else pawn.global_position
@@ -698,6 +779,10 @@ func _goal_point() -> Vector3:
 			var anchor := director.anchor()
 			return anchor if anchor != Vector3.ZERO else _nearest_teammate_point()
 		_:
+			# Unengaged and in good shape: a callout is worth moving on. This is the whole of
+			# the "push or reinforce" nudge — the state stays ADVANCE, only the goal moves.
+			if answers_ping():
+				return _ping_approach()
 			# The support advances with the squad's own line, never to a station of its own
 			# out in front of it: a claim measured off the objective ran the healer past a
 			# slow entry and into the fight during a sweep.

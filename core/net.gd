@@ -221,6 +221,20 @@ func _reveal(team: int, target_slot: int, duration: float) -> void:
 	Game.apply_remote_reveal(team, target_slot, duration)
 
 
+## A squad callout, and the authority's version of it. The two-step is the same as marking:
+## a client asks, the server decides, and everyone sees the callout the server placed.
+@rpc("any_peer", "call_remote", "reliable")
+func _ping(slot: int, pos: Vector3, enemy_slot: int) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.resolve_remote_ping(multiplayer.get_remote_sender_id(), slot, pos, enemy_slot)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ping_applied(team: int, slot: int, placer: String, pos: Vector3, enemy_slot: int) -> void:
+	Pings.apply(team, slot, placer, pos, enemy_slot)
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func _ability(slot: int, index: int, origin: Vector3, dir: Vector3, dest: Vector3) -> void:
 	if not multiplayer.is_server():
@@ -300,6 +314,20 @@ func send_kill(victim_slot: int, killer_slot: int, cause: String) -> void:
 func send_reveal(team: int, target_slot: int, duration: float) -> void:
 	if online and multiplayer.is_server():
 		_reveal.rpc(team, target_slot, duration)
+
+
+func send_ping(slot: int, pos: Vector3, enemy_slot: int) -> void:
+	if not online:
+		return
+	if multiplayer.is_server():
+		_ping(slot, pos, enemy_slot)
+	else:
+		_ping.rpc_id(1, slot, pos, enemy_slot)
+
+
+func send_ping_applied(team: int, slot: int, placer: String, pos: Vector3, enemy_slot: int) -> void:
+	if online and multiplayer.is_server():
+		_ping_applied.rpc(team, slot, placer, pos, enemy_slot)
 
 
 func send_shot(slot: int, origin: Vector3, dir: Vector3, blight: bool = false) -> void:

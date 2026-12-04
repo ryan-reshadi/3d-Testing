@@ -51,6 +51,7 @@ var _feed_log: Array = []
 
 func _ready() -> void:
 	process_priority = 0
+	Events.ping_placed.connect(_on_ping_placed)
 
 
 func attach_world(w: Node3D, p_root: Node3D, e_root: Node3D, f_map: Arena) -> void:
@@ -484,6 +485,8 @@ func _despawn_all() -> void:
 	spectate_target = null
 	for d in directors.values():
 		d.contacts.clear()
+		d.forget_ping()
+	Pings.clear()
 
 
 ## Folds one pawn's round into its slot's match totals. Called as the round's pawns are
@@ -1091,6 +1094,47 @@ func resolve_remote_mark(slot: int, target_slot: int, duration: float, sender_pe
 		return
 	t.marked_until = Time.get_ticks_msec() / 1000.0 + duration
 	reveal_enemy(a.team, t, duration)
+
+
+# --- pings ------------------------------------------------------------------
+
+## The one path a callout takes: it is stored, mirrored to every peer and handed to the
+## placing team's director, which is what lets the squad answer it. A bot calls this on the
+## authority; a player's middle click arrives through `Pings.request_ping`.
+func place_ping(team: int, slot: int, placer: String, pos: Vector3, enemy_slot: int, broadcast: bool) -> bool:
+	if phase != Phase.LIVE and phase != Phase.FREEZE:
+		return false
+	if not Pings.place(team, slot, placer, pos, enemy_slot):
+		return false
+	if broadcast and Net.online and multiplayer.is_server():
+		Net.send_ping_applied(team, slot, placer, pos, enemy_slot)
+	return true
+
+
+## A callout a client sent. The authority checks that the ping is the sender's own pawn's,
+## that it points within reach of that pawn, and that an enemy callout names an enemy.
+func resolve_remote_ping(sender_peer: int, slot: int, pos: Vector3, enemy_slot: int) -> void:
+	var p := pawn_by_slot(slot)
+	if p == null or not p.is_alive:
+		return
+	if sender_peer != 1 and p.peer_id != sender_peer:
+		return
+	if pos.distance_to(p.get_eye_position()) > Pings.MAX_RANGE:
+		return
+	if enemy_slot >= 0:
+		var target := pawn_by_slot(enemy_slot)
+		if target == null or not target.is_alive or target.team == p.team:
+			enemy_slot = -1
+	place_ping(p.team, p.slot, p.display_name, pos, enemy_slot, true)
+
+
+## Every callout lands on its own team's blackboard here, which is what turns a marker into
+## something the squad can act on (`SquadDirector.has_ping`). Only the authority runs the
+## directors, so only it needs the order.
+func _on_ping_placed(team: int, pos: Vector3, placer_slot: int, _placer_name: String, enemy_slot: int) -> void:
+	if not multiplayer.is_server() or not has_match():
+		return
+	director_for(team).note_ping(pos, enemy_slot, placer_slot)
 
 
 # --- ultimates and weapon swaps ---------------------------------------------

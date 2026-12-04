@@ -571,6 +571,11 @@ func _update_pose(delta: float) -> void:
 
 
 func _handle_round_gates() -> void:
+	# A callout is planning, not combat, so it goes out during the deploy freeze too: that is
+	# when a squad most wants to say where it is going.
+	if intent.wish_ping:
+		intent.wish_ping = false
+		Pings.request_ping(self)
 	if abilities != null:
 		# Held keys are fed every tick: the med beam is a channel, not a press.
 		var held: Array = intent.ability_held

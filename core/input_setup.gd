@@ -29,6 +29,9 @@ const KEYMAP := {
 const MOUSEMAP := {
 	"fire": MOUSE_BUTTON_LEFT,
 	"ads": MOUSE_BUTTON_RIGHT,
+	# A callout goes on the wheel: it is the one thing on the mouse that is not a weapon
+	# control, and it never conflicts with a shot or a sight.
+	"ping": MOUSE_BUTTON_MIDDLE,
 }
 
 

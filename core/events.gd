@@ -26,6 +26,9 @@ signal ultimate_used(pawn: Node, ultimate_name: String)
 signal ultimate_ready(pawn: Node)
 signal weapon_swapped(pawn: Node, index: int)
 signal reveal_changed()
+## A squad callout: where it points, who placed it, and the enemy it names (-1 for a spot).
+## Emitted by Pings on every peer, so the HUD can announce a teammate's call.
+signal ping_placed(team: int, pos: Vector3, placer_slot: int, placer_name: String, enemy_slot: int)
 
 signal mouse_capture_requested()
 signal mouse_release_requested()

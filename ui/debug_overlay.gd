@@ -60,6 +60,8 @@ func build_lines() -> Array:
 				text += "  ·  local %+d" % director.local_advantage(p.global_position)
 				if brain.suppressing:
 					text += "  ·  SUPPRESS"
+				if brain.answers_ping():
+					text += "  ·  PING"
 				if brain.cover_goal != Vector3.ZERO:
 					text += "  ·  cover %.0fm" % p.global_position.distance_to(brain.cover_goal)
 				# `aim_debug` lives on the pawn (the brain writes it), not on the brain.

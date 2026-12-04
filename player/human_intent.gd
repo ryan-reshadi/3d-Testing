@@ -35,6 +35,7 @@ func update(_delta: float) -> void:
 		wish_ability = -1
 		wish_weapon = -1
 		wish_ultimate = false
+		wish_ping = false
 		ability_held = [false, false, false]
 		_reload_latch = false
 		_fire_latch = false
@@ -74,6 +75,7 @@ func update(_delta: float) -> void:
 	elif Input.is_action_just_pressed("weapon_swap"):
 		wish_weapon = WEAPON_SWAP
 	wish_ultimate = Input.is_action_just_pressed("ultimate")
+	wish_ping = Input.is_action_just_pressed("ping")
 
 
 func consume_reload() -> void:

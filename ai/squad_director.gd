@@ -64,6 +64,10 @@ const CLOCK_HOLD := 25.0
 ## squad was finally ready to move.
 const PLAN_CONTACT_WINDOW := 6.0
 
+## How long a squad answers a callout: the marker is on screen for longer (Pings.LIFE), but
+## the order to move on it expires with this, so a ping never becomes a standing objective.
+const PING_WINDOW := 5.0
+
 ## How far a role looks for a piece of cover to station at.
 const COVER_SEARCH := 16.0
 ## Ring sampling, for maps that ship no authored cover spots.
@@ -78,6 +82,13 @@ var contacts: Dictionary = {}        ## enemy slot -> { "pos": Vector3, "time": 
 var team_alive: int = 0
 var enemy_alive: int = 0
 var push_until: float = 0.0
+## The live callout, if the squad has one: the point it names, the enemy it names (-1 for
+## ground), the slot that placed it and when the order lapses. One shared callout, newest
+## wins — a squad acting on three pings at once is a squad that agrees on nothing.
+var ping_point := Vector3.ZERO
+var ping_slot: int = -1
+var ping_by: int = -1
+var ping_until: float = 0.0
 var push_point := Vector3.ZERO
 var suppress_until: float = 0.0
 var suppress_point := Vector3.ZERO
@@ -115,10 +126,49 @@ func setup(p_team: int, p_lanes: Array) -> void:
 	_role_signature = ""
 	_claim_base = Vector3.ZERO
 	_objective = Vector3.ZERO
+	forget_ping()
 
 
 func now() -> float:
 	return clock
+
+
+# --- callouts ----------------------------------------------------------------
+
+## A teammate (or a bot calling a contact) put something on the blackboard. It is an order
+## for a few seconds and nothing more: which bot answers, and whether anyone does, is the
+## individual brain's call (`BotBrain.answers_ping`).
+func note_ping(pos: Vector3, enemy_slot: int, placer_slot: int) -> void:
+	ping_point = pos
+	ping_slot = enemy_slot
+	ping_by = placer_slot
+	ping_until = now() + PING_WINDOW
+
+
+func has_ping() -> bool:
+	return now() < ping_until and ping_point != Vector3.ZERO
+
+
+## True while the live callout came from this slot. The support leans toward the body doing
+## the calling, so the squad's eyes stay in the fight.
+func ping_from(slot: int) -> bool:
+	return has_ping() and ping_by == slot
+
+
+## The point the squad was told about, following the body it names while that body lives.
+func ping_target() -> Vector3:
+	if ping_slot >= 0:
+		var enemy := Game.pawn_by_slot(ping_slot)
+		if enemy != null and is_instance_valid(enemy) and enemy.is_alive:
+			return enemy.global_position
+	return ping_point
+
+
+func forget_ping() -> void:
+	ping_point = Vector3.ZERO
+	ping_slot = -1
+	ping_by = -1
+	ping_until = 0.0
 
 
 # --- roles -------------------------------------------------------------------

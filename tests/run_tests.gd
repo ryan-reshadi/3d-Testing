@@ -105,6 +105,7 @@ func _ready() -> void:
 	await _test_suppression()
 	await _test_support_rear()
 	await _test_recon()
+	await _test_pings()
 	await _test_role_line()
 	await _test_debug_overlay()
 	await _test_bot_match()
@@ -4545,3 +4546,124 @@ func _perimeter_leaks(space: PhysicsDirectSpaceState3D, half: Vector2) -> Array:
 					leaks.append(str(inside))
 				along += 4.0
 	return leaks
+
+
+func _test_pings() -> void:
+	print("[pings]")
+	var previous_world := Game.world
+	var previous_pawns_root := Game.pawns_root
+	var previous_effects := Game.effects_root
+	var previous_map := Game.map
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	var previous_mode := Game.mode
+	var previous_local := Game.local_pawn
+	var host := Node3D.new()
+	add_child(host)
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	Game.attach_world(host, pawns_root, fx, null)
+	Game.mode = Db.mode("elimination")
+	Game.phase = Game.Phase.LIVE
+	var floor_node := _make_floor()
+	Pings.clear()
+
+	var me := _make_pawn("vanguard")
+	me.slot = 900
+	var foe := _make_pawn("ranger")
+	foe.slot = 901
+	foe.team = 1
+	me.global_position = Vector3(0, 0.2, 0)
+	foe.global_position = Vector3(20, 0.2, 0)
+	Game.pawns = [me, foe]
+	Game.local_pawn = me
+	await get_tree().physics_frame
+
+	# A callout belongs to one team and always names who placed it.
+	check(Pings.place(0, 900, "Vanta", Vector3(5, 0, 0), -1), "a player places a callout")
+	check(Pings.visible_for(0).size() == 1, "the placing team sees its own callout")
+	check(Pings.visible_for(1).is_empty(), "the other team does not see it")
+	var ping: Pings.Ping = Pings.visible_for(0)[0]
+	check(ping.placer == "Vanta" and ping.slot == 900, "the callout carries who placed it")
+	check(not Pings.place(0, 900, "Vanta", Vector3(5, 0, 1), -1), "the same ground is not called twice")
+	check(Pings.place(0, 900, "Vanta", Vector3(25, 0, 0), -1), "ground twenty metres away is news")
+	Pings.clear()
+
+	# A callout on a body follows that body while it lives.
+	Pings.place(0, 900, "Vanta", foe.global_position, foe.slot)
+	var on_foe: Pings.Ping = Pings.visible_for(0)[0]
+	check(on_foe.is_enemy(), "an enemy callout names the enemy")
+	check(on_foe.mat != null and on_foe.mat.no_depth_test, "the world marker ignores depth, so it reads through walls")
+	check(on_foe.label != null and on_foe.label.no_depth_test and on_foe.label.text.contains("Vanta"), "the world marker names who placed it")
+	foe.global_position = Vector3(24, 0.2, 4)
+	check(on_foe.position_of().distance_to(Vector3(24, 0.2, 4)) < 0.01, "an enemy callout follows the enemy")
+	check(not Pings.place(0, 900, "Vanta", foe.global_position, foe.slot), "one enemy is not called twice")
+	Pings.clear()
+
+	# The marker outlives the order: the squad stops answering before the screen clears.
+	Pings.place(0, 900, "Vanta", Vector3(5, 0, 0), -1)
+	var old: Pings.Ping = Pings.visible_for(0)[0]
+	old.placed_at -= Pings.ACTION_WINDOW + 0.5
+	check(Pings.actionable(0) == null, "a callout past the answer window stops being an order")
+	check(Pings.visible_for(0).size() == 1, "but its marker is still on screen")
+	old.placed_at -= Pings.LIFE
+	check(Pings.visible_for(0).is_empty(), "an expired callout is dropped")
+	Pings.clear()
+
+	# A bot calls a contact in, once.
+	var director := Game.director_for(0)
+	director.setup(0, [])
+	director.team_alive = 4
+	director.roles[me.slot] = SquadDirector.ROLE_ENTRY
+	var brain := BotBrain.new(me, director)
+	brain._maybe_ping(foe)
+	check(Pings.visible_for(0).size() == 1, "a bot calls out an enemy it has seen")
+	var called: Pings.Ping = Pings.visible_for(0)[0]
+	check(called.enemy_slot == foe.slot and called.slot == me.slot, "the callout names the enemy and the bot")
+	brain._maybe_ping(foe)
+	check(Pings.visible_for(0).size() == 1, "a bot does not call the same enemy again")
+	Pings.clear()
+
+	# The nudge: only a bot with the attention to spare answers, and from a standoff.
+	director.note_ping(Vector3(30, 0, 0), -1, 902)
+	check(director.has_ping(), "a callout reaches the squad's blackboard")
+	check(director.ping_from(902) and not director.ping_from(903), "the blackboard knows who is calling")
+	brain.state = BotBrain.State.ADVANCE
+	brain.target = null
+	brain._tick = 120.0
+	check(brain.answers_ping(), "an unengaged bot in good shape answers a callout")
+	var goal := brain._goal_point()
+	var standoff := goal.distance_to(director.ping_point)
+	check(standoff > 4.0 and standoff < BotBrain.PING_ANSWER_RANGE, "it answers from a standoff, not the marker (%.1f m)" % standoff)
+	me.health.hp = me.health.max_hp * 0.3
+	check(not brain.answers_ping(), "a wounded bot does not drop its own business for a callout")
+	me.health.hp = me.health.max_hp
+	director.roles[me.slot] = SquadDirector.ROLE_SUPPORT
+	check(not brain.answers_ping(), "the support stays on the rear line")
+	director.roles[me.slot] = SquadDirector.ROLE_ENTRY
+	brain.state = BotBrain.State.ENGAGE
+	check(not brain.answers_ping(), "a bot in a fight answers nothing")
+	brain.state = BotBrain.State.ADVANCE
+	me.global_position = Vector3(300, 0.2, 0)
+	check(not brain.answers_ping(), "a callout out of reach is left to someone closer")
+	me.global_position = Vector3(0, 0.2, 0)
+	director.forget_ping()
+	check(not director.has_ping(), "the blackboard clears with the round")
+
+	# The HUD pins an off-screen callout inside the frame, pointing at it.
+	var hud_script: GDScript = load("res://ui/hud.gd")
+	var edge: Vector2 = hud_script.ping_screen_pos(Vector2(1900, 300), Vector2(1280, 720), false)
+	check(edge.x <= 1280 - 45 and edge.y >= 45 and edge.y <= 720 - 45, "an off-screen callout is pinned inside the frame (%s)" % str(edge))
+	var behind: Vector2 = hud_script.ping_screen_pos(Vector2(-900, 360), Vector2(1280, 720), true)
+	check(behind.x >= 1280 - 60 and absf(behind.y - 360) < 40, "a callout behind the player points the other way (%s)" % str(behind))
+
+	Pings.clear()
+	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.mode = previous_mode
+	Game.local_pawn = previous_local
+	host.queue_free()
+	floor_node.queue_free()

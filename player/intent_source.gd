@@ -25,6 +25,9 @@ var wish_ability := -1                ## 0, 1 or 2 (the med kit), -1 = none
 var ability_held: Array = [false, false, false]
 var wish_weapon := -1                 ## WEAPON_PRIMARY/SECONDARY/SWAP, -1 = none
 var wish_ultimate := false
+## A squad callout this tick: "look at what I am aiming at". An edge, not a hold — a ping
+## fired every frame would be the spam the dedupe exists to stop.
+var wish_ping := false
 
 const WEAPON_PRIMARY := 0
 const WEAPON_SECONDARY := 1
@@ -43,6 +46,7 @@ func reset_edges() -> void:
 	wish_ability = -1
 	wish_weapon = -1
 	wish_ultimate = false
+	wish_ping = false
 
 
 func clear() -> void:
@@ -60,3 +64,4 @@ func clear() -> void:
 	wish_ability = -1
 	wish_weapon = -1
 	wish_ultimate = false
+	wish_ping = false

@@ -20,6 +20,7 @@ introduce by accident.
 | Ability *effects* (barrier, drone, pod) | Local; their damage goes through the server |
 | Carried ability props (shields, blight pools, static fields) | Server spawns and broadcasts; the caster predicts only its own body state |
 | Med beam healing | Server resolves the heal; beam segments are relayed to every peer |
+| Squad pings | Client asks; the server checks the sender owns the pawn and that the point is within reach of it, then broadcasts the callout. Each peer draws only its own team's |
 | Bot AI | Server only |
 
 Server checks on incoming fire: sender owns the pawn, the shot origin is within 3 m of that
