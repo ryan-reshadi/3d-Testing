@@ -23,8 +23,9 @@ const SIGHT_TOLERANCE := 0.012
 ## The widest bound is set by the sight itself, not the body: a 4x ocular plus the bloom
 ## around it is the broadest thing that legitimately sits under the reticle, and the mask
 ## also catches the ambient occlusion the weapon throws on the map behind it. Every long
-## gun measures 6-11% today, and the shotgun at arm's length measured 14% before it was
-## pulled back.
+## gun measures 6-11% and 17-29% today. The shotgun at arm's length measured 13.6% and
+## 37% - the receiver that covered the lower half of the screen, as a number - so both
+## bounds fail there and pass at the 0.55 m hold it now ships with.
 const MAX_BODY_SHARE := 0.125
 const MAX_BAND_BLOCKED := 0.34
 ## The muzzle flash is fitted to this share of the frame height, and the capture asserts

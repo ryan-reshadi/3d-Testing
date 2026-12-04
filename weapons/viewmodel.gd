@@ -21,10 +21,10 @@ const ADS_DIST := 0.47
 
 ## The hold each archetype gets while aiming. 0.47 m is the base, and the bulky guns are
 ## a little further out: a shotgun's receiver is 90 mm wide against the AR's 70 and its
-## stock reaches 0.26 m back, so at arm's length its own body walled off the lower half
-## of the frame the moment the aim settled. They still read as held close - a 0.55 m
-## shotgun under the aim magnification is 40% larger on screen than a 0.59 m one at the
-## hip zoom used to be - they just stop covering the target they are aimed at.
+## stock reaches 0.26 m back, so at arm's length its own body took 13.6% of the frame's
+## width and 37% of the band under the reticle, against 9.8% and 29% at 0.55 m. They
+## still read as held close - a 0.55 m shotgun under the aim magnification is 40% larger
+## on screen than a 0.59 m one at the old hip zoom - they just stop covering the target.
 const ADS_HOLDS := {
 	"smg": 0.47,
 	"ar": 0.47,
