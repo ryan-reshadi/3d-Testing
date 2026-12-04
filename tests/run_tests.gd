@@ -98,6 +98,7 @@ func _ready() -> void:
 	await _test_friendly_fire()
 	await _test_bot_aim()
 	await _test_close_range_fire()
+	await _test_support_backoff()
 	_test_squad_roles()
 	await _test_squad_plan()
 	await _test_role_lock()
@@ -3469,6 +3470,61 @@ func _test_spawn_sightlines() -> void:
 ## fire and circled instead of fighting. Sprinting was the second lock: `Weapon.try_fire`
 ## refuses while sprinting, and the assault sprinted right through the bodies it was meant
 ## to be shooting.
+## A heal-only operator has no shot to take, so an enemy in reach is a reason to give ground.
+## This is the Support that used to hold its station in the enemy's face while the fight went
+## on around it: with nobody to mend it must take cover, and its rear station has to sit
+## behind the threat rather than inside it.
+func _test_support_backoff() -> void:
+	print("[support backoff]")
+	var previous_phase := Game.phase
+	Game.phase = Game.Phase.LIVE
+	var floor_node := _make_floor()
+	var healer := _make_pawn("support")
+	var foe := _make_pawn("vanguard")
+	foe.team = 1
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	healer.global_position = Vector3(0, 0.2, 0)
+	foe.global_position = Vector3(0, 0.2, -12)
+	await get_tree().physics_frame
+
+	var brain := BotBrain.new(healer, Game.director_for(0))
+	brain.patient = null
+	brain.target = foe
+	brain.last_seen = foe.global_position
+	brain.last_seen_time = brain._tick
+	check(brain._unarmed(), "the support carries nothing that can hurt anyone")
+	check(brain._unarmed_backing(), "an enemy in reach with nobody to mend makes it give ground")
+
+	# The point it backs off to cannot be the station the support already holds.
+	var station: Vector3 = brain._pushed_back(healer.global_position + Vector3(0, 0, 6))
+	check(station.distance_to(foe.global_position) >= BotBrain.SUPPORT_BACKOFF - 0.01,
+		"the backoff point sits behind the threat (%.1f m from it)" % station.distance_to(foe.global_position))
+	brain._decide(1.0 / 60.0)
+	check(brain.state == BotBrain.State.COVER,
+		"a support with nothing to mend gives ground instead of holding (%s)" % brain.state_name())
+	# With no wall in reach the cover goal falls back to the squad's claim, which is where
+	# the support was standing when it loitered: it has to land out of reach instead.
+	check(brain.cover_goal.distance_to(foe.global_position) >= BotBrain.SUPPORT_BACKOFF - 0.01,
+		"its cover goal is out of the enemy's reach (%.1f m)" % brain.cover_goal.distance_to(foe.global_position))
+
+	# With the enemy at range it keeps its station: the rule is about being in reach.
+	foe.global_position = Vector3(0, 0.2, -60)
+	brain.last_seen = foe.global_position
+	brain.last_seen_time = brain._tick
+	brain.target = foe
+	check(not brain._unarmed_backing(), "an enemy at range is not a reason to give ground")
+	brain._decide(1.0 / 60.0)
+	check(brain.state != BotBrain.State.COVER,
+		"a support with the enemy at range holds its station (%s)" % brain.state_name())
+
+	Game.phase = previous_phase
+	floor_node.queue_free()
+	healer.queue_free()
+	foe.queue_free()
+	await get_tree().physics_frame
+
+
 func _test_close_range_fire() -> void:
 	print("[close-range fire]")
 	var previous_phase := Game.phase

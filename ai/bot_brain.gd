@@ -53,6 +53,11 @@ const HEAL_REACH := 18.0
 ## the assault sprinting into the bodies it was supposed to shoot and it arrived with the
 ## weapon shouldered and silent.
 const SPRINT_FIRE_RANGE := 12.0
+## A heal-only operator has nobody to shoot with, so an enemy this close is not an
+## engagement: it gives ground and takes cover until the contact goes cold. Every weapon a
+## Support carries mends, so without this its only options were to hold its station inside
+## the enemy's face or to walk up to a body it could never answer.
+const SUPPORT_BACKOFF := 22.0
 
 ## A bot calls a contact in at most once every this many seconds, and only one the squad has
 ## not been told about already (Pings refuses the duplicate). A squad that pings everything
@@ -222,9 +227,30 @@ func _sense(_delta: float) -> void:
 
 
 ## True for an operator whose weapon mends allies. A Warden in the support role carries a
-## gun, so it still shoots: it just does it from the same rear station.
+## gun, so it still shoots: it just does it from the same rear station. This is the operator
+## question, not the weapon question, so a healer keeps reading patients while it has a
+## different weapon out.
 func _healer() -> bool:
-	return pawn.stats != null and pawn.stats.heal > 0.0
+	if pawn.stats != null and pawn.stats.heal > 0.0:
+		return true
+	return pawn.stats_primary != null and pawn.stats_primary.heal > 0.0
+
+
+## True when nothing in the kit can hurt anyone: every weapon this operator carries mends.
+## Such a bot has no shot to take at all, so `_decide` gives it ground instead of a fight,
+## and the fire gate never has to pretend a heal beam is an answer.
+func _unarmed() -> bool:
+	if pawn.stats_primary == null or pawn.stats_primary.heal <= 0.0:
+		return false
+	return pawn.stats_secondary == null or pawn.stats_secondary.heal > 0.0
+
+
+## The unarmed case that needs a decision: no patient to mend and a live threat in reach.
+func _unarmed_backing() -> bool:
+	if not _unarmed() or patient != null:
+		return false
+	var threat := _threat_point()
+	return threat != Vector3.ZERO and pawn.global_position.distance_to(threat) <= SUPPORT_BACKOFF
 
 
 func _find_patient() -> Pawn:
@@ -346,6 +372,13 @@ func _decide(_delta: float) -> void:
 	if _healer() and patient != null and pawn.global_position.distance_to(patient.global_position) > HEAL_REACH:
 		_commit_state(State.HOLD)
 		return
+	# 4. A heal-only operator cannot answer the enemy in front of it, so it does not hold
+	# its ground there: with nobody to mend it gives ground to cover and stays there until
+	# the contact goes cold. Holding the station instead is the Support loitering in the
+	# enemy's face that neither side could break.
+	if _unarmed_backing():
+		_commit_state(State.COVER)
+		return
 	if visible and hp > 0.3:
 		if director.is_executing() and (role == SquadDirector.ROLE_ENTRY or role == SquadDirector.ROLE_FLANK):
 			_commit_state(State.PUSH)
@@ -441,6 +474,10 @@ func _ensure_cover() -> Vector3:
 		spot = director.claim_for(pawn.slot)
 		if spot == Vector3.ZERO:
 			spot = pawn.global_position
+		# That station is where the squad is supposed to stand, which for an operator that
+		# cannot shoot is the enemy's face. Its cover is the backoff point instead.
+		if _unarmed_backing():
+			spot = _pushed_back(spot)
 	_cover_point = spot
 	_cover_valid_until = _tick + COVER_MEMORY
 	return _cover_point
@@ -679,6 +716,21 @@ func _hold_station() -> Vector3:
 				and heel.distance_to(_station) > 2.0:
 			_station = heel
 	return _station
+
+
+## A point moved out along the line it already sits on, until it is a backoff's worth away
+## from the threat: the healer gives ground without inventing a station somewhere else.
+func _pushed_back(station: Vector3) -> Vector3:
+	var threat := _threat_point()
+	if threat == Vector3.ZERO:
+		return station
+	var away := station - threat
+	away.y = 0.0
+	if away.length() < 0.5:
+		away = -_advance_axis()
+	var point := threat + away.normalized() * SUPPORT_BACKOFF
+	point.y = station.y
+	return point
 
 
 ## How far a point sits behind a reference body along the advance axis (positive is behind).
