@@ -440,11 +440,15 @@ func _riser_under(dir: Vector3) -> Dictionary:
 	for i in get_slide_collision_count():
 		var col := get_slide_collision(i)
 		var normal := col.get_normal()
-		# A floor or a ceiling is not a riser, whatever the body is doing on it.
-		if normal.y > 0.3 or normal.y < -0.9:
+		if normal.y < -0.9:
 			continue
+		# A riser is a surface with a horizontal part to it. A floor has almost none, and so
+		# does the top edge of a tread, but the corner between a riser and a tread reads as an
+		# edge contact on a capsule with a normal somewhere between the two — the ramps, whose
+		# 0.35 m treads are narrower than the capsule, report 0.51 up and were being thrown out
+		# as floors, which left the body pressed against a stair it would not climb.
 		var flat := Vector3(normal.x, 0.0, normal.z)
-		if flat.length() < 0.001:
+		if flat.length() < 0.45:
 			continue
 		flat = flat.normalized()
 		var facing := -flat.dot(dir)

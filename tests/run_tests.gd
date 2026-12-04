@@ -67,6 +67,7 @@ func _ready() -> void:
 	_test_scoreboard_stats()
 	await _test_underpass()
 	await _test_stairs()
+	await _test_ramps()
 	_test_ability_pick()
 	await _test_loadout_pages()
 	await _test_loadout_persistence()
@@ -92,6 +93,7 @@ func _ready() -> void:
 	await _test_class_abilities()
 	await _test_friendly_fire()
 	await _test_bot_aim()
+	await _test_close_range_fire()
 	_test_squad_roles()
 	await _test_squad_plan()
 	await _test_role_lock()
@@ -590,6 +592,55 @@ func _test_stairs() -> void:
 	check(stopped.y < 0.3 and stopped.z > 6.4,
 		"a 1.2 m cover panel still stops a walking body (ended %s)" % str(stopped.snapped(Vector3(0.01, 0.01, 0.01))))
 	cover.queue_free()
+	host.queue_free()
+	await get_tree().physics_frame
+
+
+## Relay Station's ramps are the other shape of the same problem: 0.2 m risers on 0.35-0.43 m
+## treads, both narrower than the capsule, so the body always meets the next riser at a tread
+## edge. The contact there reports a normal with half of it pointing up, which the riser test
+## used to read as a floor and turn away: the body could not leave the comms basement or walk
+## up to the deck at all.
+func _test_ramps() -> void:
+	print("[ramps]")
+	var host := Node3D.new()
+	add_child(host)
+	var map := RelayStation.new()
+	host.add_child(map)
+	map.build()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	var stuck: Array = []
+
+	# Ground ramp to the deck ring, from the strip in front of its foot.
+	var deck := _make_pawn("ranger")
+	deck.global_position = Vector3(0, 0.1, 19.2)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	deck.intent.move_dir = Vector2(0, -1)
+	for i in 90:
+		await get_tree().physics_frame
+	if deck.global_position.y < RelayStation.DECK_Y - 0.15:
+		stuck.append("ground ramp: ended %s" % str(deck.global_position.snapped(Vector3(0.01, 0.01, 0.01))))
+	deck.queue_free()
+	await get_tree().physics_frame
+
+	# Comms basement ramp, the narrowest treads in the game, up to the ground floor.
+	var base := _make_pawn("ranger")
+	base.global_position = Vector3(-17.5, RelayStation.UNDER_Y + 0.1, -7)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	base.intent.move_dir = Vector2(1, 0)
+	for i in 110:
+		await get_tree().physics_frame
+	if base.global_position.y < -0.15:
+		stuck.append("basement ramp: ended %s" % str(base.global_position.snapped(Vector3(0.01, 0.01, 0.01))))
+	base.queue_free()
+
+	check(stuck.is_empty(), "the relay ramps are walked up, not stopped at (%d: %s)"
+		% [stuck.size(), str(stuck)])
+
 	host.queue_free()
 	await get_tree().physics_frame
 
@@ -3365,6 +3416,72 @@ func _test_spawn_sightlines() -> void:
 ## Bot aim is deliberately loose: the jitter is the difference between a squad that can be
 ## fought and one that deletes a player the moment it is spotted. This pins the band, that
 ## it tightens with skill and with time on target, and that the real aim path applies it.
+## A bot that has closed on an enemy has to shoot. The trigger used to measure the angle to
+## the target's chest while `_aim` levelled the weapon on the head, and at arm's length the
+## two points are 15 degrees apart — outside the 3-10 degree tolerance — so both sides held
+## fire and circled instead of fighting. Sprinting was the second lock: `Weapon.try_fire`
+## refuses while sprinting, and the assault sprinted right through the bodies it was meant
+## to be shooting.
+func _test_close_range_fire() -> void:
+	print("[close-range fire]")
+	var previous_phase := Game.phase
+	var previous_difficulty := Settings.bot_difficulty
+	Game.phase = Game.Phase.LIVE
+	Settings.bot_difficulty = 0.55
+	var floor_node := _make_floor()
+
+	var shooter := _make_pawn("ranger")
+	var foe := _make_pawn("vanguard")
+	foe.team = 1
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	shooter.global_position = Vector3(0, 0.2, 0)
+	foe.global_position = Vector3(0, 0.2, -1.5)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	var brain := BotBrain.new(shooter, Game.director_for(0))
+	brain.target = foe
+	brain.last_seen_time = brain._tick
+	brain.reaction_left = 0.0
+	brain._pause_left = 0.0
+	brain._burst_left = 0.0
+
+	# Levelled exactly on the head, the way `_aim` leaves the weapon at this range.
+	var to := foe.get_head_position() - shooter.get_eye_position()
+	shooter.yaw = atan2(-to.x, -to.z)
+	shooter.pitch = asin(clampf(to.normalized().y, -1.0, 1.0))
+	await get_tree().physics_frame
+
+	check(brain._should_headshot(), "a bot at arm's length goes for the head")
+	var chest := (foe.get_chest_position() - shooter.get_eye_position()).normalized()
+	var chest_angle := rad_to_deg((-shooter.global_transform.basis.z).angle_to(chest))
+	var tolerance := lerpf(9.0, 3.0, brain.skill) + (4.0 if brain.state == BotBrain.State.PUSH else 0.0)
+	check(chest_angle > tolerance,
+		"the chest reads %.0f deg off the head at arm's length (tolerance %.0f)" % [chest_angle, tolerance])
+
+	var intent := IntentSource.new()
+	intent.absolute_aim = true
+	brain._trigger(intent, 1.0 / 60.0)
+	check(intent.wish_fire, "a bot levelled on the head fires at arm's length")
+
+	# Running is for closing the distance, not for crossing the last few metres of it.
+	brain.target = foe
+	foe.global_position = Vector3(0, 0.2, -4.0)
+	await get_tree().physics_frame
+	check(brain._target_in_sprint_range(), "a target at four metres stops the sprint")
+	foe.global_position = Vector3(0, 0.2, -40.0)
+	await get_tree().physics_frame
+	check(not brain._target_in_sprint_range(), "a target across the map is worth sprinting for")
+
+	Game.phase = previous_phase
+	Settings.bot_difficulty = previous_difficulty
+	floor_node.queue_free()
+	shooter.queue_free()
+	foe.queue_free()
+	await get_tree().physics_frame
+
+
 func _test_bot_aim() -> void:
 	print("[bot aim]")
 	var previous_phase := Game.phase

@@ -127,6 +127,12 @@ Lane waypoints handed to the AI director: `(−20, 0, 0)`, `(0, 2.4, 0)`, `(20, 
   `tests/run_tests.gd` (`_test_stairs`) walks both flights square on and steered 20° and
   30° off the riser, checks that a 1.2 m cover panel still stops the body, and that the step
   height matches the baked `agent_max_climb`.
+- The relay ramps are the other shape of the same problem: 0.2 m risers on treads as narrow
+  as 0.35 m, both under the capsule's 0.8 m width, so the body meets every riser at a tread
+  edge and the contact normal comes back with half of it pointing up. The step's
+  "is this a riser" test therefore reads the normal's horizontal part rather than rejecting
+  anything with a vertical one, or the ramps stay unclimbable — the comms basement had no way
+  out and the deck no way up.
 - The staircase treads are solid blocks from the floor to their top, not slabs hanging over
   it. With 0.6 m slabs the upper treads left a crouch-height crawlspace underneath, and that
   was the one spot in the arena where a sliding body could share space with level geometry.
