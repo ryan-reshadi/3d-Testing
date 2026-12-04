@@ -121,6 +121,13 @@ func _build_gun() -> void:
 
 	var model := GunModel.build(stats, accent_color)
 	_gun = model
+	# A first-person weapon hangs 0.4 m from the eye, so any light behind the player throws
+	# a rifle-shaped shadow across the wall they are looking at. The head lamp made that
+	# shadow obvious: the gun is lit by the world like everything else and its silhouette
+	# landed right on the surface the lamp was lighting. The viewmodel is not a body in the
+	# room, so it casts nothing; the third-person weapon still does.
+	for child in _gun.find_children("*", "MeshInstance3D", true, false):
+		(child as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_gun)
 
 	# The viewmodel renders with the world FOV, so a life-size rifle 0.4 m from the eye
