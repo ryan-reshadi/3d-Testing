@@ -19,6 +19,11 @@ var _difficulty: HSlider
 var _sens_value: Label
 var _vol_value: Label
 var _diff_value: Label
+var _fov: HSlider
+var _fov_value: Label
+var _invert: CheckButton
+var _headbob: CheckButton
+var _fps: CheckButton
 
 
 func _ready() -> void:
@@ -174,6 +179,28 @@ func _build_settings() -> void:
 		_diff_value.text = "%d%%" % int(val * 100.0)
 	)
 
+	# The game already reads all four of these while it runs, so a screen that does not
+	# show them leaves them reachable only by editing settings.cfg by hand. The FPS flag
+	# was read by the HUD and never written anywhere at all.
+	var fov_row := _slider_row(v, "Field of view", 50.0, 110.0, 1.0, Settings.fov_base)
+	_fov = fov_row[0] as HSlider
+	_fov_value = fov_row[1] as Label
+	_fov_value.text = "%d°" % int(Settings.fov_base)
+	_fov.value_changed.connect(func(val: float) -> void:
+		Settings.fov_base = val
+		_fov_value.text = "%d°" % int(val)
+	)
+
+	_invert = _check_row(v, "Invert look Y", Settings.invert_y, func(on: bool) -> void:
+		Settings.invert_y = on
+	)
+	_headbob = _check_row(v, "Head bob", Settings.headbob_enabled, func(on: bool) -> void:
+		Settings.headbob_enabled = on
+	)
+	_fps = _check_row(v, "FPS counter", Settings.show_fps, func(on: bool) -> void:
+		Settings.show_fps = on
+	)
+
 	var close := UIStyle.make_button("BACK")
 	close.pressed.connect(_toggle_settings)
 	v.add_child(close)
@@ -200,7 +227,33 @@ func _slider_row(parent: VBoxContainer, text: String, min_v: float, max_v: float
 	readout.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	readout.clip_text = true
 	row.add_child(readout)
+	# A slider is written when the drag ends rather than every frame, so a session picks
+	# the value up even if the dialog is never closed with BACK.
+	slider.drag_ended.connect(func(_changed: bool) -> void: Settings.save_settings())
 	return [slider, readout]
+
+
+func _check_row(parent: VBoxContainer, text: String, value: bool, on_changed: Callable) -> CheckButton:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	parent.add_child(row)
+	var label := UIStyle.make_label(text, 13, UIStyle.DIM)
+	label.custom_minimum_size = Vector2(160, 0)
+	label.clip_text = true
+	row.add_child(label)
+	# The switch sits at the right edge, on the same line as the slider readouts above it.
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(spacer)
+	var box := CheckButton.new()
+	box.button_pressed = value
+	box.focus_mode = Control.FOCUS_NONE
+	box.toggled.connect(func(pressed: bool) -> void:
+		on_changed.call(pressed)
+		Settings.save_settings()
+	)
+	row.add_child(box)
+	return box
 
 
 func _toggle_settings() -> void:

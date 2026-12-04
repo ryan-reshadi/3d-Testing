@@ -16,6 +16,9 @@ var map_id: String = "foundry"
 ## Harnesses (headless tests, offscreen frame capture) set this false so the OS
 ## cursor is never grabbed, while gameplay still sees a captured pointer.
 var allow_capture: bool = true
+## Where the settings are written. The test scenes point this at a scratch file, so a suite
+## run never reads or writes the player's own settings.
+var path: String = PATH
 
 var _capture_requested: bool = false
 
@@ -52,6 +55,20 @@ func is_mouse_captured() -> bool:
 	return _capture_requested
 
 
+## Points the settings at a scratch file and restores the defaults in memory. Test scenes
+## call this before anything touches the settings screen.
+func use_scratch(scratch_path: String) -> void:
+	path = scratch_path
+	sensitivity = 0.0022
+	master_volume = 0.8
+	fov_base = 70.0
+	invert_y = false
+	show_fps = false
+	bot_difficulty = 0.55
+	headbob_enabled = true
+	map_id = MapCatalog.default_id()
+
+
 func save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("input", "sensitivity", sensitivity)
@@ -62,12 +79,12 @@ func save_settings() -> void:
 	cfg.set_value("game", "bot_difficulty", bot_difficulty)
 	cfg.set_value("game", "headbob", headbob_enabled)
 	cfg.set_value("game", "map_id", map_id)
-	cfg.save(PATH)
+	cfg.save(path)
 
 
 func load_settings() -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load(PATH) != OK:
+	if cfg.load(path) != OK:
 		apply_audio()
 		return
 	sensitivity = float(cfg.get_value("input", "sensitivity", sensitivity))

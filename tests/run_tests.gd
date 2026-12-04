@@ -48,6 +48,9 @@ func _ready() -> void:
 	# A suite run gets a blank profile of its own: it must neither read the player's progress
 	# and saved kits nor write its own kits over them.
 	Profile.use_scratch("user://profile_test.json")
+	# The settings screen writes the settings itself, so the suite points them at a scratch
+	# file too: a test run must never overwrite the player's own sensitivity or volume.
+	Settings.use_scratch("user://settings_test.cfg")
 	print("=== NULL SECTOR test run ===")
 	if "--maps-only" in OS.get_cmdline_user_args():
 		await _test_maps()
@@ -63,6 +66,7 @@ func _ready() -> void:
 	_test_loadouts()
 	_test_audio_assets()
 	_test_ui()
+	await _test_settings()
 	_test_score_pips()
 	_test_scoreboard_stats()
 	await _test_underpass()
@@ -431,6 +435,45 @@ func _test_ui() -> void:
 
 	Game.phase = previous_phase
 	Game.local_loadout = previous_loadout
+	layer.queue_free()
+	await get_tree().process_frame
+
+
+## The settings screen has to reach every value the game reads, not just the three it used
+## to show. FOV, invert-look, head bob and the FPS counter all persisted with no way to
+## change them, and `show_fps` was never written anywhere at all; a toggle also has to
+## reach the file at once, so a session started after this one picks it up.
+func _test_settings() -> void:
+	print("[settings]")
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var menu_ui := _instantiate_ui("res://ui/menu.gd", layer)
+	check(menu_ui != null, "menu built for the settings check")
+	if menu_ui != null:
+		menu_ui.call("_toggle_settings")
+		var fps: CheckButton = menu_ui.get("_fps")
+		var invert: CheckButton = menu_ui.get("_invert")
+		var bob: CheckButton = menu_ui.get("_headbob")
+		var fov: HSlider = menu_ui.get("_fov")
+		check(fps != null and invert != null and bob != null and fov != null,
+			"the settings screen has a row for every saved setting")
+		if fps != null:
+			check(fps.button_pressed == Settings.show_fps, "the FPS row opens on the saved value")
+			var before := Settings.show_fps
+			fps.button_pressed = not before
+			check(Settings.show_fps == not before, "the FPS row writes its setting")
+			var cfg := ConfigFile.new()
+			check(cfg.load(Settings.path) == OK, "a toggle writes the settings file")
+			check(bool(cfg.get_value("video", "show_fps", before)) == Settings.show_fps,
+				"the toggled value is the one on disk")
+			fps.button_pressed = before
+		if invert != null:
+			check(invert.button_pressed == Settings.invert_y, "the invert row opens on the saved value")
+		if bob != null:
+			check(bob.button_pressed == Settings.headbob_enabled, "the head-bob row opens on the saved value")
+		if fov != null:
+			check(is_equal_approx(fov.value, Settings.fov_base), "the FOV row opens on the saved value")
+		menu_ui.call("_toggle_settings")
 	layer.queue_free()
 	await get_tree().process_frame
 
@@ -3447,11 +3490,13 @@ func _test_close_range_fire() -> void:
 	brain._pause_left = 0.0
 	brain._burst_left = 0.0
 
-	# Levelled exactly on the head, the way `_aim` leaves the weapon at this range.
-	var to := foe.get_head_position() - shooter.get_eye_position()
-	shooter.yaw = atan2(-to.x, -to.z)
-	shooter.pitch = asin(clampf(to.normalized().y, -1.0, 1.0))
-	await get_tree().physics_frame
+	# Levelled exactly on the head, the way `_aim` leaves the weapon at this range. The pose
+	# is set on the transform rather than through the pawn's own tick, which would slew the
+	# aim back to the stub intent's zero and turn this into a test of the wrong thing.
+	# Two passes: turning the body moves the head the aim is measured from.
+	for i in 2:
+		var to := foe.get_head_position() - shooter.get_eye_position()
+		shooter.rotation = Vector3(asin(clampf(to.normalized().y, -1.0, 1.0)), atan2(-to.x, -to.z), 0.0)
 
 	check(brain._should_headshot(), "a bot at arm's length goes for the head")
 	var chest := (foe.get_chest_position() - shooter.get_eye_position()).normalized()
