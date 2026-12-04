@@ -33,6 +33,15 @@ var _hp_bg: MeshInstance3D
 var _hp_fill: MeshInstance3D
 var _hp_bg_mat: StandardMaterial3D
 var _hp_fill_mat: StandardMaterial3D
+var _glow_mat: StandardMaterial3D
+var _glow_bars: Array[MeshInstance3D] = []
+## Per bar: which axis it runs along and how long its edge is, so its cross-section can
+## be re-cut for distance without ever moving it off the body.
+var _bar_axis: Array[int] = []
+var _bar_len: Array[float] = []
+var _bar_thick: float = -1.0
+var _tracked: bool = false
+var _glow_t: float = 0.0
 
 var _walk_cycle: float = 0.0
 var _crouch: float = 0.0
@@ -68,6 +77,23 @@ const GRIP_BACK := 0.02
 const HP_BAR_WIDTH := 0.9
 const HP_BAR_HEIGHT := 0.058
 const HP_BAR_PIXELS := 96.0
+
+## A tracked enemy wears a cage of glowing bars along the edges of its own volumes: a
+## hollow outline, drawn with depth testing off, so a contact the recon kit has painted
+## is outlined through walls while the body inside the outline stays the body.
+const REVEAL_BAR := 0.012
+## Four bars along each axis, per body volume.
+const REVEAL_BARS_PER_VOLUME := 12
+## How hard the cage breathes while a track is live, and how fast.
+const REVEAL_GLOW_MIN := 1.2
+const REVEAL_GLOW_SWING := 0.4
+const REVEAL_GLOW_RATE := 7.0
+const REVEAL_ALPHA := 0.85
+## A rim has to be a couple of pixels wide at any range, so its bars thicken in screen
+## space as the target gets further away. The cap is the margin the rim is allowed to
+## stand proud of the body surface: the cage itself never grows off the silhouette.
+const REVEAL_BAR_PIXELS := 1.4
+const REVEAL_BAR_MAX := 0.06
 
 
 func build(class_def: ClassDef, p_team_color: Color, loadout: Loadout, p_name: String) -> void:
@@ -108,6 +134,8 @@ func build(class_def: ClassDef, p_team_color: Color, loadout: Loadout, p_name: S
 	_pack = Kit.make_rounded_box(Vector3(0.3 * bulk, 0.34, 0.14), Kit.solid_material(team_color.darkened(0.6)), 0.055, 4)
 	_pack.position = Vector3(0, 1.28, 0.19 * bulk)
 	add_child(_pack)
+
+	_build_reveal_glow()
 
 	# Shoulders scale with armour: Vanguards visibly wider than Sentinels.
 	_shoulder_l = _limb(Vector3(0.16 * bulk, 0.16 * bulk, 0.2), suit, Vector3(-SHOULDER_X * bulk, SHOULDER_Y + PAD_DROP, 0), 0.07 * bulk)
@@ -400,6 +428,7 @@ func set_dead() -> void:
 		_tag.visible = false
 	if _hp_bar != null:
 		_hp_bar.visible = false
+	_set_glow(false)
 
 
 func is_dead() -> bool:
@@ -454,6 +483,136 @@ func _process(delta: float) -> void:
 	_leg_r.rotation.x -= _crouch * 0.9
 	_pose_arms()
 	_update_tag()
+	_update_reveal_glow(delta)
+
+
+## The rim: thin bars along the edges of the body volumes, in flat additive ink with
+## depth testing off, so a tracked contact is outlined through walls while the body
+## inside the outline stays the body. The bars hang off the torso and head, so they take
+## the crouch without a second pose path.
+func _build_reveal_glow() -> void:
+	_glow_mat = StandardMaterial3D.new()
+	_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_glow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_glow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# The whole point of a reveal: a tracked body stays legible behind a wall.
+	_glow_mat.no_depth_test = true
+	_glow_mat.render_priority = 3
+	_glow_mat.albedo_color = _glow_tint()
+	_cage(_torso, Vector3(0.5 * bulk, 0.62, 0.28 * bulk))
+	_cage(_head, Vector3(0.22, 0.24, 0.22))
+	_set_glow(false)
+
+
+## Twelve bars along the edges of one box volume. Each bar runs the full length of its
+## edge, so the cage is hollow: nothing is drawn across a face.
+func _cage(volume: Node3D, size: Vector3) -> void:
+	var half := size * 0.5
+	for axis in 3:
+		for sa in [-1.0, 1.0]:
+			for sb in [-1.0, 1.0]:
+				var bar_size := Vector3.ONE * REVEAL_BAR
+				var at := Vector3.ZERO
+				match axis:
+					0:
+						bar_size.x = size.x + REVEAL_BAR
+						at = Vector3(0.0, sa * half.y, sb * half.z)
+					1:
+						bar_size.y = size.y + REVEAL_BAR
+						at = Vector3(sa * half.x, 0.0, sb * half.z)
+					_:
+						bar_size.z = size.z + REVEAL_BAR
+						at = Vector3(sa * half.x, sb * half.y, 0.0)
+				var bar := Kit.make_box(bar_size, _glow_mat)
+				bar.position = at
+				volume.add_child(bar)
+				_glow_bars.append(bar)
+				_bar_axis.append(axis)
+				_bar_len.append(size[axis])
+
+
+## Additive ink at the current breathe of the track.
+func _glow_tint() -> Color:
+	var k := REVEAL_GLOW_MIN + REVEAL_GLOW_SWING * (0.5 + 0.5 * sin(_glow_t * REVEAL_GLOW_RATE))
+	return Color(UIStyle.WARN.r * k, UIStyle.WARN.g * k, UIStyle.WARN.b * k, REVEAL_ALPHA)
+
+
+## Whether `body` should wear the tracking outline for `viewer`: a living enemy that the
+## viewer's squad has revealed or marked. A teammate never glows, and neither does an
+## enemy nobody has painted.
+static func is_tracked_by(body: Pawn, viewer: Pawn) -> bool:
+	if body == null or viewer == null or not is_instance_valid(body) or not is_instance_valid(viewer):
+		return false
+	if body == viewer or body.team == viewer.team or not body.is_alive:
+		return false
+	return body.is_revealed_to(viewer.team) or body.is_marked()
+
+
+func _update_reveal_glow(delta: float) -> void:
+	if _glow_bars.is_empty():
+		return
+	var body := get_parent() as Pawn
+	var on := is_tracked_by(body, Game.local_pawn)
+	if on != _tracked:
+		_set_glow(on)
+	if not on:
+		return
+	# Breathe: a steady cage reads as part of the body, a pulsing one reads as a track.
+	_glow_t += delta
+	_glow_mat.albedo_color = _glow_tint()
+	# A rim is a few centimetres of bar: thicken the bars for distance instead of growing
+	# the cage, so the band keeps tracing the body however far the contact stands.
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or body == null:
+		return
+	var vp_h := maxf(64.0, get_viewport().get_visible_rect().size.y)
+	var away := maxf(0.5, cam.global_position.distance_to(body.get_head_position()))
+	var px_per_m := vp_h / (2.0 * away * tan(deg_to_rad(cam.fov) * 0.5))
+	_set_rim_thickness(rim_thickness(px_per_m))
+
+
+## Bar cross-section that keeps the rim about REVEAL_BAR_PIXELS wide without letting it
+## stand further off the body than REVEAL_BAR_MAX.
+static func rim_thickness(px_per_meter: float) -> float:
+	return clampf(REVEAL_BAR_PIXELS / maxf(0.0001, px_per_meter), REVEAL_BAR, REVEAL_BAR_MAX)
+
+
+## Re-cuts every bar's cross-section. The bar stays on its body edge: only the two axes
+## across the edge change, and the axis along it grows by the same amount so corners meet.
+func _set_rim_thickness(thick: float) -> void:
+	if absf(thick - _bar_thick) < 0.002:
+		return
+	_bar_thick = thick
+	for i in _glow_bars.size():
+		var mesh := _glow_bars[i].mesh as BoxMesh
+		if mesh == null:
+			continue
+		var sz := Vector3.ONE * thick
+		match _bar_axis[i]:
+			0: sz.x = _bar_len[i] + thick
+			1: sz.y = _bar_len[i] + thick
+			_: sz.z = _bar_len[i] + thick
+		mesh.size = sz
+
+
+func _set_glow(on: bool) -> void:
+	_tracked = on
+	for bar in _glow_bars:
+		bar.visible = on
+
+
+## What the cage is doing, for the harness.
+func reveal_glow_visible() -> bool:
+	return not _glow_bars.is_empty() and _glow_bars[0].visible
+
+
+func reveal_glow_through_walls() -> bool:
+	return _glow_mat != null and _glow_mat.no_depth_test
+
+
+func reveal_glow_bar_count() -> int:
+	return _glow_bars.size()
 
 
 func flash_team_color() -> void:

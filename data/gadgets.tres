@@ -74,22 +74,22 @@ script = ExtResource("2_gd")
 id = "drone"
 display_name = "Scout Drone"
 kind = "drone"
-cooldown = 22.0
-radius = 14.0
-duration = 10.0
+cooldown = 18.0
+radius = 22.0
+duration = 14.0
 power = 1.0
-description = "Orbits you and pings every enemy it sees."
+description = "Orbits you and pings every enemy within 22 m it can see."
 
 [sub_resource type="Resource" id="g_pulse"]
 script = ExtResource("2_gd")
 id = "pulse"
 display_name = "Recon Pulse"
 kind = "pulse"
-cooldown = 20.0
-radius = 16.0
-duration = 3.0
+cooldown = 17.0
+radius = 28.0
+duration = 6.0
 power = 1.0
-description = "Reveals nearby enemies to the whole team, through walls."
+description = "Reveals enemies within 28 m to the whole team, through walls."
 
 [sub_resource type="Resource" id="g_stance"]
 script = ExtResource("2_gd")

@@ -92,6 +92,7 @@ func _ready() -> void:
 	await _test_cover_use()
 	await _test_suppression()
 	await _test_support_rear()
+	await _test_recon()
 	await _test_role_line()
 	await _test_debug_overlay()
 	await _test_bot_match()
@@ -1634,6 +1635,102 @@ func _test_ultimates() -> void:
 	Game.phase = previous_phase
 	victim.queue_free()
 	pawn.queue_free()
+	await get_tree().process_frame
+
+
+# --- recon kit ---------------------------------------------------------------
+
+## The recon kit has to reach across a lane and leave the contact glowing: a reveal the
+## squad cannot see is only a number in a toast.
+func _test_recon() -> void:
+	print("[recon]")
+	var pulse: GadgetDef = Db.gadget("pulse")
+	var drone: GadgetDef = Db.gadget("drone")
+	var swarm: UltimateDef = Db.ultimates.get("ult_swarm", null)
+	var oracle: UltimateDef = Db.ultimates.get("ult_oracle", null)
+	check(pulse != null and pulse.radius >= 26.0,
+		"the recon pulse reaches the far side of a lane (%.1f m)" % (pulse.radius if pulse != null else 0.0))
+	check(pulse != null and pulse.duration >= 5.0,
+		"a pulsed contact stays painted long enough to act on (%.1f s)" % (pulse.duration if pulse != null else 0.0))
+	check(drone != null and drone.radius >= 20.0,
+		"the scout drone looks past the next doorway (%.1f m)" % (drone.radius if drone != null else 0.0))
+	check(drone != null and drone.duration >= 12.0,
+		"the drone stays up for a push (%.1f s)" % (drone.duration if drone != null else 0.0))
+	check(swarm != null and swarm.radius >= 20.0,
+		"the recon swarm paints at the same reach (%.1f m)" % (swarm.radius if swarm != null else 0.0))
+	check(oracle != null and oracle.duration >= 7.0,
+		"the oracle sweep holds the whole squad's picture (%.1f s)" % (oracle.duration if oracle != null else 0.0))
+
+	# The glow follows the same timers the minimap reads: enemies that are revealed or
+	# marked, never teammates, never an untracked body.
+	var viewer := _make_pawn("sentinel")
+	var enemy := _make_pawn("ranger")
+	enemy.team = 1
+	enemy.revealed_until = 0.0
+	enemy.marked_until = 0.0
+	check(not PawnModel.is_tracked_by(enemy, viewer), "an unpainted enemy does not glow")
+	check(not PawnModel.is_tracked_by(enemy, enemy), "a pawn never glows for itself")
+	enemy.revealed_until = Time.get_ticks_msec() / 1000.0 + 3.0
+	check(PawnModel.is_tracked_by(enemy, viewer), "a revealed enemy glows for the squad that painted it")
+	enemy.revealed_until = 0.0
+	enemy.marked_until = Time.get_ticks_msec() / 1000.0 + 3.0
+	check(PawnModel.is_tracked_by(enemy, viewer), "a marked enemy glows too")
+	var mate := _make_pawn("warden")
+	mate.revealed_until = Time.get_ticks_msec() / 1000.0 + 3.0
+	check(not PawnModel.is_tracked_by(mate, viewer), "a teammate never wears the tracking glow")
+
+	# The shell itself: off until a track is live, and drawn with depth testing off so a
+	# tracked body is legible through a wall.
+	var model := PawnModel.new()
+	add_child(model)
+	model.build(Db.classes["sentinel"], Color(0.3, 0.6, 1.0), Db.default_loadout("sentinel"), "Recon")
+	check(model.reveal_glow_bar_count() == 2 * PawnModel.REVEAL_BARS_PER_VOLUME,
+		"the outline cages both body volumes (%d bars)" % model.reveal_glow_bar_count())
+	check(PawnModel.REVEAL_BAR < 0.03,
+		"the outline is a thin rim, not a filled body (%.3f m bars)" % PawnModel.REVEAL_BAR)
+	check(model.reveal_glow_through_walls(), "the outline draws through walls")
+	check(not model.reveal_glow_visible(), "the outline stays off until something is tracked")
+	model._set_glow(true)
+	check(model.reveal_glow_visible(), "the outline switches on with a live track")
+	model._set_glow(false)
+	check(not model.reveal_glow_visible(), "the outline clears when the track expires")
+	# Hollow by construction: every bar runs one edge and is thin across the other two
+	# axes, so nothing is ever drawn across a face of the body.
+	var thin := 0
+	var bars: Array = model.get("_glow_bars")
+	for bar in bars:
+		var sz: Vector3 = (bar as MeshInstance3D).mesh.size
+		var narrow := 0
+		for axis in 3:
+			if sz[axis] <= PawnModel.REVEAL_BAR * 1.5:
+				narrow += 1
+		if narrow >= 2:
+			thin += 1
+	check(thin == bars.size() and thin > 0,
+		"every outline bar is thin, so the cage is hollow (%d of %d)" % [thin, bars.size()])
+	# At range the band thickens in screen space; the cage itself never grows off the
+	# silhouette. 75 degrees over 720 px is the project's camera and viewport.
+	var far_px := 720.0 / (2.0 * 25.0 * tan(deg_to_rad(75.0) * 0.5))
+	var far_thick := PawnModel.rim_thickness(far_px)
+	check(far_thick <= PawnModel.REVEAL_BAR_MAX + 0.0001,
+		"the rim never stands more than %.0f cm off the body (%.3f m at 25 m)" % [
+			PawnModel.REVEAL_BAR_MAX * 100.0, far_thick])
+	check(far_thick * far_px >= 0.9,
+		"the rim is still about a pixel wide at 25 m (%.2f px)" % (far_thick * far_px))
+	var near_thick := PawnModel.rim_thickness(720.0 / (2.0 * 5.0 * tan(deg_to_rad(75.0) * 0.5)))
+	check(near_thick < 0.02 and near_thick >= PawnModel.REVEAL_BAR,
+		"up close the rim is a thin bar, not a slab (%.3f m)" % near_thick)
+	var off_body := 0
+	for bar in bars:
+		var at: Vector3 = (bar as MeshInstance3D).position
+		if absf(at.x) > 0.26 or absf(at.y) > 0.32 or absf(at.z) > 0.15:
+			off_body += 1
+	check(off_body == 0,
+		"every rim bar sits on a body edge, not in a floating box (%d off-body)" % off_body)
+	model.queue_free()
+	viewer.queue_free()
+	enemy.queue_free()
+	mate.queue_free()
 	await get_tree().process_frame
 
 
