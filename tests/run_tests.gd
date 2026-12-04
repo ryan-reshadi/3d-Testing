@@ -542,9 +542,9 @@ func _test_underpass() -> void:
 
 ## A riser is a wall to CharacterBody3D, so the pawn used to stop dead at the first tread and
 ## every step had to be jumped. Both flights have to carry a body that only holds forward:
-## the bridge stairs (0.6 m rises) and the stairwell (0.5 m), square on and steered at an
-## angle, and waist-high cover must keep stopping it so the step rule is a stair rule and not
-## a ramp. The view is checked too: the body snaps up a tread, the camera arrives behind it.
+## the bridge stairs (0.6 m rises) and the stairwell (0.5 m), square on and steered 20 degrees
+## off the riser, and waist-high cover must keep stopping it so the step rule is a stair rule
+## and not a ramp. The view is checked too: the body snaps up a tread, the camera follows.
 func _test_stairs() -> void:
 	print("[stairs]")
 	var host := Node3D.new()
@@ -613,11 +613,14 @@ func _test_stairs() -> void:
 	skewed.global_position = Vector3(4.0, Foundry.UNDER_Y + 0.1, 0)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
-	skewed.intent.move_dir = Vector2(1, 0.58).normalized()
+	# 20 degrees, not more: the flight is 6 m wide and a body steered harder than this slides
+	# along the riser faces out of the flight before it reaches the deck, which is the body
+	# ending up somewhere it was aimed and not a step that failed.
+	skewed.intent.move_dir = Vector2(1, 0.36).normalized()
 	for i in 120:
 		await get_tree().physics_frame
 	if skewed.global_position.y < -0.3:
-		walked.append("stairwell at 30 degrees: ended %s" % str(skewed.global_position.snapped(Vector3(0.01, 0.01, 0.01))))
+		walked.append("stairwell at 20 degrees: ended %s" % str(skewed.global_position.snapped(Vector3(0.01, 0.01, 0.01))))
 	skewed.queue_free()
 	await get_tree().physics_frame
 

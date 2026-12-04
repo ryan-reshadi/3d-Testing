@@ -27,7 +27,8 @@ const STEP_HEIGHT := 0.75
 const STEP_SMOOTH := 14.0
 ## How far past a riser's face the body lands when it steps up: enough of the foot over the
 ## tread that it does not work its way back off the edge, and inside the 0.75 m stairwell
-## treads so the body clears the next riser.
+## treads so the body clears the next riser. The landing is trimmed to the tread actually
+## found, so this is an upper bound rather than a fixed stride.
 const STEP_LAND := 0.15
 ## The shallowest angle at which a wall still counts as a riser to walk up. Facing it at less
 ## than this is sliding alongside it, not climbing it.
@@ -107,6 +108,10 @@ var _step_accum: float = 0.0
 var _was_on_floor: bool = true
 var _fall_speed: float = 0.0
 var _current_speed: float = 0.0
+## How long the body still owes for the ground its last step covered, in seconds. A step
+## moves further than walking would have, so without this a fine tread is met again on the
+## very next frame and the climb chains into a sprint up the ramp.
+var _step_hold: float = 0.0
 ## How far the eye still trails the body after a step, in metres.
 var _step_view: float = 0.0
 
@@ -325,12 +330,17 @@ func _apply_movement(delta: float) -> void:
 			_start_slide()
 	_slide_down = intent.wish_slide
 
+	# The speed the intent is steering for, before the solver gets a say. A body pressed against
+	# a riser resolves to almost no velocity, and a step paced off that figure holds it there
+	# for half a second at a time, which stops the climb altogether.
+	var want_speed := 0.0
 	if slide_timer > 0.0:
 		slide_timer = maxf(0.0, slide_timer - delta)
 		var t := clampf(1.0 - slide_timer / SLIDE_DURATION, 0.0, 1.0)
 		var spd := lerpf(SLIDE_SPEED, CROUCH_SPEED, t)
 		velocity.x = slide_dir.x * spd
 		velocity.z = slide_dir.z * spd
+		want_speed = spd
 	else:
 		var speed_scale := class_def.speed_mult * stats.move_mult * speed_multiplier()
 		var target := WALK_SPEED * speed_scale
@@ -340,6 +350,7 @@ func _apply_movement(delta: float) -> void:
 			target = CROUCH_SPEED * speed_scale
 		if ads > 0.2:
 			target *= ADS_MULT
+		want_speed = target * wish.length()
 		var accel := ACCEL_GROUND if is_on_floor() else ACCEL_AIR
 		var horiz := Vector3(velocity.x, 0.0, velocity.z)
 		horiz = horiz.move_toward(wish * target, accel * delta)
@@ -361,8 +372,10 @@ func _apply_movement(delta: float) -> void:
 	# stand across to be a step rather than a wall to slide along.
 	var asked := Vector3(velocity.x, 0.0, velocity.z) * delta
 	move_and_slide()
+	# The balance of the last step is worked off while the body walks the tread.
+	_step_hold = maxf(0.0, _step_hold - delta)
 	if is_on_floor():
-		_step_up(asked)
+		_step_up(asked, want_speed)
 
 	if is_on_floor() and not _was_on_floor:
 		if _fall_speed > 5.0 and camera != null:
@@ -393,9 +406,9 @@ func _apply_movement(delta: float) -> void:
 ## The landing is taken from the contact point, not from the frame's motion, so it is the
 ## same small step onto the tread however obliquely the riser was met. The lift and the
 ## stride both have to be clear, which is what keeps a chest-high wall a wall.
-func _step_up(asked: Vector3) -> void:
+func _step_up(asked: Vector3, speed: float) -> void:
 	var flat := Vector3(asked.x, 0.0, asked.z)
-	if flat.length() < 0.0005:
+	if flat.length() < 0.0005 or _step_hold > 0.0:
 		return
 	var riser := _riser_under(flat.normalized())
 	if riser.is_empty():
@@ -403,32 +416,75 @@ func _step_up(asked: Vector3) -> void:
 	var out: Vector3 = riser["normal"]
 	var contact: Vector3 = riser["position"]
 	var start := global_transform
-	# No room overhead means there is no step to take, only a ceiling to walk under.
-	if test_move(start, Vector3.UP * STEP_HEIGHT):
-		return
 	var into := Vector3(-out.x, 0.0, -out.z).normalized()
 	# The contact sits on the capsule's skin, so this is how far the face still is; the floor
 	# of a radius keeps the landing on the tread even when the contact is reported short.
 	var gap := maxf(0.0, Vector2(global_position.x - contact.x, global_position.z - contact.z).dot(Vector2(out.x, out.z)))
-	var stride := into * (maxf(gap, CAPSULE_RADIUS) + STEP_LAND)
+	var land := maxf(gap, CAPSULE_RADIUS) + STEP_LAND
+	var step := into * land
+	# The tread is found before the body moves: only the height actually being stepped has to
+	# be clear, and lifting a whole STEP_HEIGHT under a low ceiling (the relay ramps come up
+	# under the deck and the catwalk) refuses steps the body has room for.
+	var probe := start.origin + Vector3.UP * STEP_HEIGHT + step
+	var rise := _step_rise(probe, start.origin.y)
+	if is_nan(rise):
+		return
+	# Only the riser actually being stepped has to fit over the body's head; the relay ramps
+	# come up under the deck and the catwalk, where a whole STEP_HEIGHT of lift does not fit.
+	if test_move(start, Vector3.UP * (rise + 0.02)):
+		return
 	var lifted := Transform3D(start.basis, start.origin + Vector3.UP * STEP_HEIGHT)
-	# Clear at step height, or the body is being asked to step into something taller.
-	if test_move(lifted, stride):
+	# Clear on the way in at step height, or the body is being asked to step into something
+	# taller than it can climb. This sweep stays at the full height, not the landing's: on a
+	# narrow tread the capsule is wider than the step and would graze the riser ahead.
+	if test_move(lifted, step):
 		return
-	var spot := lifted.origin + stride
-	var query := PhysicsRayQueryParameters3D.create(spot + Vector3.UP * 0.02, spot - Vector3.UP * (STEP_HEIGHT + 0.02), Kit.WORLD_LAYER)
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.is_empty():
-		return
-	# The surface under the new spot is the step: a millimetre of it is the floor we came
-	# from, and anything above STEP_HEIGHT is a wall the body has no business climbing.
-	var rise: float = (hit["position"] as Vector3).y - start.origin.y
-	if rise <= 0.01 or rise > STEP_HEIGHT:
-		return
+	var spot := start.origin + Vector3.UP * (rise + 0.02) + step
+	# Stay on the tread: a landing that reaches into the riser ahead leaves the capsule inside
+	# it, and the solver answers by shoving the body back off the step. The room still in front
+	# is measured rather than assumed, so the landing follows the tread it lands on. Treads
+	# narrower than the body have no such landing, and there the hold below sets the pace.
+	var room := _step_room(spot, start.origin.y + rise, into)
+	var trimmed := land + room - CAPSULE_RADIUS - 0.02
+	if trimmed < land and trimmed >= CAPSULE_RADIUS + 0.04:
+		step = into * trimmed
+		spot = lifted.origin + step
+		rise = _step_rise(spot, start.origin.y)
+		if is_nan(rise) or test_move(lifted, step):
+			return
 	global_position = Vector3(spot.x, start.origin.y + rise + 0.02, spot.z)
 	velocity.y = 0.0
 	# The body takes the whole step at once; the eye is left behind for the camera to follow.
 	_step_view = clampf(_step_view + rise, 0.0, STEP_HEIGHT)
+	# And it pays for the ground it covered without walking it. A 0.35 m tread is met again on
+	# the next frame otherwise, which is how the ramps came to be climbed at twice walking pace.
+	# The cap keeps a creep into a stair from freezing the body for a second at a time.
+	_step_hold = clampf(step.length() / maxf(speed, 0.5), 0.0, 0.25)
+
+
+## How far the surface under a probe spot is above the feet, or NAN when there is no step
+## there. A millimetre of it is the floor we came from, and anything above STEP_HEIGHT is a
+## wall the body has no business climbing.
+func _step_rise(spot: Vector3, feet: float) -> float:
+	var query := PhysicsRayQueryParameters3D.create(spot + Vector3.UP * 0.02, spot - Vector3.UP * (STEP_HEIGHT + 0.02), Kit.WORLD_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return NAN
+	var rise: float = (hit["position"] as Vector3).y - feet
+	if rise <= 0.01 or rise > STEP_HEIGHT:
+		return NAN
+	return rise
+
+
+## How much tread is left in front of a landing spot, as the distance to the next riser. INF
+## when the tread runs on further than the body is wide, because such a landing is clear.
+func _step_room(spot: Vector3, surface: float, into: Vector3) -> float:
+	var from := Vector3(spot.x, surface + 0.05, spot.z)
+	var query := PhysicsRayQueryParameters3D.create(from, from + into * (CAPSULE_RADIUS + 0.1), Kit.WORLD_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return INF
+	return ((hit["position"] as Vector3) - from).length()
 
 
 ## The wall this frame's run ran into, or empty when the body is not pressed against one

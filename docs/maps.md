@@ -124,9 +124,13 @@ Lane waypoints handed to the AI director: `(−20, 0, 0)`, `(0, 2.4, 0)`, `(20, 
   triggered by the riser the body actually ran into (`Pawn._riser_under`), not by how much
   of the frame's run the solver cut: the old rule only fired square on, so an oblique
   approach slid along the face without climbing at all.
-  `tests/run_tests.gd` (`_test_stairs`) walks both flights square on and steered 20° and
-  30° off the riser, checks that a 1.2 m cover panel still stops the body, and that the step
-  height matches the baked `agent_max_climb`.
+- A step covers ground the body did not walk, so `Pawn` charges it back as a hold
+  (`_step_hold`, the distance over the speed being steered) and trims the landing to the tread
+  found ahead. Without both, Relay Station's 0.43 m and 0.35 m treads are met again on the
+  next frame and the ramps are climbed at 12 m/s in 0.2-0.4 m hops instead of at walking pace.
+  `tests/run_tests.gd` (`_test_stairs`, `_test_ramps`) walks both arena flights square on and
+  steered 20° off the riser, both relay ramps, checks that a 1.2 m cover panel still stops the
+  body, and that the step height matches the baked `agent_max_climb`.
 - The relay ramps are the other shape of the same problem: 0.2 m risers on treads as narrow
   as 0.35 m, both under the capsule's 0.8 m width, so the body meets every riser at a tread
   edge and the contact normal comes back with half of it pointing up. The step's
