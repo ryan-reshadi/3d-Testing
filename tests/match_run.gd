@@ -7,7 +7,7 @@ extends Node
 ## the shipping clock, and the harness watches the real phase machine:
 ##   - best-of-7 resolving to a recorded winner at four round wins
 ##   - the 3 s deploy freeze blocking move and fire, then releasing both
-##   - two ability charges per round, a third use refused, back to two next round
+##   - an ability's cooldown blocking the next cast until its timer runs out
 ##   - death being terminal for the round (spectate, same pawn, no respawn)
 ##   - a mid-round joiner getting no pawn until the next round
 ##   - a disconnect handing the living pawn to a bot with HP and position intact
@@ -113,7 +113,7 @@ func _match_to_four() -> void:
 	check(Game.round_index >= 4 and Game.round_index <= 7, "a best-of-7 finishes inside seven rounds (%d)" % Game.round_index)
 
 
-## Round one: freeze gate, ability charges, death and spectating, late join.
+## Round one: freeze gate, ability cooldowns, death and spectating, late join.
 func _round_one_probe() -> void:
 	print("[round 1] freeze, abilities, death, late join")
 	var probe := Game.local_pawn
@@ -132,7 +132,7 @@ func _round_one_probe() -> void:
 	stub.wish_fire_pressed = true
 	probe.intent = stub
 
-	check(probe.abilities.charges == [2, 2], "abilities start the round with two charges each (%s)" % str(probe.abilities.charges))
+	check(probe.abilities.cooldowns == [0.0, 0.0], "abilities start the round with no cooldown (%s)" % str(probe.abilities.cooldowns))
 
 	# --- deploy freeze -------------------------------------------------------
 	var ammo0: int = probe.weapon.ammo
@@ -167,22 +167,24 @@ func _round_one_probe() -> void:
 	for i in 4:
 		await get_tree().physics_frame
 
-	# --- ability charges -----------------------------------------------------
+	# --- ability cooldowns ---------------------------------------------------
+	# The probe's own input path casts, so this exercises the same route a player uses; the
+	# timer is run forward by hand because twenty seconds of it would stall the match probe.
 	var ab := probe.abilities
-	check(ab.charges_left(0) == 2, "ability 1 has two charges at the round start")
-	check(ab.charges_left(1) == 2, "ability 2 has two charges at the round start")
-	stub.wish_ability = 0
-	for i in 3:
-		await get_tree().physics_frame
-	check(ab.charges_left(0) == 1, "one use spends one charge (%d left)" % ab.charges_left(0))
-	stub.wish_ability = 0
-	for i in 3:
-		await get_tree().physics_frame
-	check(ab.charges_left(0) == 0, "the second use spends the last charge")
-	stub.wish_ability = 0
-	for i in 3:
-		await get_tree().physics_frame
-	check(ab.charges_left(0) == 0, "a third use is refused at zero charges")
+	var gadget: GadgetDef = ab.slot(0)
+	check(gadget != null, "the probe carries an ability in its first slot")
+	if gadget != null:
+		check(ab.ready(0) and ab.ready(1), "both ability slots open ready (%s)" % str(ab.cooldowns))
+		stub.wish_ability = 0
+		for i in 3:
+			await get_tree().physics_frame
+		approx(ab.cooldown_left(0), gadget.cooldown, 0.25, "a cast starts the slot's own cooldown")
+		check(not ab.ready(0), "the slot is not ready while its cooldown runs")
+		check(not ab.use(0), "a second cast is refused during the cooldown")
+		check(ab.ready(1), "the other slot is unaffected by the first slot's cooldown")
+		ab.tick(gadget.cooldown + 0.01)
+		check(ab.ready(0), "the ability comes back when the cooldown runs out")
+		check(ab.use(0), "the ability casts again once it is ready")
 
 	# --- one life: death is terminal for the round ---------------------------
 	var slot := probe.slot
