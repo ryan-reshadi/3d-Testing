@@ -393,24 +393,34 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 		gun.sight_height = rail_y + 0.026
 	elif optic_kind == "scope" or optic_kind == "scope3" or optic_kind == "scope4":
 		gun.has_scope = true
-		# The 4x gets the longer tube and the larger ocular; the 3x is today's tube.
-		var ocular := 0.025 if optic_kind == "scope4" else 0.023
+		# The 4x gets the longer tube and the larger ocular; the 3x and the marksman's
+		# 2.5x share the smaller one.
+		var big: bool = optic_kind == "scope4"
 		var tube_len: float = 0.1 + (stats.zoom - 1.5) * 0.04
-		var axis: float = 0.048 if optic_kind == "scope4" else 0.042
+		# A marksman's eye is ~50 px across at 2.5x, and the window used to spend most of
+		# that on tube wall and on a glow ring drawn across the middle of the glass, which
+		# left a thumb-sized hole to find a target through. The wall is now 3 mm on a 50 mm
+		# ocular and the ring sits on the ocular's own rim, so the window is glass edge to
+		# edge and the reticle is what marks the aim point inside it.
+		var glass_r: float = 0.0255 if big else 0.0245
+		var tube_r: float = glass_r + 0.003
+		var axis: float = tube_r + 0.017
 		# Open tube plus a dark liner. The old capped cylinder put a metal disc on the
 		# sight line; looking down an open, double-sided tube shows the target through it.
-		_cyl(o, 0.023, tube_len, Vector3(0, axis, 0), _shell(metal), 20, Vector3(PI * 0.5, 0, 0), false)
-		_cyl(o, 0.0195, tube_len * 0.96, Vector3(0, axis, 0), _shell(material("rubber")), 16, Vector3(PI * 0.5, 0, 0), false)
+		_cyl(o, tube_r, tube_len, Vector3(0, axis, 0), _shell(metal), 24, Vector3(PI * 0.5, 0, 0), false)
+		_cyl(o, glass_r, tube_len * 0.96, Vector3(0, axis, 0), _shell(material("rubber")), 20, Vector3(PI * 0.5, 0, 0), false)
 		# Rounded bezels at both ends and rings that clamp the tube to the rail.
 		for z in [-tube_len * 0.5, tube_len * 0.5]:
-			_bezel(o, ocular + 0.0005, 0.004, Vector3(0, axis, z), metal, 20)
+			_bezel(o, tube_r + 0.0012, 0.0035, Vector3(0, axis, z), metal, 24)
 		for z in [-tube_len * 0.3, tube_len * 0.3]:
-			_rounded(o, Vector3(0.05, 0.022, 0.016), Vector3(0, axis - 0.021, z), metal, 0.008, 4)
+			_rounded(o, Vector3(tube_r * 2.1, 0.02, 0.014), Vector3(0, axis - tube_r + 0.003, z), metal, 0.007, 4)
 		# Glass front and rear, and a holographic reticle on the optical axis.
-		_lens(o, 0.019 * (ocular / 0.023), Vector3(0, axis, -tube_len * 0.5 + 0.001), lens_glass, 24)
-		_lens(o, 0.019 * (ocular / 0.023), Vector3(0, axis, tube_len * 0.5 - 0.001), lens_glass, 24)
-		_bezel(o, 0.0115, 0.0014, Vector3(0, axis, tube_len * 0.5 - 0.0005), rim_glow, 20)
-		_reticle(o, Vector3(0, axis, tube_len * 0.5 - 0.0005), ink, holo, 0.0195 * 0.62)
+		_lens(o, glass_r - 0.001, Vector3(0, axis, -tube_len * 0.5 + 0.001), lens_glass, 28)
+		_lens(o, glass_r - 0.001, Vector3(0, axis, tube_len * 0.5 - 0.001), lens_glass, 28)
+		# The ocular's rim, outside the glass rather than over it, and the reticle scaled to
+		# the glass it sits in: ticks and a dot stay a fixed share of the window at any zoom.
+		_bezel(o, tube_r + 0.0011, 0.0012, Vector3(0, axis, tube_len * 0.5 + 0.0002), rim_glow, 24)
+		_reticle(o, Vector3(0, axis, tube_len * 0.5 - 0.0005), ink, holo, (glass_r - 0.001) * 0.62)
 		gun.sight_height = rail_y + axis
 	else:
 		# Reflex sight: rounded posts, a torus hood and a translucent lens with a

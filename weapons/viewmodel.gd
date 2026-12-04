@@ -17,7 +17,7 @@ var _sight := 0.075
 ## Distance from the eye to the weapon at ADS, at the standard sight's magnification: an
 ## arm's length, close enough that the receiver and the optic read at full size in the
 ## sight picture instead of floating at the far end of the frame.
-const ADS_DIST := 0.54
+const ADS_DIST := 0.47
 ## The sight every weapon ships with. The hold is only pushed out by what a mounted optic
 ## magnifies above this, so the standard sight's pose is the same on every weapon.
 const STANDARD_ZOOM := 1.5
@@ -206,15 +206,19 @@ func _build_rig() -> void:
 func trigger_fire() -> void:
 	_kick = minf(_kick + 1.0, 2.2)
 	_flash_t = 0.05
+	# Aimed, the muzzle sits about 0.3 m from the eye and inside the sight picture, so the
+	# flash flared over the exact pixels the player was aiming at. A shot down the optic
+	# shows none of it: the map, the recoil and the report already say the gun fired.
+	var aimed: bool = pawn != null and pawn.ads_frac() > 0.5
 	if _flash != null:
-		_flash.visible = true
+		_flash.visible = not aimed
 		# No size or spin jitter: the sprite is a radial gradient, so spinning it changes
 		# nothing a player can see while it inflated the quad's bounding box by up to 41%,
 		# and a random size swung the footprint 15% either way. The flash is fitted, full
 		# stop: every weapon, every shot, the same share of the frame.
 		_flash.scale = Vector3.ONE * _flash_scale_for_screen()
 	if _flash_light != null:
-		_flash_light.light_energy = 1.8
+		_flash_light.light_energy = 0.0 if aimed else 1.8
 
 
 ## Scale for the quad that covers FLASH_SCREEN of the frame height where the muzzle is,
@@ -299,7 +303,9 @@ func _process(delta: float) -> void:
 	# reload overlay back into the base every frame, so the gun settled at
 	# target + overlay/k (about 3x the authored dip at 60 fps) and snapped back at the
 	# end of a reload. The exponential factor is also hitch-proof: it never reaches 1.
-	var k := 1.0 - exp(-delta * 18.0)
+	# 24/s rather than 18: the aim pose should arrive with the zoom, not trail it, so the
+	# sight is steady on the target a beat sooner after the button goes down.
+	var k := 1.0 - exp(-delta * 24.0)
 	_base_pos = _base_pos.lerp(pos, k)
 	_base_rot = _base_rot.lerp(rot, k)
 	# The reload overlay goes on top of the smoothed pose, not through it: the choreography

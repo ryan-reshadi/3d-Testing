@@ -50,9 +50,13 @@ LOADOUT (choose kit) → FREEZE (3 s, frozen) → LIVE (2:30) → ROUND_END (4 s
 - ADS blends over the weapon's `ads_time` (0.15 s pistol → 0.55 s sniper).
 - FOV: 70° hip → `min(70 / (optic_zoom × 1.3), 55)`; the standard 1.5× sight lands at
   36°, the 4× marksman at the 14° floor.
-- The viewmodel holds 0.54 m from the eye at the standard sight and backs off with the
+- The viewmodel holds 0.47 m from the eye at the standard sight and backs off with the
   optic's magnification above it, so a 4× stock does not fill the frame; recoil only
-  takes a third of its backward throw while aiming.
+  takes a third of its backward throw while aiming, and an aimed shot draws no muzzle
+  flash at all, because at that range the muzzle sits inside the sight picture.
+- Scope windows are wide glass behind a 3 mm wall, with the accent ring on the ocular's
+  rim instead of across the view: the marksman's 2.5× sight shows ~68 px of map with the
+  reticle drawn as a fixed share of it (ticks plus a centre dot).
 - Mouse sensitivity scales with current FOV, so zoom does not change muscle memory.
 - Spread and bloom use the ADS values while aiming; movement bloom is reduced by stance.
 - The crosshair disappears behind the optic; spread drives its gap while hip-firing.

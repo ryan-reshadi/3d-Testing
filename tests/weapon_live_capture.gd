@@ -224,6 +224,19 @@ func _capture(wid: String) -> void:
 	check(bar_px >= 0.8, "%s: reticle bars are at least a pixel (%.2f px)" % [wid, bar_px])
 	check(dot_rect.size.x >= 1.0 and dot_rect.size.x <= cross.size.x * 0.5, "%s: centre dot is visible but small (%.1f of %.1f px)" % [wid, dot_rect.size.x, cross.size.x])
 	await _prove_see_through(pawn, wid, glass_rect)
+	# A shot taken down the sight must not paint a flash over the aim point: at ADS the
+	# muzzle is ~0.3 m from the eye and sits inside the sight picture. Fired on the
+	# viewmodel alone, so neither the pose nor the frame changes, then measured on the node
+	# rather than assumed from the code.
+	var vm: Viewmodel = pawn.viewmodel
+	if vm != null:
+		vm.set_process(false)
+		vm.trigger_fire()
+		await _frames(2)
+		var flash := vm.find_child("Flash", true, false) as MeshInstance3D
+		check(flash != null and not flash.is_visible_in_tree(), "%s: no muzzle flash down the sight" % wid)
+		vm.set_process(true)
+		await _frames(2)
 	await _shot("w_%s_ads" % wid)
 	_mouse_button(MOUSE_BUTTON_RIGHT, false)
 	await _frames(6)

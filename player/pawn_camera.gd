@@ -109,7 +109,10 @@ func _process(delta: float) -> void:
 	var target_fov := Settings.fov_base
 	if ads > 0.001:
 		target_fov = lerpf(Settings.fov_base, ads_fov(zoom, Settings.fov_base), ads)
-	fov = lerpf(fov, target_fov, clampf(delta * 14.0, 0.0, 1.0))
+	# A touch quicker than the viewmodel's pose: the magnified view leads and the weapon
+	# follows into it, so the sight is never settling behind a zoom that has already
+	# finished.
+	fov = lerpf(fov, target_fov, clampf(delta * 18.0, 0.0, 1.0))
 
 	var horiz := Vector2(pawn.velocity.x, pawn.velocity.z).length()
 	if Settings.headbob_enabled and pawn.is_on_floor():
