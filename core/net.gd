@@ -243,8 +243,20 @@ func _ability(slot: int, index: int, origin: Vector3, dir: Vector3, dest: Vector
 
 
 @rpc("authority", "call_remote", "reliable")
-func _ability_fx(slot: int, kind: String, center: Vector3, radius: float, duration: float, power: float) -> void:
-	Game.apply_remote_ability_fx(slot, kind, center, radius, duration, power)
+func _ability_fx(slot: int, kind: String, center: Vector3, radius: float, duration: float, power: float, health: float) -> void:
+	Game.apply_remote_ability_fx(slot, kind, center, radius, duration, power, health)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _shield_close(slot: int, kind: String) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.resolve_remote_shield_close(multiplayer.get_remote_sender_id(), slot, kind)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _shield_closed(slot: int, kind: String) -> void:
+	Game.apply_remote_shield_closed(slot, kind)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -348,9 +360,21 @@ func send_ability(slot: int, index: int, origin: Vector3, dir: Vector3, dest: Ve
 		_ability.rpc_id(1, slot, index, origin, dir, dest)
 
 
-func send_ability_fx(slot: int, kind: String, center: Vector3, radius: float, duration: float, power: float) -> void:
+func send_ability_fx(slot: int, kind: String, center: Vector3, radius: float, duration: float, power: float, health: float) -> void:
 	if online and multiplayer.is_server():
-		_ability_fx.rpc(slot, kind, center, radius, duration, power)
+		_ability_fx.rpc(slot, kind, center, radius, duration, power, health)
+
+
+## A client lowering its own shield: ask the host to take the pane down there too.
+func send_shield_close(slot: int, kind: String) -> void:
+	if online and not multiplayer.is_server():
+		_shield_close.rpc_id(1, slot, kind)
+
+
+## The host's confirmation that a shield closed (broken, timed out or lowered early).
+func send_shield_closed(slot: int, kind: String) -> void:
+	if online and multiplayer.is_server():
+		_shield_closed.rpc(slot, kind)
 
 
 func send_heal_direct(healer_slot: int, target_slot: int, amount: float) -> void:

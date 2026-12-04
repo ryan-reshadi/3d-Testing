@@ -16,6 +16,8 @@ var penetration: int = 1
 var falloff_start: float = 15.0
 var falloff_end: float = 45.0
 var falloff_min: float = 0.6
+## Damage factor against shield constructs: the sidearm's 2x shield-breaking bonus.
+var shield_damage_mult: float = 1.0
 var mag_size: int = 30
 var reserve_ammo: int = 180
 var reload_time: float = 2.2
@@ -58,6 +60,7 @@ static func build(def: WeaponDef, attachments: Array, passive: String = "") -> C
 	s.falloff_start = def.falloff_start
 	s.falloff_end = def.falloff_end
 	s.falloff_min = def.falloff_min
+	s.shield_damage_mult = maxf(0.0, def.shield_damage_mult)
 	s.mag_size = def.mag_size
 	s.reserve_ammo = def.reserve_ammo
 	s.reload_time = def.reload_time

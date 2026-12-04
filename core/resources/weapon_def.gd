@@ -16,6 +16,9 @@ extends Resource
 @export var falloff_start: float = 15.0
 @export var falloff_end: float = 45.0
 @export var falloff_min: float = 0.6
+## Multiplier applied to this weapon's damage against shield constructs (carried shields).
+## The sidearm carries 2.0, which is what makes it the shield-breaker.
+@export var shield_damage_mult: float = 1.0
 
 @export_group("Support")
 ## Hit points restored per pellet when the shot lands on a living teammate. Above

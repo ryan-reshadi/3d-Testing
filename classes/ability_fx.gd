@@ -85,7 +85,13 @@ class DroneNode extends Node3D:
 
 ## A carried shot shield. It blocks bullets on the side it faces, follows its owner every
 ## frame and can let its own team's fire pass straight through.
+##
+## A pane is a shield construct with a health meter: enemy rounds eat into it, the glass
+## cracks and reddens as it fails, and emptying it closes the shield at once. The ability
+## that raised it starts its cooldown from that close, not from the cast.
 class ShieldBody extends StaticBody3D:
+	const CRACK_COUNT := 9
+
 	var owner_pawn: Pawn
 	var team: int = 0
 	var pass_team: bool = false
@@ -94,15 +100,28 @@ class ShieldBody extends StaticBody3D:
 	## Speed factor the owner lives with while the pane is up (below 1 slows, above 1 hurries).
 	var speed_mult: float = 1.0
 	var hide_gun: bool = false
+	## Which shield ability raised this pane ("shield" or "deflect").
+	var kind: String = "shield"
+	var max_hp: float = 180.0
+	var hp: float = 180.0
+	var _pane_mat: StandardMaterial3D
+	var _rim_mat: StandardMaterial3D
+	var _base_tint: Color = Color(0.3, 0.8, 1.0)
+	var _base_alpha: float = 0.3
+	var _base_energy: float = 2.0
+	var _cracks: Array = []
 
-	func setup(p_pawn: Pawn, p_radius: float, p_life: float, p_pass_team: bool, p_speed: float, p_hide_gun: bool) -> void:
+	func setup(p_pawn: Pawn, p_kind: String, p_radius: float, p_life: float, p_pass_team: bool, p_speed: float, p_hide_gun: bool, p_hp: float) -> void:
 		owner_pawn = p_pawn
 		team = p_pawn.team if p_pawn != null else 0
+		kind = p_kind
 		radius = p_radius
 		life = p_life
 		pass_team = p_pass_team
 		speed_mult = p_speed
 		hide_gun = p_hide_gun
+		max_hp = maxf(1.0, p_hp)
+		hp = max_hp
 		collision_layer = Kit.SHIELD_LAYER
 		collision_mask = 0
 		add_to_group("shot_shield")
@@ -111,9 +130,30 @@ class ShieldBody extends StaticBody3D:
 	func passes_for(shooter: Pawn) -> bool:
 		return pass_team and shooter != null and shooter.team == team
 
+	## 0 on a fresh pane, 1 when it is about to give way.
+	func damage_ratio() -> float:
+		return clampf(1.0 - hp / maxf(0.1, max_hp), 0.0, 1.0)
+
+	## Enemy fire wears the pane down. At zero the shield closes and the ability is told. The
+	## shooter's weapon decides how much a round is worth here: `Game` has already applied
+	## the sidearm's shield-breaking multiplier to `amount`.
+	func take_damage(amount: float) -> void:
+		if hp <= 0.0 or amount <= 0.0:
+			return
+		hp = maxf(0.0, hp - amount)
+		_refresh_damage_look()
+		if hp > 0.0:
+			return
+		var at := global_position
+		var pawn := owner_pawn
+		_restore_gun()
+		Game.shield_construct_broken(pawn, kind, at)
+		queue_free()
+
 	## Resolves a bullet landing on the pane: a deflection sends the round back along the
-	## line it came from, a mobile shield only soaks it.
-	func deflect_shot(shooter: Pawn, pos: Vector3) -> bool:
+	## line it came from, a mobile shield only soaks it. Either way the pane takes the hit.
+	func deflect_shot(shooter: Pawn, pos: Vector3, amount: float = 0.0) -> bool:
+		take_damage(amount)
 		if shooter == null:
 			return false
 		if pass_team:
@@ -132,13 +172,52 @@ class ShieldBody extends StaticBody3D:
 			Events.local_hit_confirmed.emit(false, false)
 		return true
 
+	## Takes the pane down early (a retrigger or a mirror of a break). The flash reads as the
+	## shield folding instead of blinking out.
+	func close() -> void:
+		_restore_gun()
+		AbilityFx.spawn_ring(owner_pawn, global_position, radius * 1.4, Color(0.55, 0.8, 1.0))
+		Audio.play_3d("ability_barrier", global_position, -6.0)
+		queue_free()
+
+	## Damage is shown on the pane itself: it shifts from its ability tint toward hot red,
+	## thickens, dims its emission and grows hairline cracks in three steps.
+	func _refresh_damage_look() -> void:
+		var stress := damage_ratio()
+		var tint := _base_tint.lerp(Color(1.0, 0.32, 0.28), stress * 0.8)
+		if _pane_mat != null:
+			_pane_mat.albedo_color = Color(tint.r, tint.g, tint.b, clampf(_base_alpha + stress * 0.22, 0.0, 1.0))
+			if _pane_mat.emission_enabled:
+				_pane_mat.emission = tint
+				_pane_mat.emission_energy_multiplier = _base_energy * (1.0 - stress * 0.45)
+		if _rim_mat != null:
+			_rim_mat.albedo_color = tint
+			if _rim_mat.emission_enabled:
+				_rim_mat.emission = tint
+				_rim_mat.emission_energy_multiplier = 2.2 * (1.0 - stress * 0.5)
+		var level := 0
+		if stress > 0.25:
+			level = 1
+		if stress > 0.5:
+			level = 2
+		if stress > 0.72:
+			level = 3
+		var shown := mini(_cracks.size(), level * (CRACK_COUNT / 3))
+		for i in _cracks.size():
+			var crack := _cracks[i] as Node3D
+			if crack != null:
+				crack.visible = i < shown
+
+	func _restore_gun() -> void:
+		if hide_gun and owner_pawn != null and is_instance_valid(owner_pawn) and owner_pawn.model != null:
+			owner_pawn.model.set_gun_visible(true)
+
 	func _process(delta: float) -> void:
 		life -= delta
 		var gone := owner_pawn == null or not is_instance_valid(owner_pawn) \
 			or not owner_pawn.is_alive or life <= 0.0
 		if gone:
-			if hide_gun and owner_pawn != null and is_instance_valid(owner_pawn) and owner_pawn.model != null:
-				owner_pawn.model.set_gun_visible(true)
+			_restore_gun()
 			queue_free()
 			return
 		var yaw_basis := Basis(Vector3.UP, owner_pawn.yaw)
@@ -332,13 +411,13 @@ static func disc_points(radius: float, half_depth: float, segments: int = 16) ->
 
 
 ## The Vanguard's Mobile Shield: see and shoot through it, walk slower behind it.
-static func spawn_mobile_shield(pawn: Pawn, radius: float, life: float, slow: float) -> ShieldBody:
-	return _spawn_shield(pawn, radius, life, true, slow, false, Color(0.3, 0.8, 1.0), 0.3, 2.0)
+static func spawn_mobile_shield(pawn: Pawn, radius: float, life: float, slow: float, hp: float = 180.0) -> ShieldBody:
+	return _spawn_shield(pawn, "shield", radius, life, true, slow, false, Color(0.3, 0.8, 1.0), 0.3, 2.0, hp)
 
 
 ## The Sentinel's Precise Deflection: nothing passes it, and the gun is holstered.
-static func spawn_deflect_shield(pawn: Pawn, radius: float, life: float, speed_mult: float) -> ShieldBody:
-	return _spawn_shield(pawn, radius, life, false, speed_mult, true, Color(0.85, 0.5, 1.0), 0.42, 3.2)
+static func spawn_deflect_shield(pawn: Pawn, radius: float, life: float, speed_mult: float, hp: float = 110.0) -> ShieldBody:
+	return _spawn_shield(pawn, "deflect", radius, life, false, speed_mult, true, Color(0.85, 0.5, 1.0), 0.42, 3.2, hp)
 
 
 ## A flat blighted pool. `center` is the impact point the round landed on.
@@ -400,19 +479,39 @@ static func spawn_static_zone(pawn: Pawn, center: Vector3, radius: float, life: 
 	return zone
 
 
-static func _spawn_shield(pawn: Pawn, radius: float, life: float, pass_team: bool, speed_mult: float, hide_gun: bool, tint: Color, alpha: float, energy: float) -> ShieldBody:
+static func _spawn_shield(pawn: Pawn, kind: String, radius: float, life: float, pass_team: bool, speed_mult: float, hide_gun: bool, tint: Color, alpha: float, energy: float, hp: float) -> ShieldBody:
 	var root := effect_root(pawn)
 	if root == null or pawn == null:
 		return null
 	var body := ShieldBody.new()
 	body.name = "ShotShield"
-	body.setup(pawn, radius, life, pass_team, speed_mult, hide_gun)
-	var pane := Kit.make_cylinder(radius, 0.05, Kit.glass_material(tint, alpha, energy, 1, true))
+	body.setup(pawn, kind, radius, life, pass_team, speed_mult, hide_gun, hp)
+	# The glass family is cached by look, so a pane that dims and reddens as it breaks needs
+	# its own copy: mutating the shared material would age every shield on the map at once.
+	var pane_mat: StandardMaterial3D = Kit.glass_material(tint, alpha, energy, 1, true).duplicate()
+	var pane := Kit.make_cylinder(radius, 0.05, pane_mat)
 	pane.rotation.x = PI * 0.5
 	body.add_child(pane)
-	var rim := Kit.make_bezel(radius, 0.04, Kit.solid_material(tint, 2.2), 24)
+	var rim_mat := Kit.solid_material(tint, 2.2)
+	var rim := Kit.make_bezel(radius, 0.04, rim_mat, 24)
 	rim.rotation.x = PI * 0.5
 	body.add_child(rim)
+	body._pane_mat = pane_mat
+	body._rim_mat = rim_mat
+	body._base_tint = tint
+	body._base_alpha = alpha
+	body._base_energy = energy
+	# Hairline cracks, hidden until the pane is hurt enough to show them.
+	for i in ShieldBody.CRACK_COUNT:
+		var angle := TAU * float(i) / float(ShieldBody.CRACK_COUNT) + 0.35
+		var length := radius * (0.5 + 0.16 * float(i % 3))
+		var crack := Kit.make_box(Vector3(length, 0.022, 0.018), Kit.solid_material(Color(1.0, 0.95, 0.92), 1.8))
+		var mid := radius * (0.42 + 0.09 * float(i % 2))
+		crack.position = Vector3(cos(angle) * mid, sin(angle) * mid, -0.045)
+		crack.rotation.z = angle
+		crack.visible = false
+		body.add_child(crack)
+		body._cracks.append(crack)
 	var cs := CollisionShape3D.new()
 	var shape := ConvexPolygonShape3D.new()
 	shape.points = disc_points(radius, 0.07)
@@ -425,12 +524,12 @@ static func _spawn_shield(pawn: Pawn, radius: float, life: float, pass_team: boo
 
 ## One entry point for the routed ability props, so the server and every mirroring peer
 ## build exactly the same object from the same payload.
-static func spawn_kind(kind: String, pawn: Pawn, center: Vector3, radius: float, duration: float, power: float) -> Node:
+static func spawn_kind(kind: String, pawn: Pawn, center: Vector3, radius: float, duration: float, power: float, health: float = 0.0) -> Node:
 	match kind:
 		"shield":
-			return spawn_mobile_shield(pawn, radius, duration, power)
+			return spawn_mobile_shield(pawn, radius, duration, power, health if health > 0.0 else 180.0)
 		"deflect":
-			return spawn_deflect_shield(pawn, radius, duration, power)
+			return spawn_deflect_shield(pawn, radius, duration, power, health if health > 0.0 else 110.0)
 		"blight":
 			return spawn_blight(pawn, center, radius, duration, power)
 		"static":

@@ -211,6 +211,7 @@ penetration = 0
 falloff_start = 10.0
 falloff_end = 30.0
 falloff_min = 0.5
+shield_damage_mult = 2.0
 mag_size = 12
 reserve_ammo = 72
 reload_time = 1.6

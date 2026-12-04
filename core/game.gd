@@ -865,8 +865,10 @@ func _resolve_shot(shooter: Pawn, origin: Vector3, dir: Vector3, blight: bool = 
 	var pos: Vector3 = hit.get("position")
 	var healing: bool = shooter.stats != null and shooter.stats.is_healing()
 	# A deflection pane throws the round back at whoever fired it, then the bullet is gone.
+	# Its health, like a mobile shield's, is spent by the same hit.
 	if collider != null and collider.has_method("deflect_shot"):
-		collider.call("deflect_shot", shooter, pos)
+		var shield_damage := shooter.stats.damage_at(origin.distance_to(pos)) * shooter.stats.shield_damage_mult
+		collider.call("deflect_shot", shooter, pos, shield_damage)
 		return
 	# A blighted round stains whatever it landed on, wall or body alike.
 	if blight:
@@ -1248,18 +1250,18 @@ func _resolve_rail(attacker: Pawn, origin: Vector3, dir: Vector3, length: float,
 ## Spawns one routed ability prop and, on the authority, mirrors it to every peer. The
 ## caster never builds its own copy: the broadcast is the single source of the object, so
 ## a shield cannot exist twice on one screen.
-func spawn_ability_fx(pawn: Pawn, kind: String, center: Vector3, radius: float, duration: float, power: float, broadcast: bool) -> void:
+func spawn_ability_fx(pawn: Pawn, kind: String, center: Vector3, radius: float, duration: float, power: float, health: float, broadcast: bool) -> void:
 	if pawn == null or not is_instance_valid(pawn):
 		return
-	AbilityFx.spawn_kind(kind, pawn, center, radius, duration, power)
+	AbilityFx.spawn_kind(kind, pawn, center, radius, duration, power, health)
 	if broadcast and Net.online and multiplayer.is_server():
-		Net.send_ability_fx(pawn.slot, kind, center, radius, duration, power)
+		Net.send_ability_fx(pawn.slot, kind, center, radius, duration, power, health)
 
 
-func apply_remote_ability_fx(slot: int, kind: String, center: Vector3, radius: float, duration: float, power: float) -> void:
+func apply_remote_ability_fx(slot: int, kind: String, center: Vector3, radius: float, duration: float, power: float, health: float) -> void:
 	var p := pawn_by_slot(slot)
 	if p != null:
-		spawn_ability_fx(p, kind, center, radius, duration, power, false)
+		spawn_ability_fx(p, kind, center, radius, duration, power, health, false)
 
 
 ## Client-side entry for a routed cast. Offline and hosting run it straight away; a client
@@ -1303,6 +1305,79 @@ func resolve_remote_ability(sender_peer: int, slot: int, index: int, origin: Vec
 	if dest.distance_to(p.global_position) > 9.0:
 		return
 	resolve_ability(p, index, origin, dir, dest)
+
+
+# --- shield constructs -------------------------------------------------------
+
+## A shield pane reached zero health. Its ability closes here on the authority and the
+## close is broadcast so every peer's mirror goes down and the owner's slot starts its
+## cooldown at the same moment.
+func shield_construct_broken(pawn: Pawn, kind: String, pos: Vector3) -> void:
+	if pawn == null or not is_instance_valid(pawn):
+		return
+	if pawn.abilities != null:
+		pawn.abilities.close_shield(kind)
+	AbilityFx.spawn_ring(pawn, pos, 1.1, Color(0.85, 0.55, 1.0))
+	Audio.play_3d("ability_pulse", pos, -2.0)
+	if pawn.is_local:
+		Events.hud_toast.emit("Shield broken")
+	if Net.online and multiplayer.is_server():
+		Net.send_shield_closed(pawn.slot, kind)
+
+
+## Takes a live shield down early on this peer and asks the authority to take the mirror
+## down everywhere else. The ability itself has already started its cooldown.
+func request_shield_close(pawn: Pawn, kind: String) -> void:
+	if pawn == null or not is_instance_valid(pawn):
+		return
+	_free_shield_props(pawn, kind)
+	if not Net.online:
+		return
+	if multiplayer.is_server():
+		Net.send_shield_closed(pawn.slot, kind)
+	else:
+		Net.send_shield_close(pawn.slot, kind)
+
+
+func resolve_remote_shield_close(sender_peer: int, slot: int, kind: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var p := pawn_by_slot(slot)
+	if p == null:
+		return
+	if sender_peer != 1 and p.peer_id != sender_peer:
+		return
+	_free_shield_props(p, kind)
+	if p.abilities != null:
+		p.abilities.close_shield(kind)
+	Net.send_shield_closed(slot, kind)
+
+
+## The authority's word that a shield is down: drop the mirrored pane and, for the player
+## who owns it, release the slot the same way a local close would.
+func apply_remote_shield_closed(slot: int, kind: String) -> void:
+	var p := pawn_by_slot(slot)
+	if p == null:
+		return
+	_free_shield_props(p, kind)
+	if p.abilities != null and p.is_controlled_here() and p.abilities.has_active(kind):
+		# A close this peer did not predict is the authority breaking the shield.
+		if p.is_local:
+			Events.hud_toast.emit("Shield broken")
+		p.abilities.close_shield(kind)
+
+
+## Frees the shield panes one pawn raised for a kind. Every peer owns one copy of each
+## pane, so each peer calls this for itself.
+func _free_shield_props(pawn: Pawn, kind: String) -> void:
+	if pawn == null or not is_instance_valid(pawn):
+		return
+	for raw in get_tree().get_nodes_in_group("shot_shield"):
+		var body := raw as AbilityFx.ShieldBody
+		if body == null or not is_instance_valid(body) or body.is_queued_for_deletion():
+			continue
+		if body.owner_pawn == pawn and body.kind == kind:
+			body.close()
 
 
 ## Static Blink's corridor: every enemy whose chest lies close to the travelled line takes
@@ -1405,7 +1480,7 @@ func _spawn_blight_zone(attacker: Pawn, pos: Vector3) -> void:
 	var g: GadgetDef = attacker.abilities.blight_def()
 	if g == null:
 		return
-	spawn_ability_fx(attacker, "blight", pos, g.radius, g.duration, g.amount, true)
+	spawn_ability_fx(attacker, "blight", pos, g.radius, g.duration, g.amount, 0.0, true)
 
 
 # --- spectating -------------------------------------------------------------

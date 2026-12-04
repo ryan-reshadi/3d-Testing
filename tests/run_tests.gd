@@ -2664,6 +2664,48 @@ func _test_class_abilities() -> void:
 	approx(sentinel.health.hp, sentinel_hp, 0.001, "the deflection pane stops the round")
 	check(shooter.health.hp < shooter_hp, "the deflection sends the round back at its shooter")
 
+	# --- Shield constructs: health, the sidearm's shield-breaking bonus, and the early close
+	var holder := _ability_pawn("vanguard", 908, 0, Vector3(22, 0.1, 0), 0.0)
+	var breaker := _ability_pawn("sentinel", 909, 1, Vector3(22, 0.1, -4), 0.0)
+	made.append_array([holder, breaker])
+	_equip_abilities(holder, ["mobile_shield", "dash"])
+	Game.pawns = [holder, breaker]
+	await _settle(4)
+	check(breaker.equip(1), "the sentinel can draw its sidearm")
+	check(breaker.stats.weapon_id == "pistol", "the sidearm is the active weapon")
+	check(holder.abilities.use(0), "the vanguard can raise a shield construct")
+	await _settle(4)
+	var pane := _shot_shield(holder, "shield")
+	check(pane != null, "the raised shield exists as a construct")
+	if pane != null:
+		check(pane.max_hp > 0.0 and pane.hp == pane.max_hp, "the shield construct starts at full health")
+		var sidearm_hit := breaker.stats.damage_at(0.0) * breaker.stats.shield_damage_mult
+		approx(sidearm_hit, 52.0, 0.01, "the sidearm carries a 2x shield-construct bonus")
+		Game.request_shot(breaker, breaker.get_eye_position(), _aim_at(breaker, holder))
+		await _settle(2)
+		if is_instance_valid(pane):
+			approx(pane.max_hp - pane.hp, sidearm_hit, 1.0, "a sidearm round spends the shield's health")
+			check(pane.damage_ratio() > 0.0, "a damaged shield shows its damage")
+		var guard := 0
+		while pane != null and is_instance_valid(pane) and pane.hp > 0.0 and guard < 12:
+			Game.request_shot(breaker, breaker.get_eye_position(), _aim_at(breaker, holder))
+			guard += 1
+		check(guard < 12, "the sidearm can break the shield")
+	await _settle(3)
+	check(not holder.abilities.shield_active(), "a depleted shield closes")
+	check(holder.abilities.cooldown_left(0) > 0.0, "a broken shield starts its ability's cooldown")
+	check(_shot_shield(holder, "shield") == null, "the broken construct leaves the world")
+	# A live shield answers a second press by closing early, and only then goes on cooldown.
+	holder.abilities.cooldowns[0] = 0.0
+	check(holder.abilities.use(0), "the shield can be raised again once its cooldown clears")
+	await _settle(4)
+	check(holder.abilities.shield_active(), "the second shield is up")
+	check(holder.abilities.use(0), "pressing the slot again lowers the shield early")
+	check(not holder.abilities.shield_active(), "the retrigger closes the shield")
+	check(holder.abilities.cooldown_left(0) > 0.0, "the retrigger starts the cooldown")
+	await _settle(3)
+	check(_shot_shield(holder, "shield") == null, "the lowered construct leaves the world")
+
 	# --- Ranger: Blighted Rounds
 	var ranger := _ability_pawn("ranger", 906, 0, Vector3(-14, 0.1, 12), 0.0)
 	var target := _ability_pawn("vanguard", 907, 1, Vector3(-14, 0.1, 5), 0.0)
@@ -2863,6 +2905,15 @@ func _ability_pawn(class_id: String, slot: int, team: int, pos: Vector3, yaw_rad
 func _equip_abilities(p: Pawn, ids: Array) -> void:
 	p.loadout.ability_ids = ids.duplicate()
 	p.abilities.setup(p)
+
+
+func _shot_shield(pawn: Pawn, kind: String) -> AbilityFx.ShieldBody:
+	for raw in get_tree().get_nodes_in_group("shot_shield"):
+		var body := raw as AbilityFx.ShieldBody
+		if body != null and is_instance_valid(body) and not body.is_queued_for_deletion() \
+				and body.owner_pawn == pawn and body.kind == kind:
+			return body
+	return null
 
 
 func _blight_pools(root: Node) -> Array:

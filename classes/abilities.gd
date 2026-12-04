@@ -109,6 +109,7 @@ func tick(delta: float) -> void:
 	_tick_quick_med(delta)
 	_tick_channel(delta)
 	_tick_charge(delta)
+	_tick_active_shields()
 
 
 func slot(i: int) -> GadgetDef:
@@ -217,6 +218,9 @@ func ready(i: int) -> bool:
 	var g: GadgetDef = slot(i)
 	if g == null:
 		return false
+	# An active shield is not "ready" again: the key re-lowers it instead of recasting.
+	if (g.kind == "shield" or g.kind == "deflect") and _active_slot(g.kind) >= 0:
+		return false
 	if g.kind == "medbeam":
 		return _channel_slot != i and float(charges[i]) > CHARGE_MIN
 	if g.kind == "blight" and blight_shots_left > 0:
@@ -304,7 +308,16 @@ func use(index: int) -> bool:
 	if index < 0 or index >= slots.size():
 		return false
 	var g: GadgetDef = slots[index]
-	if g == null or not ready(index):
+	if g == null:
+		return false
+	# A second press on a live shield lowers it early. The slot is not spent twice: its
+	# cooldown starts on this close, exactly as it would on a timeout or a break.
+	if (g.kind == "shield" or g.kind == "deflect") and _active_slot(g.kind) >= 0:
+		close_shield(g.kind)
+		Game.request_shield_close(pawn, g.kind)
+		Events.hud_toast.emit("%s closed" % g.display_name)
+		return true
+	if not ready(index):
 		return false
 	if ROUTED_KINDS.has(g.kind):
 		return _use_routed(index, g)
@@ -363,6 +376,10 @@ func _spend(index: int) -> void:
 			blight_armed_until = _now() + BLIGHT_ARM_SECONDS
 		"medbeam":
 			pass
+		"shield", "deflect":
+			# The slot is held while the pane is up. A break, a retrigger or a timeout starts
+			# the cooldown, so lowering a shield early really does hand it back sooner.
+			pass
 		"blink":
 			cooldowns[index] = g.cooldown
 			_pending_zone = zone_cooldown_left(index) <= 0.0
@@ -387,12 +404,12 @@ func execute(index: int, server: bool, owner: bool, dest: Vector3 = Vector3.ZERO
 			if owner:
 				pawn.cancel_reload()
 			if server:
-				Game.spawn_ability_fx(pawn, "shield", pawn.global_position, g.radius, g.duration, g.power, true)
+				Game.spawn_ability_fx(pawn, "shield", pawn.global_position, g.radius, g.duration, g.power, g.health, true)
 				Audio.play_3d("ability_barrier", pawn.global_position, -3.0)
 		"deflect":
 			_set_active(index, g)
 			if server:
-				Game.spawn_ability_fx(pawn, "deflect", pawn.global_position, g.radius, g.duration, g.power, true)
+				Game.spawn_ability_fx(pawn, "deflect", pawn.global_position, g.radius, g.duration, g.power, g.health, true)
 				Audio.play_3d("ability_pulse", pawn.global_position, -3.0)
 		"blight":
 			# Arming happens in _spend; nothing exists until a blighted round lands.
@@ -407,7 +424,7 @@ func execute(index: int, server: bool, owner: bool, dest: Vector3 = Vector3.ZERO
 			if server and _pending_zone:
 				var center := dest if dest != Vector3.ZERO else pawn.global_position
 				var zone_radius := g.amount if g.amount > 0.0 else 3.5
-				Game.spawn_ability_fx(pawn, "static", center, zone_radius, g.duration, 0.0, true)
+				Game.spawn_ability_fx(pawn, "static", center, zone_radius, g.duration, 0.0, 0.0, true)
 			_pending_zone = false
 			Audio.play_3d("ability_dash", pawn.global_position, -3.0)
 
@@ -419,9 +436,9 @@ func spawn_effect(index: int, dest: Vector3) -> void:
 		return
 	match g.kind:
 		"shield":
-			AbilityFx.spawn_mobile_shield(pawn, g.radius, g.duration, g.power)
+			AbilityFx.spawn_mobile_shield(pawn, g.radius, g.duration, g.power, g.health)
 		"deflect":
-			AbilityFx.spawn_deflect_shield(pawn, g.radius, g.duration, g.power)
+			AbilityFx.spawn_deflect_shield(pawn, g.radius, g.duration, g.power, g.health)
 		"blight":
 			AbilityFx.spawn_blight(pawn, dest, g.radius, g.duration, g.amount)
 		"blink":
@@ -617,6 +634,41 @@ func _set_active(index: int, g: GadgetDef) -> void:
 		return
 	_active_until[index] = _now() + g.duration
 	_active_kind[index] = g.kind
+
+
+## Index of the slot currently holding a live `kind` shield, or -1.
+func _active_slot(kind: String) -> int:
+	for i in _active_until.size():
+		if str(_active_kind[i]) == kind and _active_left(i) > 0.0:
+			return i
+	return -1
+
+
+## Lowers a shield and starts the cooldown it was holding back. Safe to call when no
+## shield of that kind is up: the world and every peer may report the same close once.
+func close_shield(kind: String) -> void:
+	for i in _active_until.size():
+		if str(_active_kind[i]) == kind:
+			_close_active(i)
+
+
+func _close_active(index: int) -> void:
+	if index < 0 or index >= _active_until.size():
+		return
+	var g: GadgetDef = slot(index)
+	_active_until[index] = 0.0
+	_active_kind[index] = ""
+	if g != null:
+		cooldowns[index] = maxf(0.1, g.cooldown)
+
+
+## A shield that ran its full window closes and starts its cooldown here; the world prop
+## times itself out in step.
+func _tick_active_shields() -> void:
+	for i in _active_until.size():
+		var kind := str(_active_kind[i])
+		if (kind == "shield" or kind == "deflect") and _active_left(i) <= 0.0:
+			_close_active(i)
 
 
 func _active_left(index: int) -> float:
