@@ -304,9 +304,15 @@ func _timeout_hp() -> void:
 	Game.request_deploy(Game.local_loadout)
 	_stub_all_pawns()
 	var scores_before := [int(Game.scores[0]), int(Game.scores[1])]
-	# Damage the side that starts with more armour, so the win can only come from HP.
-	for p in Game.pawns_of(1):
-		p.take_damage(20.0, null, false)
+	# Damage the side that starts with more armour until it is strictly behind on combined HP,
+	# so the win can only come from the HP tiebreak. The chunk is read off the pools and the
+	# live gap: a flat twenty was enough cover for the armour gap on 100-point classes and
+	# stopped being enough once every pool doubled.
+	var behind: Array = Game.pawns_of(1)
+	var lead: float = Game.team_hp(1) - Game.team_hp(0)
+	var chunk: float = maxf(1.0, lead / float(maxi(1, behind.size())) + 1.0)
+	for p in behind:
+		p.take_damage(chunk, null, false)
 	check(Game.alive_count(0) == 4 and Game.alive_count(1) == 4, "timeout case B: four alive each")
 	check(Game.team_hp(0) > Game.team_hp(1), "team 0 leads on combined HP (%.0f vs %.0f)" % [Game.team_hp(0), Game.team_hp(1)])
 	await _wait_round_settled()

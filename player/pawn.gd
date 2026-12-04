@@ -27,6 +27,10 @@ const HEAD_BAND := 0.18
 const EYE_CROUCH := 1.02
 const VOID_Y := -8.0
 const SWAP_TIME := 0.35
+## Every player's hit-point pool is this many times their class's `armor` figure. Health is
+## scaled here instead of in the class data so the armour column keeps meaning what the
+## catalogue and the body proportions in PawnModel read it as.
+const HEALTH_SCALE := 2.0
 
 var slot: int = 0
 var team: int = 0
@@ -126,7 +130,7 @@ func _ready() -> void:
 	health = Health.new()
 	health.name = "Health"
 	add_child(health)
-	health.setup(float(class_def.armor))
+	health.setup(float(class_def.armor) * HEALTH_SCALE)
 	health.died.connect(_on_health_died)
 
 	model = PawnModel.new()

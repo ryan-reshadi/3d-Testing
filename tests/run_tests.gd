@@ -156,14 +156,20 @@ func _test_stats() -> void:
 	print("[stats]")
 	var ar: WeaponDef = Db.weapons["ar"]
 	var base := ComputedStats.build(ar, [], "")
-	approx(base.time_to_kill(100.0, 30.0), 0.55, 0.03, "AR body TTK at 30m")
+	# Pinned against the pool a player actually spawns with, not a round number: the class
+	# armour times Pawn.HEALTH_SCALE. A Ranger is the 100-armour class, so 200 hp.
+	var pool := float(Db.classes["ranger"].armor) * Pawn.HEALTH_SCALE
+	approx(pool, 200.0, 0.01, "a Ranger should spawn with a 200 hp pool")
 	approx(base.damage_at(30.0), 24.0, 0.6, "AR damage after falloff at 30m")
-	check(base.shots_to_kill(100.0, 30.0) == 5, "AR needs 5 body shots at 30m for 100 hp")
-	check(base.time_to_kill(100.0, 30.0, true) < base.time_to_kill(100.0, 30.0), "headshots must be faster")
+	check(base.shots_to_kill(pool, 30.0) == 9, "AR needs 9 body shots at 30m for a live pool")
+	approx(base.time_to_kill(pool, 30.0), 1.09, 0.03, "AR body TTK at 30m against a live pool")
+	check(base.time_to_kill(pool, 30.0, true) < base.time_to_kill(pool, 30.0), "headshots must be faster")
 
 	var sniper: WeaponDef = Db.weapons["sniper"]
 	var sniper_stats := ComputedStats.build(sniper, [], "")
-	check(sniper_stats.shots_to_kill(100.0, 40.0, true) == 1, "sniper headshot must one-shot 100 hp")
+	# 95 damage x2.5 clears a 200 hp pool but not the 280 a Vanguard spawns with.
+	check(sniper_stats.shots_to_kill(pool, 40.0, true) == 1, "a sniper headshot must one-shot the ranger pool")
+	check(sniper_stats.shots_to_kill(float(Db.classes["vanguard"].armor) * Pawn.HEALTH_SCALE, 40.0, true) == 2, "a sniper headshot takes two on the vanguard pool")
 
 	var suppressor: AttachmentDef = Db.attachments["muzzle_suppressor"]
 	var with_supp := ComputedStats.build(ar, [suppressor], "")

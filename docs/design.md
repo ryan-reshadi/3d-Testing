@@ -63,6 +63,10 @@ LOADOUT (choose kit) → FREEZE (3 s, frozen) → LIVE (2:30) → ROUND_END (4 s
 | Sentinel | 90 | 1.05× | Fragile recon; sees the round first |
 | Support | 105 | 1.02× | Mends the squad; every weapon heals instead of damaging |
 
+Health is **double** the armour figure: a player spawns with `armour × 2` hit points
+(`Pawn.HEALTH_SCALE`), so a Vanguard starts on 280 and a Sentinel on 180. The armour column
+stays the class stat the catalogue and the body proportions read.
+
 Each class picks **2 of its 3 abilities** (one is the shared `Adrenaline`), and **1 of 3
 passives**: Reloader (−15% reload), Quickdraw (−20% ADS time), Ghost (−35% footstep noise).
 
@@ -104,8 +108,9 @@ it earlier. Casting spends the whole meter and resets with the next round.
 | Suture Dart (heal) | 40 heal | 60 | 4 | 2.9 s | 0.38 s | 2.2× | 30–70 m |
 
 Headshot multipliers run 1.5× (shotgun) to 2.5× (sniper). Damage falls off linearly to a
-weapon-specific floor. The AR's body TTK against 100 HP at 30 m is **0.55 s** (5 shots), and
-that number is asserted in `tests/run_tests.gd` so balance cannot drift silently.
+weapon-specific floor. The AR's body TTK against the 200 HP a Ranger spawns with at 30 m is
+**1.09 s** (9 shots), and that number is asserted in `tests/run_tests.gd` so balance cannot
+drift silently.
 
 ### Attachment slots
 
