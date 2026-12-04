@@ -3,7 +3,17 @@ extends Camera3D
 ## First-person camera: ADS zoom, headbob, slide roll, recoil kick and trauma shake.
 ## Everything here is cosmetic and runs only on the owning client.
 
+## The arena lights the deck from a sun above the roof, so the underpass, the spawn bays and
+## the stairwells sit in shadow with nothing to read them by. A head lamp aimed down the eye
+## line lights whatever the player looks at. It casts shadows, because a light that reads
+## through a wall would show enemies in the next room.
+const FLASHLIGHT_RANGE := 24.0
+const FLASHLIGHT_ANGLE := 32.0
+const FLASHLIGHT_ENERGY := 2.2
+
 var pawn: Pawn
+## Local only, and only while this camera is the active view.
+var flashlight: SpotLight3D
 
 var trauma: float = 0.0
 var _bob: float = 0.0
@@ -20,6 +30,28 @@ func _ready() -> void:
 	far = 500.0
 	_noise.seed = 1337
 	_noise.frequency = 0.9
+	_build_flashlight()
+
+
+## Hand-held rather than eye-mounted: a little below and to the right of the eye, pitched
+## down a few degrees, so it pools light on the floor ahead instead of flat-washing the wall
+## the player is staring at.
+func _build_flashlight() -> void:
+	flashlight = SpotLight3D.new()
+	flashlight.name = "Flashlight"
+	flashlight.light_color = Color(1.0, 0.96, 0.88)
+	flashlight.light_energy = FLASHLIGHT_ENERGY
+	flashlight.light_specular = 0.12
+	flashlight.spot_range = FLASHLIGHT_RANGE
+	flashlight.spot_angle = FLASHLIGHT_ANGLE
+	flashlight.spot_angle_attenuation = 1.1
+	flashlight.spot_attenuation = 1.0
+	flashlight.shadow_enabled = true
+	flashlight.shadow_bias = 0.04
+	flashlight.position = Vector3(0.16, -0.12, 0.0)
+	flashlight.rotation_degrees = Vector3(-3.0, 0.0, 0.0)
+	flashlight.visible = false
+	add_child(flashlight)
 
 
 func add_trauma(amount: float) -> void:
@@ -36,6 +68,10 @@ func current_spread_pixels() -> float:
 
 func _process(delta: float) -> void:
 	_t += delta
+	if flashlight != null:
+		# The lamp belongs to the player looking through this camera: a bot's camera is never
+		# current, and a dead player's view has been handed to the spectator camera.
+		flashlight.visible = current and pawn != null and pawn.is_local
 	if pawn == null:
 		return
 
