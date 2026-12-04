@@ -54,7 +54,8 @@ visor and the weapon's magazine/trim. Players identify class by silhouette width
 ## Lighting
 
 One cool key directional light (1.15 energy, shadows on), plus five accent omnis: cyan over
-the west tunnel, amber over the loading bay, pale cyan over the pit, and team-tinted lights in
+the west tunnel, amber over the loading bay, pale cyan over the centre deck (with dimmer work
+lights under it in the underpass), and team-tinted lights in
 each spawn. ACES tonemapping, SSAO on, glow on, light volumetric fog (density 0.012) to give
 the arena depth without hiding targets. Every emissive surface doubles as wayfinding so the
 map is legible without a minimap texture.

@@ -8,13 +8,14 @@ baked at boot from collision shapes.
 
 ```
         north spawn (Ember, z = -27)
-   ┌──────────────┬───┬──────────────┐
-   │  W tunnel    │pit│  E loading   │
-   │  (covered)   │cat│   bay        │
+   ┌──────────────┬────┬──────────────┐
+   │  W tunnel    │deck│  E loading  │
+   │  (covered)   │cat-│   bay       │
    │              │walk│  containers │
-   ├──────────────┴───┴──────────────┤
+   ├──────────────┴────┴──────────────┤
    │      south spawn (Azure, +27)   │
    └─────────────────────────────────┘
+      bridge over the deck, underpass under it
 ```
 
 Coordinates that matter:
@@ -22,8 +23,10 @@ Coordinates that matter:
 | Element | Position |
 |---|---|
 | Floor level | y = 0 |
-| Central pit | x ∈ [−12, 12], z ∈ [−8, 8], open to y = −8 (falling is death) |
+| Centre deck | x ∈ [−12, 12], z ∈ [−8, 8], floor at y = 0 (the old pit, filled) |
 | Catwalk | x ∈ [−3.5, 3.5], top y = 2.4, stairs at |z| 8–12 (solid treads, 0.6 m rises) |
+| Stairwells | x ∈ [−11, −5] and [5, 11], z ∈ [−3, 3]; eight 0.5 m risers, 0.75 m treads, 4 m down |
+| Underpass | x ∈ [−11.5, 11.5], z ∈ [−4, 4]; floor y = −4, ceiling is the deck underside at y = −1 |
 | West tunnel | x ≈ −22, roofed at y = 4.6, long cover box down the middle |
 | East loading bay | container stacks at x 19–28, one climbable tier |
 | Lane dividers | walls at x = ±13, gaps at |z| < 10 (the flank connectors) |
@@ -33,9 +36,20 @@ Lane waypoints handed to the AI director: `(−20, 0, 0)`, `(0, 2.4, 0)`, `(20, 
 
 ### Design intent
 
-- Three routes with different risk: the tunnel is dark and close (shotgun/SMG), the catwalk
-  is exposed but central (DMR/sniper), the loading bay is cover-dense vertical play.
-- The pit punishes careless sliding and rewards barrier placement at the chokepoints.
+- Three surface routes with different risk: the west tunnel is dark and close (shotgun/SMG),
+  the catwalk is exposed but central (DMR/sniper), the loading bay is cover-dense vertical play.
+- The middle used to be a pit open to the void, which made the catwalk the only way over it
+  and turned every rotation into a jump or a detour. It is a deck at floor level now, so the
+  bridge is an overpass worth holding instead of a toll gate, and a squad can contest the
+  centre on foot.
+- The underpass is the close-quarters route the deck made room for: 3 m of headroom, 8 m wide,
+  with a crate island and four pillars so it is a room rather than a lane. Both stairwells
+  are inside the deck, so entering is a visible commitment and holding a landing holds the
+  room; the corridor connects the two landings, which gives an SMG or shotgun a crossing the
+  long lanes and the bridge cannot watch.
+- Stairwell flights descend from the deck's outer edge inward, so both landings open into the
+  corridor. Treads are blocks from the corridor floor to their top, the same rule as the
+  bridge stairs, so there is no space to crawl under one.
 - The staircase treads are solid blocks from the floor to their top, not slabs hanging over
   it. With 0.6 m slabs the upper treads left a crouch-height crawlspace underneath, and that
   was the one spot in the arena where a sliding body could share space with level geometry
