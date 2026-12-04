@@ -93,6 +93,9 @@ class DroneNode extends Node3D:
 ## carries no wear to show and builds none of the meshes that would show it.
 class ShieldBody extends StaticBody3D:
 	const CRACK_COUNT := 9
+	## Least a deflected round deals back to whoever fired it. A deflection is never a free
+	## hit on the pane: even a support weapon's zero-damage round comes home hurting.
+	const REFLECT_MIN_DAMAGE := 12.0
 
 	var owner_pawn: Pawn
 	var team: int = 0
@@ -158,7 +161,8 @@ class ShieldBody extends StaticBody3D:
 	## Resolves a bullet landing on the pane: a deflection sends the round back along the
 	## line it came from, a mobile shield only soaks it. Either way the pane takes the hit,
 	## and the shooter's weapon decides what that hit is worth: its shield-breaking bonus
-	## applies to the pane, never to the round it sends back.
+	## applies to the pane, never to the round it sends back, which always lands for at
+	## least REFLECT_MIN_DAMAGE.
 	func deflect_shot(shooter: Pawn, pos: Vector3) -> bool:
 		var shot := 0.0
 		if shooter != null and shooter.stats != null:
@@ -172,9 +176,8 @@ class ShieldBody extends StaticBody3D:
 			return true
 		if owner_pawn == null or not is_instance_valid(owner_pawn):
 			return false
-		Game.request_damage(owner_pawn, shooter, shot if shot > 0.0 else 30.0, false)
-		AbilityFx.spawn_beam(owner_pawn, global_position, shooter.get_chest_position(), Color(0.9, 0.55, 1.0), 0.06)
-		Audio.play_3d("ability_pulse", global_position, -4.0)
+		Game.request_damage(owner_pawn, shooter, maxf(shot, REFLECT_MIN_DAMAGE), false)
+		Game.shield_reflected(owner_pawn, global_position, shooter.get_chest_position())
 		if owner_pawn.is_local:
 			Events.local_hit_confirmed.emit(false, false)
 		return true

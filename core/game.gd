@@ -9,6 +9,8 @@ const BOT_NAMES_B := ["Vulture", "Sable", "Cinder", "Drift"]
 const TEAM_NAMES := ["AZURE", "EMBER"]
 const TEAM_COLORS := [Color(0.28, 0.62, 1.0), Color(1.0, 0.42, 0.28)]
 const HEAL_COLOR := Color(0.35, 1.0, 0.7)
+## Colour of the beam a deflection sends back along the line the round came in on.
+const DEFLECT_BEAM := Color(0.9, 0.55, 1.0)
 
 var world: Node3D = null
 var pawns_root: Node3D = null
@@ -1322,6 +1324,26 @@ func shield_construct_broken(pawn: Pawn, kind: String, pos: Vector3) -> void:
 		Events.hud_toast.emit("Shield broken")
 	if Net.online and multiplayer.is_server():
 		Net.send_shield_closed(pawn.slot, kind)
+
+
+## The return leg of a deflected round. Drawn on every peer, because the shooter needs to
+## see the round come back at them, not just lose health to it.
+func apply_deflect_fx(slot: int, from: Vector3, to: Vector3) -> void:
+	var p := pawn_by_slot(slot)
+	if p == null:
+		return
+	AbilityFx.spawn_beam(p, from, to, DEFLECT_BEAM, 0.06)
+	Audio.play_3d("ability_pulse", from, -4.0)
+
+
+## A pane threw a round home: draw it here and, on the authority, mirror it to the peers
+## so its owner's machine shows the same return.
+func shield_reflected(pawn: Pawn, from: Vector3, to: Vector3) -> void:
+	if pawn == null or not is_instance_valid(pawn):
+		return
+	apply_deflect_fx(pawn.slot, from, to)
+	if Net.online and multiplayer.is_server():
+		Net.send_deflect_fx(pawn.slot, from, to)
 
 
 ## Takes a live shield down early on this peer and asks the authority to take the mirror

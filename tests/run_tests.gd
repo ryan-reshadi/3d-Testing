@@ -2673,6 +2673,15 @@ func _test_class_abilities() -> void:
 		approx(deflect_pane.damage_ratio(), 0.0, 0.001, "the deflection pane never shows wear")
 		check(sentinel.abilities.deflect_active(), "the deflection stays up through enemy fire")
 		check(sentinel.abilities.cooldown_left(0) <= 0.0, "fire on the pane does not start its cooldown")
+		# A deflection always sends damage home, so even a round with nothing behind it
+		# (a support weapon carries no damage) cannot get off free.
+		var live_stats: Variant = shooter.stats
+		shooter.stats = null
+		var rebound_hp := shooter.health.hp
+		deflect_pane.deflect_shot(shooter, deflect_pane.global_position)
+		approx(rebound_hp - shooter.health.hp, AbilityFx.ShieldBody.REFLECT_MIN_DAMAGE, 0.01,
+			"a deflection sends back at least its minimum damage")
+		shooter.stats = live_stats
 
 	# --- Shield constructs: health, the sidearm's shield-breaking bonus, and the early close
 	var holder := _ability_pawn("vanguard", 908, 0, Vector3(22, 0.1, 0), 0.0)

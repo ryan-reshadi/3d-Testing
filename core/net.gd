@@ -259,6 +259,13 @@ func _shield_closed(slot: int, kind: String) -> void:
 	Game.apply_remote_shield_closed(slot, kind)
 
 
+## A deflected round's return leg, drawn on every peer. Infrequent and brief, but the
+## shooter has to see what hit them, so it is reliable rather than a lost beam.
+@rpc("authority", "call_remote", "reliable")
+func _deflect_fx(slot: int, from: Vector3, to: Vector3) -> void:
+	Game.apply_deflect_fx(slot, from, to)
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func _heal_direct(healer_slot: int, target_slot: int, amount: float) -> void:
 	if not multiplayer.is_server():
@@ -375,6 +382,11 @@ func send_shield_close(slot: int, kind: String) -> void:
 func send_shield_closed(slot: int, kind: String) -> void:
 	if online and multiplayer.is_server():
 		_shield_closed.rpc(slot, kind)
+
+
+func send_deflect_fx(slot: int, from: Vector3, to: Vector3) -> void:
+	if online and multiplayer.is_server():
+		_deflect_fx.rpc(slot, from, to)
 
 
 func send_heal_direct(healer_slot: int, target_slot: int, amount: float) -> void:
