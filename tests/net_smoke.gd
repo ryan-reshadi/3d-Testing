@@ -173,6 +173,10 @@ func _server_pickup_flow() -> void:
 		return
 	print("SERVER_PICKUP_REJECTED pack=1 hp=%.1f available=true" % victim.health.hp)
 	print("SERVER_PICKUP_CHECKS_OK")
+	# Stay up until the client has run its matching range check. The client sees the match
+	# torn down the moment the host leaves and frees every pawn, so quitting first made the
+	# client read a freed pawn from inside its own assertions (a load-dependent script error).
+	await _wait(3.0)
 	_finish(true)
 
 
