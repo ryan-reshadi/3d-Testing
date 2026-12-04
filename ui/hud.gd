@@ -437,11 +437,18 @@ func damage_screen_angle(forward: Vector3, right: Vector3, direction: Vector3) -
 ## who placed it and what it is about. The local player's own ping is not announced back
 ## at them — they just made it.
 func _on_ping_placed(team: int, _pos: Vector3, placer_slot: int, placer_name: String, enemy_slot: int) -> void:
-	var me := Game.local_pawn
-	if me == null or team != me.team or placer_slot == me.slot:
+	if not announces_ping(team, placer_slot, Game.local_pawn):
 		return
 	_on_toast("%s  ·  %s" % [placer_name.to_upper(), "ENEMY SPOTTED" if enemy_slot >= 0 else "RALLY HERE"])
 	Audio.play_local("ability_pulse", -18.0, 1.5)
+
+
+## Whether a callout should be announced to `me`: only a teammate's. The enemy squad's
+## callouts are never announced, and the player's own is not echoed back at them.
+static func announces_ping(team: int, placer_slot: int, me: Pawn) -> bool:
+	if me == null or not is_instance_valid(me):
+		return false
+	return team == me.team and placer_slot != me.slot
 
 
 ## Squad callouts, drawn over the world and through walls: a diamond on the point, the name

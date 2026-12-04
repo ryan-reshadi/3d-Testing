@@ -166,6 +166,22 @@ func apply(team: int, slot: int, placer: String, pos: Vector3, enemy_slot: int) 
 
 # --- queries -----------------------------------------------------------------
 
+## Whose callouts a viewer is allowed to see: a living local pawn's team, or a team no
+## callout can have (-99) when there is nobody to draw for. Every path that draws callouts
+## filters through this, which is what keeps the enemy squad's markers off the screen.
+static func viewer_team(pawn: Pawn) -> int:
+	if pawn == null or not is_instance_valid(pawn) or not pawn.is_alive:
+		return -99
+	return pawn.team
+
+
+## Whether a callout is drawn for the local viewer. This is the whole visibility rule —
+## a marker exists for the squad that placed it and for nobody else — kept out of the
+## frame loop so it can be asserted without waiting for a frame.
+func shown_to_local(ping: Ping) -> bool:
+	return ping != null and ping.team == viewer_team(Game.local_pawn)
+
+
 ## The callouts still on screen for a team, oldest first. Expired ones are dropped here
 ## rather than on a timer, so no caller can ever read a stale callout.
 func visible_for(team: int) -> Array:
@@ -241,6 +257,9 @@ func _spawn_marker(ping: Ping) -> void:
 	var node := Node3D.new()
 	node.name = "Ping"
 	root.add_child(node)
+	# Nothing is drawn until `_process` has said whose callout this is: a marker the other
+	# squad placed is never on screen, not even for the frame it is spawned in.
+	node.visible = false
 
 	var beam := Kit.make_box(Vector3(0.06, MARK_HEIGHT, 0.06), mat)
 	beam.position.y = MARK_HEIGHT * 0.5
@@ -284,14 +303,11 @@ func _process(delta: float) -> void:
 	if items.is_empty():
 		return
 	_clock += delta
-	var viewer := Game.local_pawn
-	var viewer_team := -99
-	if viewer != null and is_instance_valid(viewer) and viewer.is_alive:
-		viewer_team = viewer.team
+	var own_team := viewer_team(Game.local_pawn)
 	for ping in items:
 		if ping.marker == null or not is_instance_valid(ping.marker):
 			continue
-		var shown: bool = ping.team == viewer_team
+		var shown: bool = own_team >= 0 and ping.team == own_team
 		ping.marker.visible = shown
 		if not shown:
 			continue

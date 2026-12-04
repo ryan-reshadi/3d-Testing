@@ -4643,6 +4643,26 @@ func _test_pings() -> void:
 	check(Pings.visible_for(1).is_empty(), "the other team does not see it")
 	var ping: Pings.Ping = Pings.visible_for(0)[0]
 	check(ping.placer == "Vanta" and ping.slot == 900, "the callout carries who placed it")
+	# Only the viewer's own squad's markers reach the screen: a callout the enemy placed is
+	# in their list and never drawn for us, not even for the frame it is spawned in.
+	check(ping.marker != null and not ping.marker.visible,
+		"a callout is not drawn before the viewer's team is resolved")
+	check(Pings.place(1, 901, "Rook", Vector3(-5, 0, 0), -1), "the enemy squad places its own callout")
+	var theirs: Pings.Ping = Pings.visible_for(1)[0]
+	check(theirs.marker != null and not theirs.marker.visible, "the enemy's marker starts hidden too")
+	check(Pings.shown_to_local(ping) and not Pings.shown_to_local(theirs),
+		"only our own squad's marker is drawn for us")
+	me.team = 1
+	check(Pings.shown_to_local(theirs) and not Pings.shown_to_local(ping),
+		"the drawn marker follows the viewer's team, not the placer's")
+	me.team = 0
+	check(Pings.shown_to_local(ping) and not Pings.shown_to_local(theirs),
+		"back on our own team, the enemy's callout is hidden again")
+	# And the HUD announces only a teammate's callout: never the enemy's, never our own.
+	var hud_gd: GDScript = load("res://ui/hud.gd")
+	check(not hud_gd.announces_ping(1, 901, me), "an enemy callout is never announced")
+	check(not hud_gd.announces_ping(0, me.slot, me), "the player's own callout is not echoed back")
+	check(hud_gd.announces_ping(0, 902, me), "a teammate's callout is announced")
 	check(not Pings.place(0, 900, "Vanta", Vector3(5, 0, 1), -1), "the same ground is not called twice")
 	check(Pings.place(0, 900, "Vanta", Vector3(25, 0, 0), -1), "ground twenty metres away is news")
 	Pings.clear()
