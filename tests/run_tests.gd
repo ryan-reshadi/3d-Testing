@@ -53,6 +53,7 @@ func _ready() -> void:
 	_test_ui()
 	_test_score_pips()
 	_test_scoreboard_stats()
+	await _test_underpass()
 	_test_ability_pick()
 	await _test_model_arms()
 	await _test_attachment_models()
@@ -393,6 +394,66 @@ func _test_ui() -> void:
 	Game.local_loadout = previous_loadout
 	layer.queue_free()
 	await get_tree().process_frame
+
+
+# --- map: the centre deck and the underpass ---------------------------------
+
+## The middle of Foundry used to be a pit open to the void, so the catwalk was the only way
+## across and anything that fell was gone. It is a deck now, with a stairwell at each end of a
+## covered corridor underneath. This checks the deck covers the old hole, the corridor is a
+## room with a floor and a ceiling, and the baked nav mesh actually routes down through the
+## stairs instead of leaving the underpass as scenery.
+func _test_underpass() -> void:
+	print("[underpass]")
+	var host := Node3D.new()
+	add_child(host)
+	var map := Foundry.new()
+	host.add_child(map)
+	map.build()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var space := host.get_world_3d().direct_space_state
+
+	var open: Array = []
+	# Clear of the cover boxes and the stairwells, across the whole old opening.
+	for spot in [Vector3(-11.2, 2, 0), Vector3(-9, 2, 4), Vector3(-4, 2, 0), Vector3(0, 2, 0),
+			Vector3(4, 2, -4), Vector3(9, 2, 4), Vector3(11.2, 2, -6), Vector3(0, 2, 7.5)]:
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(spot, spot + Vector3.DOWN * 6.0, Kit.WORLD_LAYER))
+		if hit.is_empty() or absf((hit["position"] as Vector3).y) > 0.05:
+			open.append("%s hit %s" % [str(spot), str(hit.get("position", "nothing"))])
+	check(open.is_empty(), "the old pit is a solid deck (%d open spots: %s)" % [open.size(), str(open.slice(0, 3))])
+
+	# The stairwells are the only openings left in the deck; a ray down one has to land on a
+	# tread below floor level instead of on the deck.
+	var well := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(8, 2, 0), Vector3(8, -6, 0), Kit.WORLD_LAYER))
+	check(not well.is_empty() and (well["position"] as Vector3).y < -1.0, "the stairwell is open down to its flight (hit y=%s)" % str((well["position"] as Vector3).y if not well.is_empty() else "nothing"))
+
+	# A clear patch of corridor floor, away from the crate and pillars.
+	var probe := Vector3(3.6, Foundry.UNDER_Y + 1.4, 0)
+	var down := space.intersect_ray(PhysicsRayQueryParameters3D.create(probe, probe + Vector3.DOWN * 2.0, Kit.WORLD_LAYER))
+	check(not down.is_empty() and absf((down["position"] as Vector3).y - Foundry.UNDER_Y) < 0.05,
+		"the underpass has a floor at y=%.1f (hit %s)" % [Foundry.UNDER_Y, str((down["position"] as Vector3).y if not down.is_empty() else "nothing")])
+	var up := space.intersect_ray(PhysicsRayQueryParameters3D.create(probe, probe + Vector3.UP * 2.0, Kit.WORLD_LAYER))
+	check(not up.is_empty() and absf((up["position"] as Vector3).y + 1.0) < 0.05,
+		"the deck is the underpass ceiling (hit %s)" % str((up["position"] as Vector3).y if not up.is_empty() else "nothing"))
+
+	var region := map.nav_region
+	if region != null and region.navigation_mesh != null:
+		var nav_map := region.get_navigation_map()
+		# The server syncs its maps on the physics step; a query before that sees an empty
+		# map and reports no path at all.
+		for i in 6:
+			await get_tree().physics_frame
+		NavigationServer3D.map_force_update(nav_map)
+		var path := NavigationServer3D.map_get_path(nav_map, Vector3(0, 0, 6), Vector3(3.6, Foundry.UNDER_Y, 0), true)
+		var lowest := 99.0
+		for p in path:
+			lowest = minf(lowest, (p as Vector3).y)
+		check(path.size() >= 2, "the stairs connect the deck to the underpass (%d path points)" % path.size())
+		check(lowest < Foundry.UNDER_Y + 0.6, "that path actually descends into the corridor (lowest y=%.2f)" % lowest)
+
+	host.queue_free()
+	await get_tree().physics_frame
 
 
 # --- scoreboard: match totals -----------------------------------------------
