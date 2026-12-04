@@ -159,17 +159,36 @@ free reload.
 Bots are not a separate class of actor: they drive the same `Pawn` through a `BotIntent`,
 so their movement, weapon handling and damage path are identical to a human's.
 
-- **SquadDirector** (one per team) keeps a shared blackboard of contacts, team strength and
-  claims. Roles are assigned by distance to the last contact: entry, cover, flank, support.
-  Claims keep two bots from stacking the same metre of floor.
-- **Beats:** the entry pushes while cover lays down suppression; the flank takes the connector;
-  support holds the rear angle and drops a supply pod. Bots disengage below ~32% health,
-  crouch on holds, and stop pushing when outnumbered.
+- **Roles are pinned to operators.** Entry is the vanguard, cover the sentinel, flank the
+  ranger, support the healer (warden when the healer is taken). A bot's class is its job for
+  the whole round, so the squad cannot swap jobs between ticks.
+- **The squad is filled around the player.** At each deploy EMBER fields one of each role,
+  and AZURE's bots take the three roles the player's class did not, so a team always has an
+  entry, a cover, a flank and a support rather than four copies of one operator.
+- **SquadDirector** (one per team) keeps a shared blackboard of contacts, team strength,
+  stations and the plan. Stations are rebuilt from the squad's own approach axis — entry
+  head-on, flank wide, cover on real cover, support trailing — so both teams mirror correctly,
+  and no two bots are ever given the same metre of floor.
+- **Plan beats:** stage → probe (the flank alone looks) → assemble (the rest form up, or the
+  flank arriving early cuts it short) → execute (entry and flank advance, cover fires at the
+  contact point, support trails six metres) → consolidate the ground won. Only the side that
+  is behind digs in: outnumbered, or below 40% total health with no lead on bodies. A team
+  that is ahead keeps pushing, and inside the last 25 s holds instead of chasing.
+- **Cover:** stations snap to the faces of the map's authored cover; a crouched body behind a
+  1.2 m panel is safe and stands to peek in a 1.2 s / 0.8 s cycle. A map that ships no cover
+  spots gets ring sampling around the bot, keeping points that break the shooter's line.
+- **Disengaging:** below 40% health while taking fire, or with a local disadvantage of two
+  bodies, a bot breaks the line toward cover that blocks the shooter, keeps firing only
+  inside 12 m, and asks a teammate to suppress the angle it is leaving.
 - **Duels:** reaction delay 0.16–0.55 s by skill, aim error shrinks the longer a target is
-  tracked, burst windows for automatic weapons, headshots under 22 m depending on skill.
-- **One life matters to them too:** the last living bot holds cover instead of hunting.
+  tracked (and tightens further for the entry and flank while a teammate's cover fire is
+  landing), burst windows for automatic weapons, headshots under 22 m depending on skill.
+- **Fire discipline:** the squad shoots the worst-wounded contact first, so two bots do not
+  chase two different enemies; cover fire is aimed at the last known position, not at nothing.
+- **One life matters to them too:** the last living bot holds an angle instead of hunting.
 
-`F3` shows every bot's state, role, target and path remaining.
+`F3` shows the squad's plan, each bot's state, role and element, its local advantage, its
+cover distance, whether it is suppressing, the squad's focus target, and path remaining.
 
 ## Progression (light RPG layer)
 
