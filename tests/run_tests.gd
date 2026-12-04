@@ -160,7 +160,7 @@ func _test_content() -> void:
 
 	check(MapCatalog.shipped().size() >= 1, "no shipped map in the catalogue")
 	check(MapCatalog.get_map("foundry").get("status", "") == "shipped", "Foundry must be shipped")
-	check(MapCatalog.ENTRIES.size() == 3, "catalogue should list Foundry + 2 planned maps")
+	check(MapCatalog.ENTRIES.size() == 11, "catalogue should list all eleven arenas")
 
 
 # --- stat math --------------------------------------------------------------

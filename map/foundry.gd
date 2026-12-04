@@ -51,9 +51,9 @@ static func spec_data() -> Dictionary:
 		"cover": cover_boxes_data(),
 		"segments": [
 			{"name": "West Tunnel", "anchor": Vector3(-22, 0, 0), "favors": ["vanguard", "ranger"], "tag": "TR"},
-			{"name": "East Loading Bay", "anchor": Vector3(22, 0, 8), "favors": ["warden", "vanguard"], "tag": "CQ"},
+			{"name": "East Loading Bay", "anchor": Vector3(17, 0, 12), "favors": ["warden", "vanguard"], "tag": "CQ"},
 			{"name": "Centre Catwalk", "anchor": Vector3(0, BRIDGE_Y, 0), "favors": ["sentinel", "support"], "tag": "RS"},
-			{"name": "Underpass", "anchor": Vector3(3.6, UNDER_Y, 0), "favors": ["ranger", "vanguard"], "tag": "TR"},
+			{"name": "Underpass", "anchor": Vector3(4.2, UNDER_Y, 0), "favors": ["ranger", "vanguard"], "tag": "TR"},
 			{"name": "Lane Flanks", "anchor": Vector3(-20, 0, 14), "favors": ["sentinel", "support"], "tag": "LN"},
 		],
 		"lanes": [

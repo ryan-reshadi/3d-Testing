@@ -18,6 +18,9 @@ From the menu:
 - **OFFLINE — 4v4 vs BOTS**: local match, three bot teammates and four bot opponents.
 - **HOST MATCH (LAN)**: listens on UDP `7777`.
 - **JOIN**: enter the host's address (same `7777`).
+- **ARENA ‹ ›**: twelve-class-agnostic picker over eleven maps, from the 56 m Relay Station shaft
+to the 80 m Dune Vault; the choice is saved and travels to LAN clients in the match state.
+  See [docs/maps.md](docs/maps.md) for the roster, the segment grammar and the geometry rules.
 
 ## Controls
 
@@ -49,9 +52,9 @@ ultimates: the meter fills from the round clock and gains extra from damage actu
 and it resets at the start of every round. The Support class fires heals instead of bullets:
 its weapons mend teammates and cannot hurt anyone, and healing charges its ultimate the way
 damage charges everyone else's. Each class carries a primary and a secondary
-weapon, each with its own attachment set and its own reserve of ammo. Five health packs sit
-around the arena (tunnel, loading bay, centre catwalk, and one per flank): walking over one
-restores 50 HP, and it returns after 25 seconds. Health still does not regenerate.
+weapon, each with its own attachment set and its own reserve of ammo. Every arena carries six or seven
+health packs built into its layout, at least one per named segment: walking over one restores
+50 HP, and it returns after 25 seconds. Health still does not regenerate.
 
 Death puts you in a spectator camera on your squad until the round ends. Joining mid-round
 spectates until the next round; disconnecting hands your pawn to a bot instantly, keeping
@@ -103,7 +106,7 @@ player/    pawn controller, intent sources, camera, model, health
 weapons/   runtime weapon (ammo/bloom/recoil/ADS) and procedural viewmodel
 classes/   per-round abilities
 ai/        bot brain, intent, squad director
-map/       procedural Foundry builder + map catalogue
+map/       brush kit, arena base, map catalogue and eleven builders
 match/     round flow lives in core/game.gd
 ui/        HUD, menu, loadout, overlays, debug overlay
 tests/     headless harness, network smoke test, audio generator

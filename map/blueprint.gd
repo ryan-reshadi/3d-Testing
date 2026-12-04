@@ -70,6 +70,19 @@ static func flight(start: Vector3, dir: Vector3, steps: int, tread: float, width
 	return out
 
 
+## A ramp built from fine treads. Every riser is 0.2 m, under the bake's 0.25 m cell height, so
+## the navigation mesh rasterises one continuous slope instead of a stack of surfaces it may
+## refuse to link across. Use this for vertical links: a 0.5 m stair can leave a seam between
+## the top tread and the floor.
+const RAMP_RISE := 0.2
+
+
+static func ramp(start: Vector3, dir: Vector3, length: float, width: float, y_bottom: float, y_top: float, mat: String = "catwalk") -> Array:
+	var rise := absf(y_top - y_bottom)
+	var steps := maxi(1, int(ceil(rise / RAMP_RISE)))
+	return flight(start, dir, steps, length / float(steps), width, y_bottom, y_top, mat)
+
+
 ## A waist-high parapet. 1.1 m is above the 0.61 m jump apex, so a railed edge is a real edge.
 static func rail(x: float, z: float, w: float, d: float, y: float = 0.0, mat: String = "panel") -> Dictionary:
 	return block(x, z, w, d, y, 1.1, mat)
