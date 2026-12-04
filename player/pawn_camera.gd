@@ -22,6 +22,12 @@ var pawn: Pawn
 ## Local only, and only while this camera is the active view.
 var flashlight: SpotLight3D
 
+## Magnification aiming adds on top of the sight's own zoom. The standard sight is 1.5x,
+## and at exactly its own zoom the narrowed view barely read as aiming: the map came a
+## little closer and the optic stayed small in the frame. Times this, the standard sight
+## aims at 1.95x and the 4x sniper reaches the 14 degree floor.
+const ADS_MAGNIFY := 1.3
+
 var trauma: float = 0.0
 var _bob: float = 0.0
 var _noise := FastNoiseLite.new()
@@ -61,6 +67,20 @@ func _build_flashlight() -> void:
 	add_child(flashlight)
 
 
+## The magnification a shot is aimed at: the optic's own zoom times the aim boost. The
+## viewmodel holds the weapon at this magnification too, so the pose and the view stay in
+## step when either number moves.
+static func ads_magnification(zoom: float) -> float:
+	return maxf(1.0, zoom) * ADS_MAGNIFY
+
+
+## Camera FOV for a sight at ADS, on the same scale the look speed is derived from.
+## `base_fov` is passed in rather than read from the settings autoload, which a static
+## function cannot reach; the capture harness measures the same number.
+static func ads_fov(zoom: float, base_fov: float) -> float:
+	return clampf(base_fov / ads_magnification(zoom), 14.0, 55.0)
+
+
 func add_trauma(amount: float) -> void:
 	trauma = clampf(trauma + amount, 0.0, 1.0)
 
@@ -88,8 +108,7 @@ func _process(delta: float) -> void:
 		zoom = pawn.stats.zoom if ads > 0.01 else 1.0
 	var target_fov := Settings.fov_base
 	if ads > 0.001:
-		target_fov = clampf(Settings.fov_base / maxf(1.0, zoom), 14.0, Settings.fov_base)
-		target_fov = lerpf(Settings.fov_base, minf(target_fov, 55.0), ads)
+		target_fov = lerpf(Settings.fov_base, ads_fov(zoom, Settings.fov_base), ads)
 	fov = lerpf(fov, target_fov, clampf(delta * 14.0, 0.0, 1.0))
 
 	var horiz := Vector2(pawn.velocity.x, pawn.velocity.z).length()

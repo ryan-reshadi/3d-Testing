@@ -14,6 +14,13 @@ var _rig: Node3D
 
 var _base_scale := 0.55
 var _sight := 0.075
+## Distance from the eye to the weapon at ADS, at the standard sight's magnification: an
+## arm's length, close enough that the receiver and the optic read at full size in the
+## sight picture instead of floating at the far end of the frame.
+const ADS_DIST := 0.54
+## The sight every weapon ships with. The hold is only pushed out by what a mounted optic
+## magnifies above this, so the standard sight's pose is the same on every weapon.
+const STANDARD_ZOOM := 1.5
 ## Muzzle flash size in metres at the muzzle, before the weapon's own scale. A 0.22 m
 ## emissive quad one metre from the eye, bloomed at 4x, washed a third of the frame white
 ## on every shot; the flash marks the shot, it is not a screen effect.
@@ -267,14 +274,13 @@ func _process(delta: float) -> void:
 	#
 	# The viewmodel is drawn under the world FOV, so a sight's zoom magnifies the gun
 	# exactly as it magnifies the map. At 4x the sniper's butt plate - 0.29 m behind the
-	# optic, so only 0.30 m from the eye - stretched over half the frame height and its
-	# bottom edge ran off the screen. The hold backs off in step with the magnification
-	# above the standard 1.5x sight, so every weapon that keeps that sight holds exactly
-	# as it always has. The cap keeps the sniper 1.18 m out rather than the 2 m a full
-	# zoom-for-zoom correction would ask for, past which a wall could swallow the weapon:
-	# at 1.18 m its stock ends a quarter of the way up from the bottom of the frame. The
-	# sight line is on the camera axis at any distance, so the reticle stays on centre.
-	var ads_dist: float = 0.59 * clampf(stats.zoom / 1.5, 1.0, 2.0)
+	# optic - stretched over half the frame height and ran off the bottom of the screen,
+	# so the hold backs off in step with the magnification above the standard sight. Every
+	# weapon that keeps that sight holds at ADS_DIST; the cap keeps the sniper 1.14 m out
+	# rather than the 2 m a full zoom-for-zoom correction would ask for, past which a wall
+	# could swallow the weapon. The sight line is on the camera axis at any distance, so
+	# the reticle stays on centre.
+	var ads_dist: float = ADS_DIST * clampf(stats.zoom / STANDARD_ZOOM, 1.0, 2.2)
 	var ads_pos := Vector3(0.0, -_sight * _base_scale, -ads_dist)
 	var pos := _hip_pos.lerp(ads_pos, ads)
 	var rot := _hip_rot.lerp(Vector3(0, 0, 0), ads)
@@ -282,8 +288,11 @@ func _process(delta: float) -> void:
 	pos += bob_off * (1.0 - ads * 0.7)
 	pos += Vector3(_sway.x, _sway.y, 0) * (1.0 - ads * 0.5)
 	pos.y -= _sprint_dip * 0.09
-	pos.z += _kick * 0.035
-	rot.x -= _kick * 0.09
+	# Recoil throws the weapon back toward the eye. At the hip that reads as punch, but
+	# aimed it drove the stock into the sight picture for the whole burst, so the aim pose
+	# takes a third of the shove and half the pitch.
+	pos.z += _kick * 0.035 * (1.0 - ads * 0.7)
+	rot.x -= _kick * 0.09 * (1.0 - ads * 0.5)
 	rot.z += _sprint_dip * 0.25
 
 	# Smooth a base pose of our own, never the node's transform. Lerping the node fed its

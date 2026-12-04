@@ -180,8 +180,10 @@ func _capture(wid: String) -> void:
 	if pawn.viewmodel != null:
 		var err := pawn.viewmodel.ads_sight_error()
 		check(err.length() < SIGHT_TOLERANCE, "%s: sight line sits on the reticle centre (off by %.4f)" % [wid, err.length()])
-		# 70 down to 55, then past it by the optic's zoom: a 4x sniper must reach ~17.5.
-		var expected_fov := clampf(Settings.fov_base / maxf(1.0, pawn.stats.zoom), 14.0, 55.0)
+		# The rule the camera uses, including the ADS boost: the optic's zoom times 1.3,
+		# floored at 14 deg and capped at 55. The standard 1.5x sight lands at ~36 deg and
+		# a 4x sniper reaches the floor.
+		var expected_fov := PawnCamera.ads_fov(pawn.stats.zoom, Settings.fov_base)
 		check(pawn.camera.fov <= 55.5, "%s: ADS narrows past the 55 deg floor (%.1f deg)" % [wid, pawn.camera.fov])
 		check(absf(pawn.camera.fov - expected_fov) < 3.0, "%s: ADS view matches its %.1fx optic (%.1f deg, expected ~%.1f)" % [wid, pawn.stats.zoom, pawn.camera.fov, expected_fov])
 	check(main.hud == null or not main.hud.crosshair_visible(), "%s: reticle hidden behind the optic" % wid)
@@ -289,7 +291,7 @@ func _capture_optics() -> void:
 			continue
 		var err := pawn.viewmodel.ads_sight_error()
 		check(err.length() < SIGHT_TOLERANCE, "optics %s: sight line sits on the reticle centre (off by %.4f)" % [att.id, err.length()])
-		var expected := clampf(Settings.fov_base / maxf(1.0, pawn.stats.zoom), 14.0, 55.0)
+		var expected := PawnCamera.ads_fov(pawn.stats.zoom, Settings.fov_base)
 		check(absf(pawn.camera.fov - expected) < 3.0,
 			"optics %s: view matches its %.1fx optic (%.1f deg, expected ~%.1f)" % [att.id, pawn.stats.zoom, pawn.camera.fov, expected])
 		var glass := _optic_glass(pawn)
