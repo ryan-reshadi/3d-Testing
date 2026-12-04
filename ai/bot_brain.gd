@@ -48,6 +48,11 @@ const HEAL_STANDOFF := 12.0
 ## A healer further than this from its patient is out of position and walks back to the
 ## rear station instead of pressing on with the assault.
 const HEAL_REACH := 18.0
+## Sprinting blocks the trigger outright (`Weapon.try_fire` refuses while sprinting), so a
+## bot stops sprinting as soon as it has a live enemy inside this range. The old rule kept
+## the assault sprinting into the bodies it was supposed to shoot and it arrived with the
+## weapon shouldered and silent.
+const SPRINT_FIRE_RANGE := 12.0
 
 ## A bot calls a contact in at most once every this many seconds, and only one the squad has
 ## not been told about already (Pings refuses the duplicate). A squad that pings everything
@@ -538,7 +543,7 @@ func _steer(out: IntentSource, delta: float) -> void:
 			wants_sprint = true
 		elif state == State.PUSH and director.is_executing():
 			wants_sprint = true
-	if sharp:
+	if sharp or _target_in_sprint_range():
 		wants_sprint = false
 	out.wish_sprint = wants_sprint
 	# Crouch at the station, not on the way to it: a squad that crouch-walks to its own
@@ -719,6 +724,14 @@ func _front_teammate() -> Vector3:
 			best_d = d
 			best = mate.global_position
 	return best
+
+
+## True while there is an enemy close enough that the sprint would cost shots: running is
+## for closing the distance, not for crossing the last few metres of it.
+func _target_in_sprint_range() -> bool:
+	if target == null or not target.is_alive:
+		return false
+	return pawn.global_position.distance_to(target.global_position) <= SPRINT_FIRE_RANGE
 
 
 ## Teammates within arm's reach push a bot sideways, which is what stops a pair from
