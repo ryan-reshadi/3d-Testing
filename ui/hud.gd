@@ -478,7 +478,7 @@ func _draw_radar_dot(center: Vector2, radius: float, scale_px: float, pawn: Pawn
 
 
 func _draw_abilities(pawn: Pawn) -> void:
-	# Charges are unusable while spectating, and the pills would sit under the banner.
+	# Abilities are unusable while spectating, and the pills would sit under the banner.
 	if pawn == null or pawn.abilities == null or not pawn.is_alive:
 		return
 	# Each pill is measured from its own label, and the pair is centred as a group, so a
@@ -503,14 +503,17 @@ func _draw_abilities(pawn: Pawn) -> void:
 		if names[i] == "":
 			continue
 		var box := Rect2(Vector2(x, y), Vector2(widths[i], 34))
-		var charges: int = pawn.abilities.charges_left(i)
-		var ready := charges > 0
+		var left := pawn.abilities.cooldown_left(i)
+		var ready := left <= 0.0
 		var col: Color = UIStyle.TEXT if ready else UIStyle.DIM
 		draw_rect(box, Color(0.08, 0.1, 0.13, 0.85), true)
 		draw_rect(box, UIStyle.ACCENT if ready else Color(0.25, 0.3, 0.35), false, 1)
 		# Width-limited so an unusually long name is clipped inside its own border.
 		draw_string(UIStyle.font(), box.position + Vector2(7, 15), names[i], HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 14.0, FS, col)
-		draw_string(UIStyle.font(), box.position + Vector2(7, 29), "%s · %d" % ["Q" if i == 0 else "E", charges], HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 14.0, FS, UIStyle.ACCENT if ready else UIStyle.DIM)
+		# The key, then either READY or the seconds left: a cooldown the player can read
+		# without opening anything.
+		var state := "READY" if ready else "%ds" % int(ceil(left))
+		draw_string(UIStyle.font(), box.position + Vector2(7, 29), "%s · %s" % ["Q" if i == 0 else "E", state], HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 14.0, FS, UIStyle.ACCENT if ready else UIStyle.DIM)
 		x += widths[i] + GAP
 
 

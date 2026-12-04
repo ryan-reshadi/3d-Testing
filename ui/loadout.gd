@@ -414,7 +414,7 @@ func _rebuild_ability_checks() -> void:
 			cb.text = g.display_name
 			cb.set_pressed_no_signal(loadout.ability_ids.has(g.id))
 			desc.visible = true
-			desc.text = "%s   ·   %d per round" % [g.description, g.charges]
+			desc.text = "%s   ·   %d s cooldown" % [g.description, int(round(g.cooldown))]
 		else:
 			cb.visible = false
 			desc.visible = false
