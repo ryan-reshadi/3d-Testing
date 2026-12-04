@@ -443,12 +443,13 @@ func _on_ping_placed(team: int, _pos: Vector3, placer_slot: int, placer_name: St
 	Audio.play_local("ability_pulse", -18.0, 1.5)
 
 
-## Whether a callout should be announced to `me`: only a teammate's. The enemy squad's
-## callouts are never announced, and the player's own is not echoed back at them.
+## Whether a callout should be announced to `me`: only a teammate's, and only while `me` can
+## see the squad's callouts at all. The enemy squad's callouts are never announced, the
+## player's own is not echoed back at them, and a dead player is not told about markers that
+## are off their screen.
 static func announces_ping(team: int, placer_slot: int, me: Pawn) -> bool:
-	if me == null or not is_instance_valid(me):
-		return false
-	return team == me.team and placer_slot != me.slot
+	var own := Pings.viewer_team(me)
+	return own >= 0 and team == own and placer_slot != me.slot
 
 
 ## The callouts this HUD may draw: the same viewer-team rule the world markers obey. The

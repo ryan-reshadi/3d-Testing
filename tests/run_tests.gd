@@ -4720,6 +4720,7 @@ func _test_pings() -> void:
 	me.is_alive = false
 	check(Pings.viewer_team(me) < 0, "a dead player has no team to draw callouts for")
 	check(hud_gd.visible_pings(me).is_empty(), "a dead player's HUD feed drops the callouts too")
+	check(not hud_gd.announces_ping(0, 902, me), "a dead player is not told about callouts off their screen")
 	me.is_alive = true
 	check(hud_gd.visible_pings(me).size() == 1, "alive again, the feed draws it once more")
 	check(not Pings.place(0, 900, "Vanta", Vector3(5, 0, 1), -1), "the same ground is not called twice")
