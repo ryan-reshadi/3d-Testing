@@ -51,6 +51,7 @@ func _ready() -> void:
 	_test_loadouts()
 	_test_audio_assets()
 	_test_ui()
+	_test_score_pips()
 	_test_ability_pick()
 	await _test_model_arms()
 	await _test_attachment_models()
@@ -385,6 +386,47 @@ func _test_ui() -> void:
 	Game.local_loadout = previous_loadout
 	layer.queue_free()
 	await get_tree().process_frame
+
+
+# --- hud: the top-bar score pips --------------------------------------------
+
+## Each team's pips live in their own half of the row. The old layout put both teams inside
+## the same `rounds_to_win` span, one group shifted by a single gap, so the empty track drew
+## twice and every win had a grey notch bitten out of it by the other team's slot.
+func _test_score_pips() -> void:
+	print("[hud pips]")
+	var hud: GDScript = load("res://ui/hud.gd")
+	check(hud != null, "the HUD script loads for the pip check")
+	if hud == null:
+		return
+	for need in [4, 7]:
+		for view_w in [1280.0, 1600.0]:
+			var tag := "pips %d slots at %d wide" % [need, int(view_w)]
+			var pips: Array = hud.pip_rects(need, view_w, 80.0)
+			check(pips.size() == need * 2, "%s: %d slots, want %d" % [tag, pips.size(), need * 2])
+			if pips.size() != need * 2:
+				continue
+			var off_screen := 0
+			var overlaps := 0
+			for i in pips.size():
+				var r: Rect2 = pips[i]
+				if r.position.x < 0.0 or r.end.x > view_w:
+					off_screen += 1
+				for j in range(i + 1, pips.size()):
+					if r.intersects(pips[j]):
+						overlaps += 1
+			check(off_screen == 0, "%s: %d slot(s) off screen" % [tag, off_screen])
+			check(overlaps == 0, "%s: %d slot pair(s) overlap" % [tag, overlaps])
+			var far_a := -INF
+			for i in need:
+				far_a = maxf(far_a, (pips[i] as Rect2).end.x)
+			var near_b := INF
+			for i in range(need, need * 2):
+				near_b = minf(near_b, (pips[i] as Rect2).position.x)
+			check(far_a < near_b, "%s: the two team rows run into each other" % tag)
+			# Team 0 fills left to right, team 1 right to left: slot 0 is the outermost one.
+			check((pips[0] as Rect2).position.x < (pips[need - 1] as Rect2).position.x, "%s: team 0 does not fill outwards" % tag)
+			check((pips[need] as Rect2).position.x > (pips[need * 2 - 1] as Rect2).position.x, "%s: team 1 does not fill outwards" % tag)
 
 
 # --- loadout: picking abilities ---------------------------------------------

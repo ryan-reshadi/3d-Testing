@@ -12,6 +12,12 @@ const ULT_CHARGE := Color(0.32, 0.55, 0.72)
 const DAMAGE_MARKER_TIME := 1.15
 const DAMAGE_MARKER_RADIUS := 66.0
 const DAMAGE_MARKER_ARC := 17.0
+## Top-bar round pips: one group of `rounds_to_win` slots per team, mirrored about the
+## centre with a gap between the groups, and a win fills from the outside inwards.
+const PIP_W := 26.0
+const PIP_GAP := 6.0
+const PIP_MIDDLE := 26.0
+const PIP_TRACK := Color(0.2, 0.25, 0.3, 0.8)
 
 var show_scoreboard: bool = false
 var _hitmarker: float = 0.0
@@ -126,6 +132,23 @@ func crosshair_visible() -> bool:
 	return pawn != null and pawn.is_alive and not _ads_obscured(pawn)
 
 
+## Pip slots for the top bar, team 0's group left and team 1's group right, the second one
+## mirrored so its slot 0 is the outermost. Pure geometry: the draw call reads it and the
+## headless suite asserts the slots never share a pixel (they used to be laid on top of each
+## other, which bit a grey notch out of every coloured pip).
+static func pip_rects(need: int, view_w: float, y: float) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	var slot := PIP_W + PIP_GAP
+	var row_w := float(need) * PIP_W + float(maxi(0, need - 1)) * PIP_GAP
+	var left_x := view_w * 0.5 - (row_w + PIP_MIDDLE * 0.5)
+	for team in 2:
+		for i in need:
+			var slot_index := i if team == 0 else need - 1 - i
+			var group_x := left_x if team == 0 else left_x + row_w + PIP_MIDDLE
+			out.append(Rect2(Vector2(group_x + float(slot_index) * slot, y), Vector2(PIP_W, 5.0)))
+	return out
+
+
 func _draw_top_bar() -> void:
 	var w := size.x
 	var center := Vector2(w * 0.5, 0)
@@ -143,21 +166,16 @@ func _draw_top_bar() -> void:
 	var wins_b := int(scores[1])
 	_text_centered(center + Vector2(0, 70), "%s  %d  —  %d  %s" % [Game.team_name(0), wins_a, wins_b, Game.team_name(1)], 15, UIStyle.DIM)
 
-	var pip_w := 26.0
-	var gap := 6.0
-	var total := (Game.mode.rounds_to_win if Game.mode != null else 4) * (pip_w + gap)
-	var start_x := w * 0.5 - total * 0.5
 	var need: int = Game.mode.rounds_to_win if Game.mode != null else 4
-	for i in need:
-		var r := Rect2(Vector2(start_x + i * (pip_w + gap), 80), Vector2(pip_w, 5))
-		draw_rect(r, Color(0.2, 0.25, 0.3, 0.8), true)
-		if i < wins_a:
-			draw_rect(r, UIStyle.TEAM[0], true)
-	for i in need:
-		var r := Rect2(Vector2(start_x + total - (i + 1) * (pip_w + gap) + gap, 80), Vector2(pip_w, 5))
-		draw_rect(r, Color(0.2, 0.25, 0.3, 0.8), true)
-		if i < wins_b:
-			draw_rect(r, UIStyle.TEAM[1], true)
+	var pips := pip_rects(need, w, 80.0)
+	for i in pips.size():
+		var r: Rect2 = pips[i]
+		draw_rect(r, PIP_TRACK, true)
+		# Slot order is team 0 then team 1, each from its outside edge inwards.
+		var team := 0 if i < need else 1
+		var slot := i if i < need else i - need
+		if slot < int(scores[team]):
+			draw_rect(r, UIStyle.TEAM[team], true)
 
 	if Game.phase == Game.Phase.ROUND_END:
 		_text_centered(center + Vector2(0, 118), "ROUND OVER — %s" % Game.last_round_reason.to_upper(), 18, UIStyle.ACCENT)
