@@ -264,7 +264,18 @@ func _process(delta: float) -> void:
 	# actually sits, so reticle and sight agree at every weapon scale. The aim distance
 	# tracks the model scale (0.59/0.52 = 0.522/0.46), so the closer hip hold does not
 	# also push a 35% larger receiver into the sight picture.
-	var ads_pos := Vector3(0.0, -_sight * _base_scale, -0.59)
+	#
+	# The viewmodel is drawn under the world FOV, so a sight's zoom magnifies the gun
+	# exactly as it magnifies the map. At 4x the sniper's butt plate - 0.29 m behind the
+	# optic, so only 0.30 m from the eye - stretched over half the frame height and its
+	# bottom edge ran off the screen. The hold backs off in step with the magnification
+	# above the standard 1.5x sight, so every weapon that keeps that sight holds exactly
+	# as it always has. The cap keeps the sniper 1.18 m out rather than the 2 m a full
+	# zoom-for-zoom correction would ask for, past which a wall could swallow the weapon:
+	# at 1.18 m its stock ends a quarter of the way up from the bottom of the frame. The
+	# sight line is on the camera axis at any distance, so the reticle stays on centre.
+	var ads_dist: float = 0.59 * clampf(stats.zoom / 1.5, 1.0, 2.0)
+	var ads_pos := Vector3(0.0, -_sight * _base_scale, -ads_dist)
 	var pos := _hip_pos.lerp(ads_pos, ads)
 	var rot := _hip_rot.lerp(Vector3(0, 0, 0), ads)
 
@@ -297,9 +308,9 @@ func _process(delta: float) -> void:
 	_apply_parts()
 	# Nothing on the weapon is hidden as the aim blends. The stock, grip and magazine used
 	# to be switched off past ads 0.55 on the reasoning that a shooter's eye moves past
-	# them, but the ADS hold keeps the weapon 0.59 m out: the butt plate is still 0.38 m
-	# in front of the camera and inside the frame, so the toggle did not remove something
-	# unseen, it made the rear of the gun disappear mid-blend and the receiver float.
+	# them, but the ADS hold is 0.59 m out at 1x and 1.15 m at 4x: the butt plate is in
+	# front of the camera either way, so the toggle did not remove something unseen, it
+	# made the rear of the gun disappear mid-blend and the receiver float.
 
 	if _flash_t > 0.0:
 		_flash_t -= delta
