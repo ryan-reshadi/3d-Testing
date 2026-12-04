@@ -265,7 +265,8 @@ and bots place them too, from the same sense pass that reports contacts.
   what they are calling about, and a teammate's call is announced once in a toast. Every
   callout wears the placing squad's team colour, and one on an enemy stays on the spot it was
   called at: `ENEMY` or `RALLY` on the plate carries the intent, so the marker never chases a
-  target across the map.
+  target across the map. The plate is kept small, so a callout covers as little of what it
+  marks as possible.
 - **It does not spam.** One callout lands per enemy body, or per 5 m of ground, in four
   seconds, and a bot additionally waits eight. A player holding the key, three bots looking
   at the same enemy and a healer calling a street all produce one marker.

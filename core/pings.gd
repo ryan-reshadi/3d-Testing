@@ -265,12 +265,12 @@ func _spawn_marker(ping: Ping) -> void:
 	beam.position.y = MARK_HEIGHT * 0.5
 	node.add_child(beam)
 
-	var diamond := Kit.make_box(Vector3(0.24, 0.24, 0.24), mat)
+	var diamond := Kit.make_box(Vector3(0.16, 0.16, 0.16), mat)
 	diamond.rotation_degrees = Vector3(0.0, 45.0, 45.0)
 	diamond.position.y = MARK_HEIGHT
 	node.add_child(diamond)
 
-	var ring := Kit.make_bezel(0.8, 0.05, mat, 24)
+	var ring := Kit.make_bezel(0.55, 0.05, mat, 24)
 	ring.position.y = 0.05
 	node.add_child(ring)
 
@@ -279,14 +279,15 @@ func _spawn_marker(ping: Ping) -> void:
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.fixed_size = true
 	label.pixel_size = 0.0012
-	label.font_size = 24
+	label.font_size = 14
 	label.modulate = ping.color
-	label.outline_size = 6
+	label.outline_size = 4
 	label.outline_modulate = Color(0, 0, 0, 0.75)
 	# The name plate goes through a wall like the rest of the callout.
 	label.no_depth_test = true
-	# Above the diamond, not across the beam: the name has to stay readable at a glance.
-	label.position.y = MARK_HEIGHT + 0.55
+	# Above the diamond, not across the beam: the name has to stay readable at a glance, and
+	# the plate is kept small so a squad's callouts do not cover what they are pointing at.
+	label.position.y = MARK_HEIGHT + 0.35
 	node.add_child(label)
 
 	ping.marker = node

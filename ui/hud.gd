@@ -481,7 +481,7 @@ func _draw_pings(pawn: Pawn) -> void:
 		_draw_ping_mark(screen, col, in_view)
 		var dist := int(pawn.global_position.distance_to(ping.position_of()))
 		var kind := "ENEMY" if ping.is_enemy() else "RALLY"
-		_text_centered(screen + Vector2(0.0, 30.0), "%s  ·  %s  ·  %dm" % [ping.placer.to_upper(), kind, dist], 11, col)
+		_text_centered(screen + Vector2(0.0, 24.0), "%s  ·  %s  ·  %dm" % [ping.placer.to_upper(), kind, dist], 10, col)
 
 
 ## Where a callout marker is pinned when its point is behind the camera or off the frame: on
@@ -506,7 +506,7 @@ static func ping_screen_pos(screen: Vector2, view: Vector2, behind: bool) -> Vec
 
 
 func _draw_ping_mark(at: Vector2, col: Color, full: bool) -> void:
-	var r := 8.0 if full else 5.0
+	var r := 6.0 if full else 4.0
 	var pts := PackedVector2Array([
 		at + Vector2(0.0, -r), at + Vector2(r, 0.0), at + Vector2(0.0, r), at + Vector2(-r, 0.0),
 	])
