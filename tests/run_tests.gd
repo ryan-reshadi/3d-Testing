@@ -390,43 +390,93 @@ func _test_ui() -> void:
 
 # --- hud: the top-bar score pips --------------------------------------------
 
+## Scorelines a match actually reaches at rounds_to_win 4, plus 4-4, which asks for more pips
+## than a team has slots: the row has to clamp instead of spilling into the other team.
+const SCORELINES := [[0, 0], [1, 0], [0, 1], [3, 2], [2, 3], [3, 3], [4, 4]]
+
+
 ## Each team's pips live in their own half of the row. The old layout put both teams inside
 ## the same `rounds_to_win` span, one group shifted by a single gap, so the empty track drew
-## twice and every win had a grey notch bitten out of it by the other team's slot.
+## twice and every win had a grey notch bitten out of it by the other team's slot. This walks
+## the scorelines a match reaches and checks the paint decision, not just the slot geometry.
 func _test_score_pips() -> void:
 	print("[hud pips]")
 	var hud: GDScript = load("res://ui/hud.gd")
 	check(hud != null, "the HUD script loads for the pip check")
 	if hud == null:
 		return
-	for need in [4, 7]:
-		for view_w in [1280.0, 1600.0]:
-			var tag := "pips %d slots at %d wide" % [need, int(view_w)]
-			var pips: Array = hud.pip_rects(need, view_w, 80.0)
-			check(pips.size() == need * 2, "%s: %d slots, want %d" % [tag, pips.size(), need * 2])
-			if pips.size() != need * 2:
-				continue
-			var off_screen := 0
-			var overlaps := 0
-			for i in pips.size():
-				var r: Rect2 = pips[i]
-				if r.position.x < 0.0 or r.end.x > view_w:
-					off_screen += 1
-				for j in range(i + 1, pips.size()):
-					if r.intersects(pips[j]):
-						overlaps += 1
-			check(off_screen == 0, "%s: %d slot(s) off screen" % [tag, off_screen])
-			check(overlaps == 0, "%s: %d slot pair(s) overlap" % [tag, overlaps])
-			var far_a := -INF
-			for i in need:
-				far_a = maxf(far_a, (pips[i] as Rect2).end.x)
-			var near_b := INF
-			for i in range(need, need * 2):
-				near_b = minf(near_b, (pips[i] as Rect2).position.x)
-			check(far_a < near_b, "%s: the two team rows run into each other" % tag)
-			# Team 0 fills left to right, team 1 right to left: slot 0 is the outermost one.
-			check((pips[0] as Rect2).position.x < (pips[need - 1] as Rect2).position.x, "%s: team 0 does not fill outwards" % tag)
-			check((pips[need] as Rect2).position.x > (pips[need * 2 - 1] as Rect2).position.x, "%s: team 1 does not fill outwards" % tag)
+	# rounds_to_win 4 is the shipped mode: every scoreline, both canvas sizes.
+	for view_w in [1280.0, 1600.0]:
+		for line in SCORELINES:
+			_check_pip_row(hud, 4, view_w, line)
+	# A mode that needs seven rounds gets the same guarantees on its own narrow matrix.
+	for view_w in [1280.0, 1600.0]:
+		for line in [[0, 0], [2, 3], [3, 3], [4, 4]]:
+			_check_pip_row(hud, 7, view_w, line)
+
+
+func _check_pip_row(hud: GDScript, need: int, view_w: float, scores: Array) -> void:
+	var tag := "%d-%d, %d slots, %d wide" % [int(scores[0]), int(scores[1]), need, int(view_w)]
+	var pips: Array = hud.pip_rects(need, view_w, 80.0)
+	var colors: Array = hud.pip_colors(need, scores)
+	if pips.size() != need * 2 or colors.size() != need * 2:
+		check(false, "%s: %d slots and %d colours, want %d each" % [tag, pips.size(), colors.size(), need * 2])
+		return
+	# Geometry: every slot on screen, none sharing a pixel with another.
+	var off_screen := 0
+	var overlaps := 0
+	for i in pips.size():
+		var r: Rect2 = pips[i]
+		if r.position.x < 0.0 or r.end.x > view_w:
+			off_screen += 1
+		for j in range(i + 1, pips.size()):
+			if r.intersects(pips[j]):
+				overlaps += 1
+	check(off_screen == 0, "%s: %d slot(s) off screen" % [tag, off_screen])
+	check(overlaps == 0, "%s: %d slot pair(s) overlap" % [tag, overlaps])
+	# Paint: a slot carries its team's colour exactly when that team has won a round for it,
+	# and the track otherwise, so the filled count is the scoreline.
+	var filled := [0, 0]
+	var wrong := 0
+	var first_wrong := ""
+	for i in colors.size():
+		var team := 0 if i < need else 1
+		var slot := i if i < need else i - need
+		var got: Color = colors[i]
+		var want: Color = UIStyle.TEAM[team] if slot < int(scores[team]) else hud.PIP_TRACK
+		if got == UIStyle.TEAM[team]:
+			filled[team] += 1
+		elif got != hud.PIP_TRACK:
+			wrong += 1
+			if first_wrong == "":
+				first_wrong = "slot %d of team %d is neither track nor a team colour" % [slot, team]
+		if got != want:
+			wrong += 1
+			if first_wrong == "":
+				first_wrong = "slot %d of team %d is %s, want %s" % [slot, team, str(got), str(want)]
+	check(wrong == 0, "%s: %d pip(s) wrong (%s)" % [tag, wrong, first_wrong])
+	check(filled[0] == clampi(int(scores[0]), 0, need), "%s: team 0 fills %d slots, want %d" % [tag, filled[0], clampi(int(scores[0]), 0, need)])
+	check(filled[1] == clampi(int(scores[1]), 0, need), "%s: team 1 fills %d slots, want %d" % [tag, filled[1], clampi(int(scores[1]), 0, need)])
+	# Own side: no team colour may land in the other team's group, and no win may paint a slot
+	# past the gap. This also proves the two groups never run into each other.
+	var crossed := 0
+	var right_of_a := -INF
+	var left_of_b := INF
+	for i in pips.size():
+		var r: Rect2 = pips[i]
+		if i < need:
+			right_of_a = maxf(right_of_a, r.end.x)
+			if colors[i] == UIStyle.TEAM[1]:
+				crossed += 1
+		else:
+			left_of_b = minf(left_of_b, r.position.x)
+			if colors[i] == UIStyle.TEAM[0]:
+				crossed += 1
+	check(crossed == 0, "%s: %d pip(s) painted on the other team's side" % [tag, crossed])
+	check(right_of_a < left_of_b, "%s: the two team rows run into each other" % tag)
+	# Each group fills from its outside edge: slot 0 is the outermost pip.
+	check((pips[0] as Rect2).position.x < (pips[need - 1] as Rect2).position.x, "%s: team 0 does not fill outwards" % tag)
+	check((pips[need] as Rect2).position.x > (pips[need * 2 - 1] as Rect2).position.x, "%s: team 1 does not fill outwards" % tag)
 
 
 # --- loadout: picking abilities ---------------------------------------------

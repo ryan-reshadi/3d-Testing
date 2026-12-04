@@ -95,6 +95,16 @@ grep -E "UI_SHOT .*png|checks,|UI_LAYOUT|FAILED:" tests/logs/all_ui.log | tail -
 [ $UIL -ne 0 ] && FAIL=1
 echo "ui layout exit=$UIL"
 
+step "hud score pips (each team's rounds on its own side, 1280 and 1600)"
+# A SubViewport capture: the window can stay small and off screen, but this needs a display,
+# so it is never run with --headless.
+"$GODOT" --path . res://tests/hud_scores.tscn --resolution 480x270 --position -4000,-4000 \
+  --audio-driver Dummy > tests/logs/all_hud_scores.log 2>&1
+HUD_SCORES=$?
+grep -E "HUD_SCORES|HUD_SCORE_FAIL|HUD_SCORE_SHOT" tests/logs/all_hud_scores.log | tail -12
+[ $HUD_SCORES -ne 0 ] && FAIL=1
+echo "hud scores exit=$HUD_SCORES"
+
 step "pause menu (escape buttons take a real click)"
 "$GODOT" --path . res://tests/pause_menu.tscn --resolution 1280x720 --position -4000,-4000 \
   --audio-driver Dummy > tests/logs/all_pause.log 2>&1

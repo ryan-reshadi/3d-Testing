@@ -149,6 +149,20 @@ static func pip_rects(need: int, view_w: float, y: float) -> Array[Rect2]:
 	return out
 
 
+## Colour for every slot pip_rects() returns, in the same order: a team's colour once that
+## team has won the slot's round, the empty track until then. Slot 0 of each group is the
+## outermost, so wins fill from the outside in. Beside the geometry rather than inside the
+## draw call so a whole scoreline can be asserted without a display.
+static func pip_colors(need: int, scores: Array) -> Array[Color]:
+	var out: Array[Color] = []
+	for team in 2:
+		var wins: int = int(scores[team]) if scores.size() > team else 0
+		var team_col: Color = UIStyle.TEAM[team]
+		for i in need:
+			out.append(team_col if i < wins else PIP_TRACK)
+	return out
+
+
 func _draw_top_bar() -> void:
 	var w := size.x
 	var center := Vector2(w * 0.5, 0)
@@ -168,14 +182,9 @@ func _draw_top_bar() -> void:
 
 	var need: int = Game.mode.rounds_to_win if Game.mode != null else 4
 	var pips := pip_rects(need, w, 80.0)
+	var pip_cols := pip_colors(need, scores)
 	for i in pips.size():
-		var r: Rect2 = pips[i]
-		draw_rect(r, PIP_TRACK, true)
-		# Slot order is team 0 then team 1, each from its outside edge inwards.
-		var team := 0 if i < need else 1
-		var slot := i if i < need else i - need
-		if slot < int(scores[team]):
-			draw_rect(r, UIStyle.TEAM[team], true)
+		draw_rect(pips[i], pip_cols[i], true)
 
 	if Game.phase == Game.Phase.ROUND_END:
 		_text_centered(center + Vector2(0, 118), "ROUND OVER — %s" % Game.last_round_reason.to_upper(), 18, UIStyle.ACCENT)
