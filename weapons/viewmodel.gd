@@ -295,13 +295,11 @@ func _process(delta: float) -> void:
 	_gun.position = _base_pos + (_reload_pose["gun_pos"] as Vector3)
 	_gun.rotation = _base_rot + (_reload_pose["gun_rot"] as Vector3)
 	_apply_parts()
-	# The magazine, grip and stock sit between the eye and the sight line: a shooter
-	# loses them behind the weapon when aiming, so hide them once ADS engages. A reload
-	# started mid-ADS keeps them visible until the aim blend has finished.
-	if _gun.lower != null:
-		_gun.lower.visible = ads < 0.55 or reloading_now
-	if _gun.rear != null:
-		_gun.rear.visible = ads < 0.55
+	# Nothing on the weapon is hidden as the aim blends. The stock, grip and magazine used
+	# to be switched off past ads 0.55 on the reasoning that a shooter's eye moves past
+	# them, but the ADS hold keeps the weapon 0.59 m out: the butt plate is still 0.38 m
+	# in front of the camera and inside the frame, so the toggle did not remove something
+	# unseen, it made the rear of the gun disappear mid-blend and the receiver float.
 
 	if _flash_t > 0.0:
 		_flash_t -= delta
