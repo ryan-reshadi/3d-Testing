@@ -13,7 +13,10 @@ const HEAL_COLOR := Color(0.35, 1.0, 0.7)
 var world: Node3D = null
 var pawns_root: Node3D = null
 var effects_root: Node3D = null
-var map: Foundry = null
+var map: Arena = null
+## Which arena the match runs on. Clients receive it in the match state and rebuild the
+## world before the deploy payload arrives.
+var map_id: String = "foundry"
 
 var mode: GameModeDef = null
 var roster: Array = []
@@ -50,7 +53,7 @@ func _ready() -> void:
 	process_priority = 0
 
 
-func attach_world(w: Node3D, p_root: Node3D, e_root: Node3D, f_map: Foundry) -> void:
+func attach_world(w: Node3D, p_root: Node3D, e_root: Node3D, f_map: Arena) -> void:
 	world = w
 	pawns_root = p_root
 	effects_root = e_root
@@ -102,6 +105,19 @@ func team_color(team: int) -> Color:
 
 func team_name(team: int) -> String:
 	return TEAM_NAMES[clampi(team, 0, 1)]
+
+
+## Set the arena for the next match. Only a shipped catalogue entry is accepted, so a stale
+## saved id can never leave a match on a map that does not build.
+func set_map_id(id: String) -> void:
+	var entry := MapCatalog.get_map(id)
+	if entry.is_empty() or str(entry.get("status", "")) != "shipped":
+		return
+	map_id = id
+
+
+func current_map_name() -> String:
+	return str(MapCatalog.get_map(map_id).get("name", map_id))
 
 
 func start_offline(player_name: String = "Operator") -> void:
@@ -1294,6 +1310,7 @@ func push_match_state() -> void:
 		return
 	Net.send_match_state({
 		"phase": phase,
+		"map": map_id,
 		"time": phase_time,
 		"round": round_index,
 		"scores": scores.duplicate(),
@@ -1313,6 +1330,7 @@ func apply_remote_state(state: Dictionary) -> void:
 	last_round_winner = int(state.get("winner", -1))
 	last_round_reason = str(state.get("reason", ""))
 	match_winner = int(state.get("match_winner", -1))
+	var remote_map := str(state.get("map", map_id))
 	roster.clear()
 	for r in state.get("roster", []):
 		roster.append({
@@ -1335,8 +1353,24 @@ func apply_remote_state(state: Dictionary) -> void:
 		(packs[i] as HealthPickup).set_available(bool(pickup_states[i]))
 	if mode == null:
 		mode = Db.mode("elimination")
+	# A client follows the host's arena. Only safe in LOADOUT: the spawn payload for a round
+	# is built after this state, so the world is rebuilt before any pawn lands on it.
+	if Net.online and not multiplayer.is_server() and follows_map(remote_map, phase):
+		map_id = remote_map
+		Events.map_requested.emit(remote_map)
 	Events.phase_changed.emit(phase, phase_time)
 	_update_cameras()
+
+
+## Whether a client should rebuild its world for the host's arena: a different, shipped map,
+## received before the round's spawn payload. Split out so the rule is testable without a peer.
+func follows_map(remote_map: String, at_phase: int) -> bool:
+	if remote_map == "" or remote_map == map_id:
+		return false
+	if at_phase != Phase.LOADOUT:
+		return false
+	var entry := MapCatalog.get_map(remote_map)
+	return not entry.is_empty() and str(entry.get("status", "")) == "shipped"
 
 
 func apply_remote_spawns(payload: Array) -> void:

@@ -32,3 +32,6 @@ signal mouse_release_requested()
 signal loadout_requested()
 signal hud_toast(text: String)
 signal debug_toggled()
+## A peer told us the match runs on a different arena. The main scene rebuilds the world
+## from this; only emitted while the match is still in LOADOUT.
+signal map_requested(map_id: String)
