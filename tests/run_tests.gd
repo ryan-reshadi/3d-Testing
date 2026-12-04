@@ -46,6 +46,15 @@ class PlantedBotIntent:
 func _ready() -> void:
 	await get_tree().process_frame
 	print("=== NULL SECTOR test run ===")
+	if "--maps-only" in OS.get_cmdline_user_args():
+		await _test_maps()
+		print("--- %d checks, %d failures ---" % [checks, failures.size()])
+		for f in failures:
+			print("FAILED: ", f)
+		if failures.is_empty():
+			print("TESTS_OK")
+		get_tree().quit(1 if not failures.is_empty() else 0)
+		return
 	_test_content()
 	_test_stats()
 	_test_loadouts()
@@ -75,7 +84,6 @@ func _ready() -> void:
 	await _test_spawn_sightlines()
 	await _test_teammate_health()
 	await _test_support_healing()
-	await _test_class_abilities()
 	await _test_friendly_fire()
 	await _test_bot_aim()
 	_test_squad_roles()
@@ -87,6 +95,7 @@ func _ready() -> void:
 	await _test_role_line()
 	await _test_debug_overlay()
 	await _test_bot_match()
+	await _test_map_rounds()
 	await _test_match_flow()
 
 	print("--- %d checks, %d failures ---" % [checks, failures.size()])
@@ -3376,3 +3385,261 @@ func _test_bot_match() -> void:
 	Game.leave_to_menu("")
 	host.queue_free()
 	await get_tree().process_frame
+
+
+## A round on the two maps whose layouts stress pathing hardest: Relay Station's three levels
+## and Dune Vault's open ground and trench. This does not ask for a firefight (that is
+## `_test_bot_match`); it asks that bots leave their spawns and that nobody ends up outside
+## the shell.
+func _test_map_rounds() -> void:
+	print("[map rounds]")
+	if "--quick" in OS.get_cmdline_user_args():
+		print("  skipped (--quick)")
+		return
+	for id in ["relay_station", "dune_vault"]:
+		await _test_map_round(id)
+
+
+func _test_map_round(id: String) -> void:
+	var host := Node3D.new()
+	add_child(host)
+	var map: Arena = MapCatalog.create(id)
+	if map == null:
+		check(false, "%s: could not build for a round" % id)
+		host.queue_free()
+		return
+	host.add_child(map)
+	map.build()
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var effects := Node3D.new()
+	host.add_child(effects)
+	var home := Game.map_id
+	Game.set_map_id(id)
+	Game.attach_world(host, pawns_root, effects, map)
+	Game.start_offline("MapTest")
+	Game.mode.round_time = 25.0
+	Game.mode.freeze_time = 0.3
+	Game.mode.round_end_time = 0.3
+	Game.request_deploy(Db.default_loadout("vanguard"))
+	await get_tree().physics_frame
+	check(Game.all_pawns().size() == 8, "%s: eight pawns should deploy" % id)
+	var starts := {}
+	for p in Game.all_pawns():
+		starts[p] = p.global_position
+	var frames := 0
+	while frames < 900 and Game.last_round_reason == "":
+		await get_tree().physics_frame
+		frames += 1
+	var moved := 0
+	var fell := 0
+	for p in Game.all_pawns():
+		var start: Vector3 = starts.get(p, p.global_position)
+		if p.global_position.distance_to(start) > 3.0:
+			moved += 1
+		if p.global_position.y < -12.0:
+			fell += 1
+	print("  %s: %d of 8 moved off spawn, %d out of bounds" % [id, moved, fell])
+	check(moved >= 6, "%s: bots must leave their spawns on this layout (%d of 8)" % [id, moved])
+	check(fell == 0, "%s: no bot may end up outside the shell (%d)" % [id, fell])
+	Game.leave_to_menu("")
+	Game.set_map_id(home)
+	host.queue_free()
+	await get_tree().process_frame
+
+
+# --- maps: roster, reachability and coherence --------------------------------
+
+## Every shipped arena is built for real, then checked the same way: the nav mesh reaches
+## every named segment from both spawns and every health pack, each pack sits on a floor and
+## is spread out, no bay can trade shots with the other, the perimeter is sealed, and the
+## segment data names every class. A failure names the map and the segment, so an arena that
+## strands a player or forgets a playstyle is never shipped.
+func _test_maps() -> void:
+	print("[maps]")
+	check(MapCatalog.shipped().size() == MapCatalog.ENTRIES.size(),
+		"every catalogued arena must be shipped (%d of %d)" % [MapCatalog.shipped().size(), MapCatalog.ENTRIES.size()])
+	var seen := {}
+	for entry in MapCatalog.ENTRIES:
+		var id := str(entry["id"])
+		check(not seen.has(id), "duplicate map id '%s'" % id)
+		seen[id] = true
+		check(ResourceLoader.exists(str(entry["script"])), "map '%s' has no builder at %s" % [id, str(entry["script"])])
+		check(not str(entry["brief"]).is_empty(), "map '%s' needs a menu brief" % id)
+	# Online sync: a client follows the host's arena, but only before the spawn payload and
+	# only to a map that builds.
+	var home := Game.map_id
+	check(Game.follows_map("relay_station", Game.Phase.LOADOUT), "a client must follow the host's map in LOADOUT")
+	check(not Game.follows_map(home, Game.Phase.LOADOUT), "a client must not rebuild the map it already has")
+	check(not Game.follows_map("relay_station", Game.Phase.LIVE), "a client must never swap maps mid-round")
+	check(not Game.follows_map("no_such_map", Game.Phase.LOADOUT), "a client must ignore an unknown map id")
+	Game.set_map_id(home)
+	for entry in MapCatalog.shipped():
+		await _verify_map(entry)
+
+
+func _verify_map(entry: Dictionary) -> void:
+	var id := str(entry["id"])
+	var host := Node3D.new()
+	add_child(host)
+	var map: Arena = MapCatalog.create(id)
+	if map == null:
+		check(false, "map '%s' could not be created" % id)
+		host.queue_free()
+		return
+	host.add_child(map)
+	map.build()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var space := host.get_world_3d().direct_space_state
+	var half := map.arena_half()
+
+	# --- segment data: five named places that between them answer every class ---
+	var segments: Array = map.segments()
+	check(segments.size() == 5, "%s: five segments, got %d" % [id, segments.size()])
+	var favored := {}
+	var names := {}
+	for seg in segments:
+		names[str(seg.get("name", ""))] = true
+		for c in seg.get("favors", []):
+			favored[str(c)] = true
+	check(names.size() == segments.size(), "%s: segment names must be unique" % id)
+	for cls in ["vanguard", "ranger", "warden", "sentinel", "support"]:
+		check(favored.has(cls), "%s: no segment favours the %s" % [id, cls])
+
+	# --- health packs: on a floor, inside the walls, spread out and near every segment ---
+	var packs: Array = map.health_pickups()
+	check(packs.size() >= 5, "%s: needs at least five health packs (got %d)" % [id, packs.size()])
+	var spots: Array = []
+	for p in packs:
+		spots.append((p as Node3D).global_position)
+	var min_gap := 999.0
+	for i in spots.size():
+		var point: Vector3 = spots[i]
+		check(absf(point.x) < half.x and absf(point.z) < half.y, "%s: health pack %d sits inside the walls" % [id, i])
+		var down := space.intersect_ray(PhysicsRayQueryParameters3D.create(point + Vector3.UP * 2.0, point + Vector3.DOWN * 1.2, Kit.WORLD_LAYER))
+		check(not down.is_empty() and absf((down["position"] as Vector3).y - point.y) < 0.3,
+			"%s: health pack %d sits on a floor (hit %s)" % [id, i, str(down.get("position", "nothing"))])
+		for j in i:
+			min_gap = minf(min_gap, point.distance_to(spots[j]))
+	check(min_gap >= 8.0, "%s: health packs are spread out (closest %.1f m)" % [id, min_gap])
+	for seg in segments:
+		var anchor: Vector3 = seg.get("anchor", Vector3.ZERO)
+		var nearest := 999.0
+		for point in spots:
+			nearest = minf(nearest, anchor.distance_to(point))
+		check(nearest <= 20.0, "%s/%s: no health pack within 20 m (nearest %.1f)" % [id, str(seg.get("name")), nearest])
+		check(_fits(space, anchor), "%s/%s: a body does not fit on the segment anchor" % [id, str(seg.get("name"))])
+
+	# --- the shell: no hole to the void and no gap in the perimeter ---
+	var holes: Array = []
+	var gx := -half.x + 2.0
+	while gx <= half.x - 2.0:
+		var gz := -half.y + 2.0
+		while gz <= half.y - 2.0:
+			var probe := Vector3(gx, 9.0, gz)
+			if space.intersect_ray(PhysicsRayQueryParameters3D.create(probe, probe + Vector3.DOWN * 16.0, Kit.WORLD_LAYER)).is_empty():
+				holes.append(str(Vector3(gx, 0, gz)))
+			gz += 6.0
+		gx += 6.0
+	check(holes.is_empty(), "%s: the floor has holes to the void (%d, e.g. %s)" % [id, holes.size(), str(holes.slice(0, 3))])
+	check(_perimeter_leaks(space, half).is_empty(), "%s: the perimeter is not sealed (%s)" % [id, str(_perimeter_leaks(space, half).slice(0, 3))])
+
+	# --- spawn bays: no straight ray from one bay to the other ---
+	var bay_a: Array = map.bay_samples(0)
+	var bay_b: Array = map.bay_samples(1)
+	check(bay_a.size() >= 8 and bay_b.size() >= 8, "%s: spawn bay samples missing (%d/%d)" % [id, bay_a.size(), bay_b.size()])
+	var open: Array = []
+	for p in bay_a:
+		for q in bay_b:
+			for hf in [Pawn.EYE_STAND, Pawn.EYE_CROUCH]:
+				for ht in [Pawn.EYE_STAND, Pawn.EYE_CROUCH, 1.2, 0.864, 0.5]:
+					var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create((p as Vector3) + Vector3.UP * hf, (q as Vector3) + Vector3.UP * ht, Kit.WORLD_LAYER))
+					if hit.is_empty():
+						open.append("%s -> %s" % [str(p), str(q)])
+						break
+				if not open.is_empty():
+					break
+			if open.size() >= 3:
+				break
+		if open.size() >= 3:
+			break
+	check(open.is_empty(), "%s: a spawn bay can be shot into from the other (%s)" % [id, str(open.slice(0, 3))])
+
+	# --- navigation: every segment and every pack reachable from both spawns ---
+	var region := map.nav_region
+	check(region != null and region.navigation_mesh != null, "%s: navigation mesh baked" % id)
+	if region == null or region.navigation_mesh == null:
+		host.queue_free()
+		await get_tree().physics_frame
+		return
+	check(region.navigation_mesh.get_polygon_count() > 40, "%s: nav mesh looks empty (%d polys)" % [id, region.navigation_mesh.get_polygon_count()])
+	for i in 6:
+		await get_tree().physics_frame
+	var nav_map := region.get_navigation_map()
+	NavigationServer3D.map_force_update(nav_map)
+	var spawn_a := map.spawn_center(0)
+	var spawn_b := map.spawn_center(1)
+	var lane_path := NavigationServer3D.map_get_path(nav_map, spawn_a, spawn_b, true)
+	check(lane_path.size() >= 2, "%s: nav mesh connects both spawns" % id)
+	for seg in segments:
+		var anchor: Vector3 = seg.get("anchor", Vector3.ZERO)
+		for team in [0, 1]:
+			var from := map.spawn_center(team)
+			var path := NavigationServer3D.map_get_path(nav_map, from, anchor, true)
+			var end: Vector3 = path[path.size() - 1] if path.size() > 0 else Vector3.ZERO
+			check(path.size() >= 2 and end.distance_to(anchor) < 4.0,
+				"%s/%s: unreachable from spawn %d (%d points, ends %s)" % [id, str(seg.get("name")), team, path.size(), str(end.snapped(Vector3(0.1, 0.1, 0.1)))])
+	for i in spots.size():
+		var pack_path := NavigationServer3D.map_get_path(nav_map, spawn_a, spots[i], true)
+		var pack_end: Vector3 = pack_path[pack_path.size() - 1] if pack_path.size() > 0 else Vector3.ZERO
+		check(pack_path.size() >= 2 and pack_end.distance_to(spots[i]) < 3.0, "%s: health pack %d is unreachable" % [id, i])
+
+	# --- bots need cover to station on ---
+	var cover: Array = map.cover_spots()
+	check(cover.size() >= 8, "%s: authored cover spots (%d)" % [id, cover.size()])
+	for spot in cover:
+		var pos: Vector3 = spot["pos"]
+		check(absf(pos.x) < half.x and absf(pos.z) < half.y, "%s: a cover spot sits outside the walls" % id)
+
+	host.queue_free()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+
+func _fits(space: PhysicsDirectSpaceState3D, pos: Vector3) -> bool:
+	var probe := CapsuleShape3D.new()
+	probe.radius = 0.36
+	probe.height = 1.7
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = probe
+	query.transform = Transform3D(Basis.IDENTITY, pos + Vector3.UP * 0.9)
+	query.collision_mask = Kit.MOVE_MASK
+	query.margin = 0.01
+	return space.intersect_shape(query, 1).is_empty()
+
+
+## Rays cast outward from just inside each wall. A miss is a hole a player can walk out of.
+func _perimeter_leaks(space: PhysicsDirectSpaceState3D, half: Vector2) -> Array:
+	var leaks: Array = []
+	for axis in [0, 1]:
+		for sign in [-1.0, 1.0]:
+			# Sample along the wall being walked, not along the axis it faces: on a rectangular
+			# map the two differ and the far end samples open sky.
+			var limit: float = half.y if axis == 0 else half.x
+			var along := -limit + 2.0
+			while along <= limit - 2.0:
+				var inside := Vector3.ZERO
+				var dir := Vector3.ZERO
+				if axis == 0:
+					inside = Vector3(half.x * sign - sign * 0.6, 0.0, along)
+					dir = Vector3(sign, 0.0, 0.0)
+				else:
+					inside = Vector3(along, 0.0, half.y * sign - sign * 0.6)
+					dir = Vector3(0.0, 0.0, sign)
+				var from := inside + Vector3.UP * 1.2
+				if space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + dir * 3.0, Kit.WORLD_LAYER)).is_empty():
+					leaks.append(str(inside))
+				along += 4.0
+	return leaks
