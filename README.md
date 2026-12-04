@@ -43,7 +43,8 @@ The cursor is captured during play; the crosshair is the only pointer. `Esc` rel
 One life per player, no respawns, no revives. Best of seven rounds (first to four).
 A round ends when one team is eliminated, or on the 2:30 clock: most players alive wins,
 then combined remaining health, then the round replays. Three-second deploy freeze at the
-start of each round. Abilities are per-round charges (two each), not cooldowns. Each class also picks one of two
+start of each round. Abilities run on a per-slot cooldown of about twenty seconds rather than
+a fixed number of uses. Each class also picks one of two
 ultimates: the meter fills from the round clock and gains extra from damage actually dealt,
 and it resets at the start of every round. The Support class fires heals instead of bullets:
 its weapons mend teammates and cannot hurt anyone, and healing charges its ultimate the way
@@ -70,7 +71,7 @@ GODOT="/c/Users/ryanr/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stabl
 "$GODOT" --headless --path . res://tests/input_drive.tscn
 
 # A full 4v4 bot match on Foundry, played to a recorded four-win winner: deploy
-# freeze, one life, per-round ability charges, mid-round join and disconnect, plus
+# freeze, one life, ability cooldowns, mid-round join and disconnect, plus
 # the three timeout resolutions. Fixed 60 fps so the 2:30 clock costs no wall time.
 "$GODOT" --headless --path . --fixed-fps 60 res://tests/match_run.tscn
 

@@ -70,8 +70,10 @@ stays the class stat the catalogue and the body proportions read.
 Each class picks **2 of its 3 abilities** (one is the shared `Adrenaline`), and **1 of 3
 passives**: Reloader (−15% reload), Quickdraw (−20% ADS time), Ghost (−35% footstep noise).
 
-Abilities are **charges per round**: barrier ×2, slam ×2, adrenaline ×1, dash ×2, knife ×2,
-pod ×1, drone ×1, pulse ×2, stance ×2.
+Abilities run on a **cooldown per slot**, all of them around twenty seconds: dash 16 s,
+slam 18 s, stance 18 s, knife 20 s, pulse 20 s, barrier 22 s, drone 22 s, adrenaline 24 s,
+pod 25 s. A cast starts that slot's own timer and only time clears it, so a two-and-a-half
+minute round gets several uses out of an ability while a quick one gets a couple.
 
 Each class also picks **one of two ultimates**. The meter is per round and fills from the
 round clock (`charge_time` seconds alone) plus a bonus from damage actually applied
