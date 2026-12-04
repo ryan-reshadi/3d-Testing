@@ -8,8 +8,11 @@ const PAWN_LAYER := 2
 const BARRIER_LAYER := 4
 const INTERACT_LAYER := 8
 const KILLZONE_LAYER := 16
+## Carried shot shields (Mobile Shield, Precise Deflection). They stop bullets but nothing
+## walks into them: a shield that follows its owner must never push its own body around.
+const SHIELD_LAYER := 32
 
-const AIM_MASK := WORLD_LAYER | PAWN_LAYER | BARRIER_LAYER
+const AIM_MASK := WORLD_LAYER | PAWN_LAYER | BARRIER_LAYER | SHIELD_LAYER
 const MOVE_MASK := WORLD_LAYER | PAWN_LAYER | BARRIER_LAYER
 
 const PALETTE := {
@@ -30,7 +33,121 @@ const PALETTE := {
 	"frost": Color(0.5, 0.62, 0.7),
 }
 
+## Per-map colour themes. Shape language, metallic/roughness and every emission rule stay in
+## `material()`; a theme only re-tints a family, so ten arenas read as ten places without
+## ten art pipelines. Empty or unknown ids fall back to the base palette.
+const MAP_THEMES := {
+	"relay": {
+		"floor": Color(0.14, 0.16, 0.2), "wall": Color(0.22, 0.25, 0.3),
+		"panel": Color(0.11, 0.14, 0.18), "crate": Color(0.32, 0.36, 0.44),
+		"catwalk": Color(0.26, 0.3, 0.36), "trim": Color(0.2, 0.85, 1.0),
+		"trim_warm": Color(0.45, 0.65, 1.0), "guide": Color(0.14, 0.55, 0.66),
+		"sky_top": Color(0.02, 0.05, 0.1), "sky_horizon": Color(0.08, 0.12, 0.18),
+		"fog": Color(0.07, 0.1, 0.16), "sun": Color(0.7, 0.82, 1.0),
+	},
+	"dune": {
+		"floor": Color(0.42, 0.34, 0.22), "wall": Color(0.5, 0.42, 0.3),
+		"panel": Color(0.3, 0.26, 0.2), "crate": Color(0.45, 0.36, 0.2),
+		"catwalk": Color(0.36, 0.3, 0.22), "trim": Color(1.0, 0.7, 0.25),
+		"trim_warm": Color(1.0, 0.45, 0.15), "guide": Color(0.75, 0.55, 0.22),
+		"sky_top": Color(0.25, 0.4, 0.62), "sky_horizon": Color(0.75, 0.62, 0.42),
+		"fog": Color(0.6, 0.52, 0.4), "sun": Color(1.0, 0.86, 0.66),
+	},
+	"cold": {
+		"floor": Color(0.34, 0.42, 0.42), "wall": Color(0.5, 0.6, 0.62),
+		"panel": Color(0.24, 0.32, 0.36), "crate": Color(0.36, 0.44, 0.5),
+		"catwalk": Color(0.42, 0.5, 0.54), "trim": Color(0.55, 0.95, 1.0),
+		"trim_warm": Color(0.7, 0.85, 1.0), "guide": Color(0.3, 0.6, 0.7),
+		"sky_top": Color(0.06, 0.1, 0.14), "sky_horizon": Color(0.2, 0.26, 0.3),
+		"fog": Color(0.16, 0.2, 0.24), "sun": Color(0.72, 0.86, 1.0),
+	},
+	"transit": {
+		"floor": Color(0.2, 0.2, 0.22), "wall": Color(0.3, 0.3, 0.32),
+		"panel": Color(0.16, 0.17, 0.2), "crate": Color(0.4, 0.3, 0.18),
+		"catwalk": Color(0.34, 0.34, 0.36), "trim": Color(1.0, 0.72, 0.2),
+		"trim_warm": Color(1.0, 0.45, 0.2), "guide": Color(0.7, 0.52, 0.18),
+		"sky_top": Color(0.04, 0.05, 0.07), "sky_horizon": Color(0.14, 0.14, 0.16),
+		"fog": Color(0.1, 0.1, 0.12), "sun": Color(1.0, 0.88, 0.7),
+	},
+	"vertigo": {
+		"floor": Color(0.18, 0.15, 0.24), "wall": Color(0.26, 0.22, 0.34),
+		"panel": Color(0.13, 0.11, 0.2), "crate": Color(0.36, 0.26, 0.44),
+		"catwalk": Color(0.28, 0.24, 0.36), "trim": Color(0.85, 0.4, 1.0),
+		"trim_warm": Color(1.0, 0.35, 0.75), "guide": Color(0.55, 0.3, 0.7),
+		"sky_top": Color(0.03, 0.02, 0.07), "sky_horizon": Color(0.12, 0.08, 0.2),
+		"fog": Color(0.1, 0.07, 0.16), "sun": Color(0.7, 0.66, 1.0),
+	},
+	"solar": {
+		"floor": Color(0.18, 0.2, 0.22), "wall": Color(0.26, 0.3, 0.32),
+		"panel": Color(0.12, 0.18, 0.22), "crate": Color(0.3, 0.34, 0.2),
+		"catwalk": Color(0.3, 0.34, 0.36), "trim": Color(0.25, 0.95, 0.75),
+		"trim_warm": Color(0.95, 0.85, 0.3), "guide": Color(0.2, 0.6, 0.55),
+		"sky_top": Color(0.16, 0.32, 0.5), "sky_horizon": Color(0.6, 0.66, 0.6),
+		"fog": Color(0.5, 0.58, 0.55), "sun": Color(1.0, 0.95, 0.8),
+	},
+	"reactor": {
+		"floor": Color(0.22, 0.18, 0.16), "wall": Color(0.34, 0.26, 0.22),
+		"panel": Color(0.18, 0.14, 0.13), "crate": Color(0.4, 0.3, 0.18),
+		"catwalk": Color(0.3, 0.26, 0.24), "trim": Color(1.0, 0.5, 0.2),
+		"trim_warm": Color(1.0, 0.3, 0.15), "guide": Color(0.8, 0.4, 0.2),
+		"sky_top": Color(0.05, 0.03, 0.03), "sky_horizon": Color(0.16, 0.1, 0.08),
+		"fog": Color(0.12, 0.08, 0.06), "sun": Color(1.0, 0.78, 0.6),
+	},
+	"skyline": {
+		"floor": Color(0.28, 0.3, 0.32), "wall": Color(0.4, 0.42, 0.44),
+		"panel": Color(0.22, 0.25, 0.28), "crate": Color(0.36, 0.3, 0.24),
+		"catwalk": Color(0.34, 0.37, 0.4), "trim": Color(0.35, 0.8, 1.0),
+		"trim_warm": Color(1.0, 0.75, 0.35), "guide": Color(0.25, 0.55, 0.7),
+		"sky_top": Color(0.12, 0.22, 0.4), "sky_horizon": Color(0.55, 0.62, 0.7),
+		"fog": Color(0.45, 0.52, 0.6), "sun": Color(1.0, 0.92, 0.82),
+	},
+	"ice": {
+		"floor": Color(0.26, 0.32, 0.4), "wall": Color(0.4, 0.48, 0.56),
+		"panel": Color(0.2, 0.26, 0.34), "crate": Color(0.44, 0.34, 0.22),
+		"catwalk": Color(0.34, 0.4, 0.48), "trim": Color(0.7, 0.9, 1.0),
+		"trim_warm": Color(1.0, 0.7, 0.35), "guide": Color(0.3, 0.6, 0.8),
+		"sky_top": Color(0.08, 0.14, 0.24), "sky_horizon": Color(0.45, 0.55, 0.66),
+		"fog": Color(0.4, 0.48, 0.56), "sun": Color(0.85, 0.92, 1.0),
+	},
+	"trench": {
+		"floor": Color(0.44, 0.38, 0.28), "wall": Color(0.52, 0.45, 0.34),
+		"panel": Color(0.3, 0.28, 0.24), "crate": Color(0.44, 0.36, 0.24),
+		"catwalk": Color(0.4, 0.35, 0.28), "trim": Color(1.0, 0.78, 0.35),
+		"trim_warm": Color(1.0, 0.5, 0.2), "guide": Color(0.8, 0.62, 0.3),
+		"sky_top": Color(0.3, 0.45, 0.66), "sky_horizon": Color(0.82, 0.7, 0.5),
+		"fog": Color(0.66, 0.58, 0.46), "sun": Color(1.0, 0.9, 0.72),
+	},
+}
+
 static var _material_cache: Dictionary = {}
+static var _theme_cache: Dictionary = {}
+
+
+## A theme colour for one family, or the map-independent palette colour when the map ships
+## no theme (Foundry) or asks for a family the theme does not name.
+static func theme_color(theme_id: String, family: String, fallback: Color = Color(0.5, 0.5, 0.5)) -> Color:
+	var t: Dictionary = MAP_THEMES.get(theme_id, {})
+	if t.has(family):
+		return t[family]
+	return PALETTE.get(family, fallback)
+
+
+## The base material re-tinted for a theme. Texture, metallic, roughness, transparency and
+## render priority come from `material()`, so a themed surface behaves exactly like the
+## family it belongs to and only its colour changes.
+static func theme_material(family: String, theme_id: String = "") -> StandardMaterial3D:
+	if theme_id == "" or not MAP_THEMES.has(theme_id):
+		return material(family)
+	var key := "%s:%s" % [theme_id, family]
+	if _theme_cache.has(key):
+		return _theme_cache[key]
+	var m: StandardMaterial3D = material(family).duplicate()
+	var tint := theme_color(theme_id, family)
+	m.albedo_color = Color(tint.r, tint.g, tint.b, m.albedo_color.a)
+	if m.emission_enabled:
+		m.emission = tint
+	_theme_cache[key] = m
+	return m
 
 
 static func material(name: String) -> StandardMaterial3D:
@@ -143,7 +260,7 @@ static func append_box(st: SurfaceTool, center: Vector3, size: Vector3, uv_scale
 
 ## Builds one merged MeshInstance3D per material plus a single StaticBody3D for collision.
 ## brushes: [{ "pos": Vector3, "size": Vector3, "mat": String, "collide": bool }]
-static func build_brushes(parent: Node3D, brushes: Array, uv_scale: float = 1.0) -> StaticBody3D:
+static func build_brushes(parent: Node3D, brushes: Array, uv_scale: float = 1.0, theme_id: String = "") -> StaticBody3D:
 	var grouped: Dictionary = {}
 	for b in brushes:
 		var key := str(b.get("mat", "wall"))
@@ -174,7 +291,7 @@ static func build_brushes(parent: Node3D, brushes: Array, uv_scale: float = 1.0)
 			continue
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
-		mi.material_override = material(key)
+		mi.material_override = theme_material(key, theme_id)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		parent.add_child(mi)
 	return body
