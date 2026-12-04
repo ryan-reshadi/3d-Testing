@@ -52,6 +52,7 @@ func _ready() -> void:
 	_test_audio_assets()
 	_test_ui()
 	_test_score_pips()
+	_test_scoreboard_stats()
 	_test_ability_pick()
 	await _test_model_arms()
 	await _test_attachment_models()
@@ -392,6 +393,41 @@ func _test_ui() -> void:
 	Game.local_loadout = previous_loadout
 	layer.queue_free()
 	await get_tree().process_frame
+
+
+# --- scoreboard: match totals -----------------------------------------------
+
+## A round rebuilds its pawns, so a scoreboard reading the live pawn alone would show zeros
+## at every spawn. Each round is banked as its pawns are freed and the round in progress is
+## added on top; a new match starts both at zero.
+func _test_scoreboard_stats() -> void:
+	print("[scoreboard stats]")
+	Game.match_stats.clear()
+	var p := _make_pawn("ranger")
+	p.kills = 3
+	p.deaths = 1
+	p.damage_dealt = 250.0
+	Game._bank_stats(p)
+	var banked := Game.slot_stats(p.slot)
+	check(int(banked["kills"]) == 3, "banking keeps the round's kills (%s)" % str(banked))
+	check(int(banked["deaths"]) == 1, "banking keeps the round's deaths (%s)" % str(banked))
+	approx(float(banked["damage"]), 250.0, 0.01, "banking keeps the round's damage (%s)" % str(banked))
+
+	# The round in progress is added to the banked totals, not substituted for them.
+	Game.pawns.append(p)
+	p.kills = 1
+	p.deaths = 2
+	p.damage_dealt = 40.0
+	var live := Game.slot_stats(p.slot)
+	check(int(live["kills"]) == 4, "the round in progress adds to the banked kills (%s)" % str(live))
+	check(int(live["deaths"]) == 3, "the round in progress adds to the banked deaths (%s)" % str(live))
+	approx(float(live["damage"]), 290.0, 0.01, "the round in progress adds to the banked damage (%s)" % str(live))
+	Game.pawns.erase(p)
+
+	Game.match_stats.clear()
+	var fresh := Game.slot_stats(p.slot)
+	check(int(fresh["kills"]) == 0 and int(fresh["deaths"]) == 0 and int(fresh["damage"]) == 0, "a new match starts every total at zero (%s)" % str(fresh))
+	p.queue_free()
 
 
 # --- hud: the top-bar score pips --------------------------------------------
