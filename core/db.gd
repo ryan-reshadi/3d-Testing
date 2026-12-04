@@ -81,8 +81,8 @@ func _load_category(path: String, key: String, into: Dictionary, order: Array, l
 func _validate() -> void:
 	for cls_id in class_order:
 		var cls: ClassDef = classes[cls_id]
-		if cls.abilities.size() != 3:
-			load_errors.append("class '%s' needs exactly 3 abilities" % cls_id)
+		if cls.abilities.size() < 3 or cls.abilities.size() > 4:
+			load_errors.append("class '%s' needs 3 or 4 abilities" % cls_id)
 		for gid in cls.abilities:
 			if not gadgets.has(gid):
 				load_errors.append("class '%s' references unknown gadget '%s'" % [cls_id, gid])
@@ -115,8 +115,11 @@ func _validate() -> void:
 			load_errors.append("attachment '%s' has invalid look '%s' for slot '%s'" % [aid, a.look, a.slot])
 	for gid in gadget_order:
 		var g: GadgetDef = gadgets[gid]
-		if g.cooldown <= 0.0:
+		# A charge ability has no cooldown: its bar is the limit.
+		if g.cooldown <= 0.0 and g.charge_time <= 0.0:
 			load_errors.append("gadget '%s' has no cooldown" % gid)
+		if g.kind == "blink" and g.secondary_cooldown <= 0.0:
+			load_errors.append("gadget '%s' needs a secondary cooldown" % gid)
 	for uid in ultimate_order:
 		var u: UltimateDef = ultimates[uid]
 		if u.charge_time <= 0.0 or u.charge_per_damage < 0.0:

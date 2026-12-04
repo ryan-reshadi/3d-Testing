@@ -113,10 +113,10 @@ func _loadout(loadout_dict: Dictionary) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _shot(slot: int, origin: Vector3, dir: Vector3) -> void:
+func _shot(slot: int, origin: Vector3, dir: Vector3, blight: bool = false) -> void:
 	if not multiplayer.is_server():
 		return
-	Game.resolve_remote_shot(slot, origin, dir, multiplayer.get_remote_sender_id())
+	Game.resolve_remote_shot(slot, origin, dir, multiplayer.get_remote_sender_id(), blight)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -221,6 +221,37 @@ func _reveal(team: int, target_slot: int, duration: float) -> void:
 	Game.apply_remote_reveal(team, target_slot, duration)
 
 
+@rpc("any_peer", "call_remote", "reliable")
+func _ability(slot: int, index: int, origin: Vector3, dir: Vector3, dest: Vector3) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.resolve_remote_ability(multiplayer.get_remote_sender_id(), slot, index, origin, dir, dest)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ability_fx(slot: int, kind: String, center: Vector3, radius: float, duration: float, power: float) -> void:
+	Game.apply_remote_ability_fx(slot, kind, center, radius, duration, power)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _heal_direct(healer_slot: int, target_slot: int, amount: float) -> void:
+	if not multiplayer.is_server():
+		return
+	Game.resolve_remote_heal_direct(healer_slot, target_slot, amount, multiplayer.get_remote_sender_id())
+
+
+## A channelled beam segment. Small and frequent, so it is sent unreliably and relayed by
+## the host the same way pawn state is.
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _beam(slot: int, from: Vector3, to: Vector3) -> void:
+	Game.apply_remote_beam(slot, from, to)
+	if multiplayer.is_server():
+		var sender := multiplayer.get_remote_sender_id()
+		for id in multiplayer.get_peers():
+			if id != sender:
+				_beam.rpc_id(id, slot, from, to)
+
+
 # --- senders ----------------------------------------------------------------
 
 func send_match_state(state: Dictionary) -> void:
@@ -271,13 +302,45 @@ func send_reveal(team: int, target_slot: int, duration: float) -> void:
 		_reveal.rpc(team, target_slot, duration)
 
 
-func send_shot(slot: int, origin: Vector3, dir: Vector3) -> void:
+func send_shot(slot: int, origin: Vector3, dir: Vector3, blight: bool = false) -> void:
 	if not online:
 		return
 	if multiplayer.is_server():
-		_shot(slot, origin, dir)
+		_shot(slot, origin, dir, blight)
 	else:
-		_shot.rpc_id(1, slot, origin, dir)
+		_shot.rpc_id(1, slot, origin, dir, blight)
+
+
+func send_ability(slot: int, index: int, origin: Vector3, dir: Vector3, dest: Vector3) -> void:
+	if not online:
+		return
+	if multiplayer.is_server():
+		_ability(slot, index, origin, dir, dest)
+	else:
+		_ability.rpc_id(1, slot, index, origin, dir, dest)
+
+
+func send_ability_fx(slot: int, kind: String, center: Vector3, radius: float, duration: float, power: float) -> void:
+	if online and multiplayer.is_server():
+		_ability_fx.rpc(slot, kind, center, radius, duration, power)
+
+
+func send_heal_direct(healer_slot: int, target_slot: int, amount: float) -> void:
+	if not online:
+		return
+	if multiplayer.is_server():
+		_heal_direct(healer_slot, target_slot, amount)
+	else:
+		_heal_direct.rpc_id(1, healer_slot, target_slot, amount)
+
+
+func send_beam(slot: int, from: Vector3, to: Vector3) -> void:
+	if not online:
+		return
+	if multiplayer.is_server():
+		_beam(slot, from, to)
+	else:
+		_beam.rpc_id(1, slot, from, to)
 
 
 func send_aoe(slot: int, center: Vector3, radius: float, damage: float) -> void:

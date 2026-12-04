@@ -1,4 +1,4 @@
-[gd_resource type="Resource" load_steps=12 format=3]
+[gd_resource type="Resource" load_steps=18 format=3]
 
 [ext_resource type="Script" path="res://core/resources/resource_collection.gd" id="1_col"]
 [ext_resource type="Script" path="res://core/resources/gadget_def.gd" id="2_gd"]
@@ -102,6 +102,83 @@ duration = 4.0
 power = 1.0
 description = "Steadies the rifle: no sway, no bloom growth."
 
+[sub_resource type="Resource" id="g_mobile_shield"]
+script = ExtResource("2_gd")
+id = "mobile_shield"
+display_name = "Mobile Shield"
+kind = "shield"
+cooldown = 12.0
+radius = 0.7
+duration = 7.0
+power = 0.65
+description = "A carried disc you see and shoot through. Enemies stop on it; you walk slower."
+color = Color(0.3, 0.8, 1, 1)
+
+[sub_resource type="Resource" id="g_deflect"]
+script = ExtResource("2_gd")
+id = "deflect"
+display_name = "Precise Deflection"
+kind = "deflect"
+cooldown = 8.0
+radius = 0.75
+duration = 3.0
+power = 1.15
+description = "Plants a mirror pane. Rounds fly back at their shooter; your gun stays stowed."
+color = Color(0.85, 0.5, 1, 1)
+
+[sub_resource type="Resource" id="g_blight"]
+script = ExtResource("2_gd")
+id = "blight"
+display_name = "Blighted Rounds"
+kind = "blight"
+cooldown = 20.0
+radius = 2.5
+duration = 10.0
+power = 5.0
+amount = 3.0
+description = "Five rounds stain the ground: enemies who step in it are slowed and burned."
+color = Color(0.4, 1, 0.5, 1)
+
+[sub_resource type="Resource" id="g_medbeam"]
+script = ExtResource("2_gd")
+id = "medbeam"
+display_name = "Med Beam"
+kind = "medbeam"
+cooldown = 0.0
+charge_time = 8.0
+radius = 22.0
+duration = 3.0
+power = 10.0
+amount = 22.0
+description = "Hold to pour healing light through the squad, chaining to allies around your patient."
+color = Color(0.35, 1, 0.7, 1)
+
+[sub_resource type="Resource" id="g_blink"]
+script = ExtResource("2_gd")
+id = "blink"
+display_name = "Static Blink"
+kind = "blink"
+cooldown = 5.0
+secondary_cooldown = 15.0
+radius = 7.0
+duration = 8.0
+power = 30.0
+amount = 3.5
+description = "Blink along your aim, shocking the path. The landing seeds a static field."
+color = Color(0.55, 0.85, 1, 1)
+
+[sub_resource type="Resource" id="g_quick_med"]
+script = ExtResource("2_gd")
+id = "quick_med"
+display_name = "Quick Med"
+kind = "quickmed"
+cooldown = 20.0
+radius = 0.0
+duration = 2.0
+power = 50.0
+description = "A two-second patch-up worth 50 health. Every loadout carries one."
+color = Color(0.35, 1, 0.7, 1)
+
 [resource]
 script = ExtResource("1_col")
-items = [SubResource("g_barrier"), SubResource("g_slam"), SubResource("g_adrenaline"), SubResource("g_dash"), SubResource("g_knife"), SubResource("g_pod"), SubResource("g_drone"), SubResource("g_pulse"), SubResource("g_stance")]
+items = [SubResource("g_barrier"), SubResource("g_slam"), SubResource("g_adrenaline"), SubResource("g_dash"), SubResource("g_knife"), SubResource("g_pod"), SubResource("g_drone"), SubResource("g_pulse"), SubResource("g_stance"), SubResource("g_mobile_shield"), SubResource("g_deflect"), SubResource("g_blight"), SubResource("g_medbeam"), SubResource("g_blink"), SubResource("g_quick_med")]

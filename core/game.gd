@@ -815,6 +815,12 @@ func trace_shot(space: PhysicsDirectSpaceState3D, shooter: Pawn, origin: Vector3
 		if hit.is_empty():
 			return hit
 		var collider: Variant = hit.get("collider")
+		# A carried shield lets its own side's fire straight through: the shooter's rounds
+		# pass the pane, an enemy's stop on it.
+		if collider != null and collider.has_method("passes_for") and bool(collider.call("passes_for", shooter)):
+			exclude.append((collider as CollisionObject3D).get_rid())
+			from = hit["position"]
+			continue
 		if pass_friendlies and collider is Pawn and (collider as Pawn).team == shooter.team:
 			exclude.append((collider as Pawn).get_rid())
 			from = hit["position"]
@@ -823,16 +829,16 @@ func trace_shot(space: PhysicsDirectSpaceState3D, shooter: Pawn, origin: Vector3
 	return {}
 
 
-func request_shot(shooter: Pawn, origin: Vector3, dir: Vector3) -> void:
+func request_shot(shooter: Pawn, origin: Vector3, dir: Vector3, blight: bool = false) -> void:
 	if shooter == null or not shooter.is_alive:
 		return
 	if Net.online and not multiplayer.is_server():
-		Net.send_shot(shooter.slot, origin, dir)
+		Net.send_shot(shooter.slot, origin, dir, blight)
 		return
-	_resolve_shot(shooter, origin, dir)
+	_resolve_shot(shooter, origin, dir, blight)
 
 
-func resolve_remote_shot(slot: int, origin: Vector3, dir: Vector3, sender_peer: int) -> void:
+func resolve_remote_shot(slot: int, origin: Vector3, dir: Vector3, sender_peer: int, blight: bool = false) -> void:
 	var p := pawn_by_slot(slot)
 	if p == null or not p.is_alive:
 		return
@@ -840,10 +846,10 @@ func resolve_remote_shot(slot: int, origin: Vector3, dir: Vector3, sender_peer: 
 		return
 	if origin.distance_to(p.get_eye_position()) > 3.0:
 		return
-	_resolve_shot(p, origin, dir)
+	_resolve_shot(p, origin, dir, blight)
 
 
-func _resolve_shot(shooter: Pawn, origin: Vector3, dir: Vector3) -> void:
+func _resolve_shot(shooter: Pawn, origin: Vector3, dir: Vector3, blight: bool = false) -> void:
 	var space := world.get_world_3d().direct_space_state
 	var hit := trace_shot(space, shooter, origin, dir, 160.0)
 	if hit.is_empty():
@@ -851,6 +857,13 @@ func _resolve_shot(shooter: Pawn, origin: Vector3, dir: Vector3) -> void:
 	var collider: Variant = hit.get("collider")
 	var pos: Vector3 = hit.get("position")
 	var healing: bool = shooter.stats != null and shooter.stats.is_healing()
+	# A deflection pane throws the round back at whoever fired it, then the bullet is gone.
+	if collider != null and collider.has_method("deflect_shot"):
+		collider.call("deflect_shot", shooter, pos)
+		return
+	# A blighted round stains whatever it landed on, wall or body alike.
+	if blight:
+		_spawn_blight_zone(shooter, pos)
 	if collider is Pawn:
 		var victim := collider as Pawn
 		if not victim.is_alive:
@@ -870,6 +883,7 @@ func _resolve_shot(shooter: Pawn, origin: Vector3, dir: Vector3) -> void:
 		if shooter.ultimate != null:
 			headshot_mult += shooter.ultimate.headshot_bonus()
 			damage_mult = shooter.ultimate.damage_multiplier()
+		damage_mult *= shooter.damage_multiplier()
 		var dmg := shooter.stats.damage_at(dist) * (headshot_mult if headshot else 1.0) * damage_mult
 		var applied := _apply_damage(shooter, victim, dmg, headshot, pos)
 		# The kill signal has already fired inside take_damage, so liveness is the answer.
@@ -1024,7 +1038,9 @@ func apply_remote_heal(slot: int, amount: float) -> void:
 	var healed := p.heal(amount)
 	if healed <= 0.0:
 		return
-	AbilityFx.spawn_ring(p, p.global_position, 1.1, HealthPickup.COLOR)
+	# The med beam heals several times a second; only a real chunk earns a ring.
+	if healed >= 4.0:
+		AbilityFx.spawn_ring(p, p.global_position, 1.1, HealthPickup.COLOR)
 	if p.is_local:
 		Events.hud_toast.emit("+%d HEALTH" % int(healed))
 
@@ -1171,6 +1187,167 @@ func _resolve_rail(attacker: Pawn, origin: Vector3, dir: Vector3, length: float,
 			continue
 		var falloff := lerpf(1.0, 0.7, clampf(t / seg_len, 0.0, 1.0))
 		_apply_damage(attacker, p, damage * falloff, false, chest)
+
+
+# --- class abilities --------------------------------------------------------
+
+## Spawns one routed ability prop and, on the authority, mirrors it to every peer. The
+## caster never builds its own copy: the broadcast is the single source of the object, so
+## a shield cannot exist twice on one screen.
+func spawn_ability_fx(pawn: Pawn, kind: String, center: Vector3, radius: float, duration: float, power: float, broadcast: bool) -> void:
+	if pawn == null or not is_instance_valid(pawn):
+		return
+	AbilityFx.spawn_kind(kind, pawn, center, radius, duration, power)
+	if broadcast and Net.online and multiplayer.is_server():
+		Net.send_ability_fx(pawn.slot, kind, center, radius, duration, power)
+
+
+func apply_remote_ability_fx(slot: int, kind: String, center: Vector3, radius: float, duration: float, power: float) -> void:
+	var p := pawn_by_slot(slot)
+	if p != null:
+		spawn_ability_fx(p, kind, center, radius, duration, power, false)
+
+
+## Client-side entry for a routed cast. Offline and hosting run it straight away; a client
+## predicts its own slot spend and body state, then asks the authority for the world props.
+func request_ability(attacker: Pawn, index: int, origin: Vector3, dir: Vector3, dest: Vector3) -> bool:
+	if attacker == null or attacker.abilities == null or not attacker.is_alive:
+		return false
+	if Net.online and not multiplayer.is_server():
+		if not attacker.abilities.spend_local(index):
+			return false
+		attacker.abilities.execute(index, false, true, dest)
+		Net.send_ability(attacker.slot, index, origin, dir, dest)
+		return true
+	return resolve_ability(attacker, index, origin, dir, dest)
+
+
+func resolve_ability(attacker: Pawn, index: int, origin: Vector3, dir: Vector3, dest: Vector3) -> bool:
+	if attacker == null or attacker.abilities == null or not attacker.is_alive:
+		return false
+	if not attacker.abilities.try_consume(index):
+		return false
+	var g: GadgetDef = attacker.abilities.slot(index)
+	if g != null and g.kind == "blink":
+		_resolve_blink(attacker, origin, dest, g.power)
+	attacker.abilities.execute(index, true, attacker.is_controlled_here(), dest)
+	return true
+
+
+func resolve_remote_ability(sender_peer: int, slot: int, index: int, origin: Vector3, dir: Vector3, dest: Vector3) -> void:
+	if not multiplayer.is_server():
+		return
+	var p := pawn_by_slot(slot)
+	if p == null or not p.is_alive:
+		return
+	if sender_peer != 1 and p.peer_id != sender_peer:
+		return
+	if origin.distance_to(p.get_eye_position()) > 3.0:
+		return
+	if dest.distance_to(p.global_position) > 9.0:
+		return
+	resolve_ability(p, index, origin, dir, dest)
+
+
+## Static Blink's corridor: every enemy whose chest lies close to the travelled line takes
+## the hit, once, in the order they stood in it.
+func _resolve_blink(attacker: Pawn, from: Vector3, to: Vector3, damage: float) -> void:
+	var segment := to - from
+	segment.y = 0.0
+	var length := segment.length()
+	if length < 0.2:
+		return
+	var flat := segment / length
+	for raw in all_pawns():
+		var p := raw as Pawn
+		if p.team == attacker.team or not p.is_alive:
+			continue
+		var chest := p.get_chest_position()
+		var t := (chest - from).dot(flat)
+		if t < 0.0 or t > length:
+			continue
+		var closest := from + flat * t
+		closest.y = chest.y
+		if closest.distance_to(chest) > Abilities.BLINK_CORRIDOR:
+			continue
+		_apply_damage(attacker, p, damage, false, chest)
+	AbilityFx.spawn_beam(attacker, from, to, Color(0.6, 0.85, 1.0), 0.12)
+
+
+## One tick of a blight pool. The per-victim timestamp keeps overlapping pools from
+## stacking into a damage hose.
+func request_zone_tick(attacker: Pawn, center: Vector3, radius: float, damage: float) -> void:
+	if attacker == null:
+		return
+	if Net.online and not multiplayer.is_server():
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	for raw in all_pawns():
+		var p := raw as Pawn
+		if p.team == attacker.team or not p.is_alive:
+			continue
+		if p.global_position.distance_to(center) > radius:
+			continue
+		if now < p.blight_tick_until:
+			continue
+		p.blight_tick_until = now + 0.5
+		_apply_damage(attacker, p, damage, false, p.get_chest_position())
+
+
+## Heals are authoritative: the beam asks, the server mends, every peer is told.
+func request_heal(healer: Pawn, target: Pawn, amount: float) -> void:
+	if healer == null or target == null or amount <= 0.0:
+		return
+	if Net.online and not multiplayer.is_server():
+		Net.send_heal_direct(healer.slot, target.slot, amount)
+		return
+	_apply_heal_amount(healer, target, amount)
+
+
+func resolve_remote_heal_direct(healer_slot: int, target_slot: int, amount: float, sender_peer: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var h := pawn_by_slot(healer_slot)
+	var t := pawn_by_slot(target_slot)
+	if h == null or t == null:
+		return
+	if sender_peer != 1 and h.peer_id != sender_peer:
+		return
+	if h.global_position.distance_to(t.global_position) > 30.0:
+		return
+	_apply_heal_amount(h, t, clampf(amount, 0.0, 30.0))
+
+
+func _apply_heal_amount(healer: Pawn, target: Pawn, amount: float) -> void:
+	if healer == null or target == null or not target.is_alive:
+		return
+	if target.team != healer.team:
+		return
+	var healed := target.heal(amount)
+	if healed <= 0.0:
+		return
+	if healer.ultimate != null:
+		healer.ultimate.add_damage(healed)
+	# No toast here: the med beam mends four times a second and would flood the feed.
+	if Net.online and multiplayer.is_server():
+		Net.send_heal(target.slot, healed)
+
+
+## Mirrors a channelled beam segment on every viewer. Short segments at a few hertz read
+## as one continuous beam because each fades for longer than the gap between them.
+func apply_remote_beam(slot: int, from: Vector3, to: Vector3) -> void:
+	var p := pawn_by_slot(slot)
+	if p != null:
+		AbilityFx.spawn_beam(p, from, to, Color(0.35, 1.0, 0.7), 0.05)
+
+
+func _spawn_blight_zone(attacker: Pawn, pos: Vector3) -> void:
+	if attacker == null or attacker.abilities == null:
+		return
+	var g: GadgetDef = attacker.abilities.blight_def()
+	if g == null:
+		return
+	spawn_ability_fx(attacker, "blight", pos, g.radius, g.duration, g.amount, true)
 
 
 # --- spectating -------------------------------------------------------------
@@ -1358,8 +1535,6 @@ func apply_remote_state(state: Dictionary) -> void:
 	if Net.online and not multiplayer.is_server() and follows_map(remote_map, phase):
 		map_id = remote_map
 		Events.map_requested.emit(remote_map)
-	Events.phase_changed.emit(phase, phase_time)
-	_update_cameras()
 
 
 ## Whether a client should rebuild its world for the host's arena: a different, shipped map,
@@ -1371,6 +1546,8 @@ func follows_map(remote_map: String, at_phase: int) -> bool:
 		return false
 	var entry := MapCatalog.get_map(remote_map)
 	return not entry.is_empty() and str(entry.get("status", "")) == "shipped"
+	Events.phase_changed.emit(phase, phase_time)
+	_update_cameras()
 
 
 func apply_remote_spawns(payload: Array) -> void:

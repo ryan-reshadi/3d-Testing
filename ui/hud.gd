@@ -5,6 +5,10 @@ extends Control
 ## shrinks when aiming, and disappears behind the optic once ADS finishes.
 
 const ULT_CHARGE := Color(0.32, 0.55, 0.72)
+## Blighted Rounds are ammunition, so they get an ammunition colour; the med beam's bar
+## uses the same green family as a heal.
+const BLIGHT := Color(0.4, 1.0, 0.5)
+const CHARGE_FILL := Color(0.35, 1.0, 0.7)
 ## Red arc beside the crosshair that points at whoever just hit you: how long one lives,
 ## how far out it sits, and how wide it is. The radius clears the crosshair gap so the
 ## marker never covers the aim point, and the width is a quadrant a player can read at a
@@ -109,6 +113,7 @@ func _draw() -> void:
 	_draw_weapon(pawn)
 	if crosshair_visible():
 		_draw_crosshair(pawn)
+	_draw_blight(pawn)
 	_draw_hitmarker()
 	_draw_damage_directions(pawn)
 	_draw_kill_feed()
@@ -360,6 +365,9 @@ func _draw_crosshair(pawn: Pawn) -> void:
 	# A support weapon mends whoever it lands on, so the reticle says so up front.
 	if pawn.stats != null and pawn.stats.is_healing():
 		color = Color(0.45, 1.0, 0.75, 0.95)
+	# Armed Blighted Rounds change what the next five shots are: the reticle says so.
+	if pawn.abilities != null and pawn.abilities.blight_armed():
+		color = Color(0.4, 1.0, 0.5, 0.95)
 	if pawn.is_sliding():
 		color.a = 0.35
 	var length := 7.0
@@ -485,36 +493,77 @@ func _draw_abilities(pawn: Pawn) -> void:
 	# long gadget name widens its box instead of running out of a fixed 68 px slot.
 	const FS := 11
 	const GAP := 8.0
+	# Slot 0 and 1 are the picks, slot 2 is the med kit every loadout carries.
+	const KEYS := ["Q", "E", "V"]
+	var count := maxi(2, pawn.abilities.slots.size())
 	var names: Array[String] = []
 	var widths: Array[float] = []
 	var total := 0.0
-	for i in 2:
+	var shown := 0
+	for i in count:
 		var g: GadgetDef = pawn.abilities.slot(i)
 		var nm := "" if g == null else g.display_name
 		names.append(nm)
-		var w := 0.0 if nm == "" else clampf(UIStyle.text_width(nm, FS) + 18.0, 78.0, 190.0)
+		var w := 0.0 if nm == "" else clampf(UIStyle.text_width(nm, FS) + 18.0, 78.0, 214.0)
 		widths.append(w)
-		total += w
-	if names[0] != "" and names[1] != "":
-		total += GAP
+		if nm != "":
+			shown += 1
+			total += w
+	if shown > 1:
+		total += GAP * float(shown - 1)
 	var x := size.x * 0.5 - total * 0.5
 	var y := size.y - 46.0
-	for i in 2:
+	for i in count:
 		if names[i] == "":
 			continue
 		var box := Rect2(Vector2(x, y), Vector2(widths[i], 34))
-		var left := pawn.abilities.cooldown_left(i)
-		var ready := left <= 0.0
+		# One readout per slot, so a cooldown, a charge bar, an armed buff and an active
+		# window all print the same way without the HUD knowing the ability kinds.
+		var info: Dictionary = pawn.abilities.readout(i)
+		var mode := str(info.get("mode", "cooldown"))
+		var ready := bool(info.get("ready", false))
+		var seconds := float(info.get("seconds", 0.0))
+		var ratio := float(info.get("ratio", 0.0))
+		var extra := str(info.get("extra", ""))
 		var col: Color = UIStyle.TEXT if ready else UIStyle.DIM
+		var line := UIStyle.ACCENT if ready else UIStyle.DIM
 		draw_rect(box, Color(0.08, 0.1, 0.13, 0.85), true)
 		draw_rect(box, UIStyle.ACCENT if ready else Color(0.25, 0.3, 0.35), false, 1)
 		# Width-limited so an unusually long name is clipped inside its own border.
 		draw_string(UIStyle.font(), box.position + Vector2(7, 15), names[i], HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 14.0, FS, col)
-		# The key, then either READY or the seconds left: a cooldown the player can read
-		# without opening anything.
-		var state := "READY" if ready else "%ds" % int(ceil(left))
-		draw_string(UIStyle.font(), box.position + Vector2(7, 29), "%s · %s" % ["Q" if i == 0 else "E", state], HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 14.0, FS, UIStyle.ACCENT if ready else UIStyle.DIM)
+		# The key, then whatever state the slot is in: READY, seconds left, rounds armed,
+		# a charge percentage or a channelled beam, plus a second timer where one exists.
+		var state := "READY" if ready else "%ds" % int(ceil(seconds))
+		match mode:
+			"active":
+				state = "%ds ACTIVE" % int(ceil(seconds))
+				line = UIStyle.ACCENT
+			"armed":
+				state = "%s SHOTS" % extra
+				line = BLIGHT
+			"charge":
+				state = "FIRING" if pawn.abilities.is_channeling(i) else "%d%%" % int(round(ratio * 100.0))
+				line = CHARGE_FILL if ready else UIStyle.DIM
+			_:
+				pass
+		if extra != "" and mode != "armed":
+			state += " · " + extra
+		var key := str(KEYS[i]) if i < KEYS.size() else str(i + 1)
+		draw_string(UIStyle.font(), box.position + Vector2(7, 29), "%s · %s" % [key, state], HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 14.0, FS, line)
+		if mode == "charge":
+			draw_rect(Rect2(box.position + Vector2(2, box.size.y - 4.0), Vector2((box.size.x - 4.0) * clampf(ratio, 0.0, 1.0), 2.0)), CHARGE_FILL if ready else UIStyle.DIM, true)
 		x += widths[i] + GAP
+
+
+## Armed Blighted Rounds count down under the crosshair, because the rounds left are
+## ammunition and ammunition belongs where the player is already looking.
+func _draw_blight(pawn: Pawn) -> void:
+	if pawn == null or pawn.abilities == null or not pawn.abilities.blight_armed():
+		return
+	var def: GadgetDef = pawn.abilities.blight_def()
+	var total := 5 if def == null else maxi(1, int(round(def.power)))
+	_text_centered(size * 0.5 + Vector2(0, 86),
+		"BLIGHTED ROUNDS  %d / %d" % [pawn.abilities.blight_shots_left, total], 12, BLIGHT)
 
 
 func _draw_center_banners(pawn: Pawn) -> void:

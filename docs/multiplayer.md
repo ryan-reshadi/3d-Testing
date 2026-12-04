@@ -18,11 +18,17 @@ introduce by accident.
 | Damage, kills, ability AoE, marks | Server only |
 | Pawn movement | Client simulates its own pawn; server sanity-checks |
 | Ability *effects* (barrier, drone, pod) | Local; their damage goes through the server |
+| Carried ability props (shields, blight pools, static fields) | Server spawns and broadcasts; the caster predicts only its own body state |
+| Med beam healing | Server resolves the heal; beam segments are relayed to every peer |
 | Bot AI | Server only |
 
 Server checks on incoming fire: sender owns the pawn, the shot origin is within 3 m of that
 pawn's eye, and the raycast is done server-side from the supplied direction. Ability AoE is
-rejected if the centre is more than 12 m from the caster. There is **no lag compensation,
+rejected if the centre is more than 12 m from the caster. A routed ability cast checks the
+same ownership and eye offset, rejects a destination more than 9 m away, and re-checks the
+caster's own cooldown before it spends the slot, so a client cannot cast on the host's tab.
+A blighted round carries its flag with the shot; the pool spawns where the authoritative
+raycast landed, never where the client says it did. There is **no lag compensation,
 rewind or movement prediction reconciliation** — this is a LAN-first implementation, which is
 stated plainly rather than implied.
 

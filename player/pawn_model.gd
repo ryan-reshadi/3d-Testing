@@ -285,6 +285,18 @@ func set_weapon(stats: ComputedStats) -> void:
 	add_child(_gun)
 
 
+## Hides the carried weapon (and the hands on it) while an ability keeps the gun away,
+## such as Precise Deflection. The rest of the silhouette stays: a Sentinel is still a
+## body standing behind their pane, not an invisible man.
+func set_gun_visible(value: bool) -> void:
+	if _gun != null:
+		_gun.visible = value
+	if _hand_l != null:
+		_hand_l.visible = value
+	if _hand_r != null:
+		_hand_r.visible = value
+
+
 func set_name_tag_visible(value: bool) -> void:
 	_tag_enabled = value
 	if _tag != null:

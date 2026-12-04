@@ -35,6 +35,7 @@ func update(_delta: float) -> void:
 		wish_ability = -1
 		wish_weapon = -1
 		wish_ultimate = false
+		ability_held = [false, false, false]
 		_reload_latch = false
 		_fire_latch = false
 		return
@@ -56,6 +57,15 @@ func update(_delta: float) -> void:
 		wish_ability = 0
 	elif Input.is_action_just_pressed("ability_2"):
 		wish_ability = 1
+	elif Input.is_action_just_pressed("ability_3"):
+		# The med kit every loadout carries, outside the two picked abilities.
+		wish_ability = 2
+	# Held state drives the charge abilities: a press casts, a hold channels.
+	ability_held = [
+		Input.is_action_pressed("ability_1"),
+		Input.is_action_pressed("ability_2"),
+		Input.is_action_pressed("ability_3"),
+	]
 	wish_weapon = -1
 	if Input.is_action_just_pressed("weapon_primary"):
 		wish_weapon = WEAPON_PRIMARY

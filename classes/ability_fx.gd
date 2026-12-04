@@ -83,6 +83,138 @@ class DroneNode extends Node3D:
 		return space.intersect_ray(q).is_empty()
 
 
+## A carried shot shield. It blocks bullets on the side it faces, follows its owner every
+## frame and can let its own team's fire pass straight through.
+class ShieldBody extends StaticBody3D:
+	var owner_pawn: Pawn
+	var team: int = 0
+	var pass_team: bool = false
+	var radius: float = 0.7
+	var life: float = 7.0
+	## Speed factor the owner lives with while the pane is up (below 1 slows, above 1 hurries).
+	var speed_mult: float = 1.0
+	var hide_gun: bool = false
+
+	func setup(p_pawn: Pawn, p_radius: float, p_life: float, p_pass_team: bool, p_speed: float, p_hide_gun: bool) -> void:
+		owner_pawn = p_pawn
+		team = p_pawn.team if p_pawn != null else 0
+		radius = p_radius
+		life = p_life
+		pass_team = p_pass_team
+		speed_mult = p_speed
+		hide_gun = p_hide_gun
+		collision_layer = Kit.SHIELD_LAYER
+		collision_mask = 0
+		add_to_group("shot_shield")
+
+	## Whether a shot from `shooter` travels straight through this pane.
+	func passes_for(shooter: Pawn) -> bool:
+		return pass_team and shooter != null and shooter.team == team
+
+	## Resolves a bullet landing on the pane: a deflection sends the round back along the
+	## line it came from, a mobile shield only soaks it.
+	func deflect_shot(shooter: Pawn, pos: Vector3) -> bool:
+		if shooter == null:
+			return false
+		if pass_team:
+			AbilityFx.spawn_ring(owner_pawn, pos, 0.4, Color(0.4, 0.85, 1.0))
+			Audio.play_3d("impact", pos, -6.0)
+			return true
+		if owner_pawn == null or not is_instance_valid(owner_pawn):
+			return false
+		var back := 30.0
+		if shooter.stats != null:
+			back = shooter.stats.damage_at(shooter.global_position.distance_to(global_position))
+		Game.request_damage(owner_pawn, shooter, back, false)
+		AbilityFx.spawn_beam(owner_pawn, global_position, shooter.get_chest_position(), Color(0.9, 0.55, 1.0), 0.06)
+		Audio.play_3d("ability_pulse", global_position, -4.0)
+		if owner_pawn.is_local:
+			Events.local_hit_confirmed.emit(false, false)
+		return true
+
+	func _process(delta: float) -> void:
+		life -= delta
+		var gone := owner_pawn == null or not is_instance_valid(owner_pawn) \
+			or not owner_pawn.is_alive or life <= 0.0
+		if gone:
+			if hide_gun and owner_pawn != null and is_instance_valid(owner_pawn) and owner_pawn.model != null:
+				owner_pawn.model.set_gun_visible(true)
+			queue_free()
+			return
+		var yaw_basis := Basis(Vector3.UP, owner_pawn.yaw)
+		var face := -yaw_basis.z
+		global_transform = Transform3D(yaw_basis, owner_pawn.global_position + face * 0.74 + Vector3.UP * (0.55 + radius))
+		if speed_mult != 1.0:
+			owner_pawn.add_speed_mod("shot_shield", speed_mult, 0.2)
+		if hide_gun and owner_pawn.model != null:
+			owner_pawn.model.set_gun_visible(false)
+
+
+## A horizontal blighted pool left by a Blighted Round: it slows and burns enemies that
+## stand in it, one tick per victim regardless of how many pools overlap.
+class BlightNode extends Node3D:
+	var owner_pawn: Pawn
+	var team: int = 0
+	var radius: float = 2.5
+	var life: float = 10.0
+	var tick_damage: float = 3.0
+	var _tick: float = 0.0
+
+	func _process(delta: float) -> void:
+		life -= delta
+		if life <= 0.0:
+			queue_free()
+			return
+		for raw in Game.all_pawns():
+			var p := raw as Pawn
+			if p.is_alive and p.team != team and p.global_position.distance_to(global_position) <= radius:
+				p.add_speed_mod("blight_pool", 0.85, 0.3)
+		_tick -= delta
+		if _tick > 0.0:
+			return
+		_tick = 0.5
+		if owner_pawn == null or not is_instance_valid(owner_pawn):
+			return
+		Game.request_zone_tick(owner_pawn, global_position, radius, tick_damage)
+
+
+## The static field a blink leaves behind: allies standing in it get ammo, damage, fire
+## rate and pay for it with a little speed.
+class StaticZoneNode extends Node3D:
+	var owner_pawn: Pawn
+	var team: int = 0
+	var radius: float = 3.5
+	var life: float = 8.0
+	var arcs: Array = []
+	var _tick: float = 0.0
+	var _t: float = 0.0
+
+	func _process(delta: float) -> void:
+		life -= delta
+		_t += delta
+		if life <= 0.0:
+			queue_free()
+			return
+		for arc in arcs:
+			if arc is Node3D and is_instance_valid(arc):
+				(arc as Node3D).rotation.y = _t * 1.6 + float(arcs.find(arc)) * TAU * 0.25
+		for raw in Game.pawns_of(team):
+			var p := raw as Pawn
+			if not p.is_alive or p.global_position.distance_to(global_position) > radius:
+				continue
+			p.add_speed_mod("static_field", 0.9, 0.3)
+			p.add_fire_rate_mod("static_field", 1.2, 0.3)
+			p.add_damage_mod("static_field", 1.15, 0.3)
+		_tick -= delta
+		if _tick > 0.0:
+			return
+		_tick = 0.5
+		for raw in Game.pawns_of(team):
+			var p := raw as Pawn
+			if p.is_alive and p.global_position.distance_to(global_position) <= radius:
+				p.add_ammo(1)
+
+
 static func effect_root(pawn: Pawn) -> Node3D:
 	var root: Node3D = Game.effects_root
 	if root != null:
@@ -183,6 +315,127 @@ static func spawn_drone(pawn: Pawn, radius: float, life: float, orbit: float = 1
 	root.add_child(d)
 	d.global_position = pawn.global_position + Vector3.UP * 2.1
 	return d
+
+
+## A ring of points describing a disc in the local XY plane, facing +/-Z. Used as the
+## convex hull of a shield's collision pane so the collider matches the visual.
+static func disc_points(radius: float, half_depth: float, segments: int = 16) -> PackedVector3Array:
+	var pts := PackedVector3Array()
+	var seg := maxi(6, segments)
+	for i in seg:
+		var a := TAU * float(i) / float(seg)
+		var x := cos(a) * radius
+		var y := sin(a) * radius
+		pts.append(Vector3(x, y, half_depth))
+		pts.append(Vector3(x, y, -half_depth))
+	return pts
+
+
+## The Vanguard's Mobile Shield: see and shoot through it, walk slower behind it.
+static func spawn_mobile_shield(pawn: Pawn, radius: float, life: float, slow: float) -> ShieldBody:
+	return _spawn_shield(pawn, radius, life, true, slow, false, Color(0.3, 0.8, 1.0), 0.3, 2.0)
+
+
+## The Sentinel's Precise Deflection: nothing passes it, and the gun is holstered.
+static func spawn_deflect_shield(pawn: Pawn, radius: float, life: float, speed_mult: float) -> ShieldBody:
+	return _spawn_shield(pawn, radius, life, false, speed_mult, true, Color(0.85, 0.5, 1.0), 0.42, 3.2)
+
+
+## A flat blighted pool. `center` is the impact point the round landed on.
+static func spawn_blight(pawn: Pawn, center: Vector3, radius: float, life: float, tick_damage: float) -> BlightNode:
+	var root := effect_root(pawn)
+	if root == null:
+		return null
+	var pool := BlightNode.new()
+	pool.name = "BlightPool"
+	pool.owner_pawn = pawn
+	pool.team = pawn.team if pawn != null else -1
+	pool.radius = radius
+	pool.life = life
+	pool.tick_damage = tick_damage
+	var disc := Kit.make_cylinder(radius, 0.04, Kit.glass_material(Color(0.3, 1.0, 0.45), 0.32, 1.2, 0, false))
+	disc.position.y = 0.02
+	pool.add_child(disc)
+	var rim := Kit.make_bezel(radius, 0.06, Kit.solid_material(Color(0.35, 1.0, 0.5), 2.6), 26)
+	rim.position.y = 0.05
+	pool.add_child(rim)
+	root.add_child(pool)
+	pool.global_position = center + Vector3.UP * 0.01
+	pool.scale = Vector3(0.35, 1.0, 0.35)
+	var tw := pool.create_tween()
+	tw.tween_property(pool, "scale", Vector3.ONE, 0.22)
+	Audio.play_3d("ability_pod", pool.global_position, -9.0)
+	return pool
+
+
+## The lightning field a Static Blink leaves at its landing point.
+static func spawn_static_zone(pawn: Pawn, center: Vector3, radius: float, life: float) -> StaticZoneNode:
+	var root := effect_root(pawn)
+	if root == null:
+		return null
+	var zone := StaticZoneNode.new()
+	zone.name = "StaticField"
+	zone.owner_pawn = pawn
+	zone.team = pawn.team if pawn != null else 0
+	zone.radius = radius
+	zone.life = life
+	var disc := Kit.make_cylinder(radius, 0.05, Kit.glass_material(Color(0.5, 0.8, 1.0), 0.26, 1.4, 0, false))
+	disc.position.y = 0.03
+	zone.add_child(disc)
+	var rim := Kit.make_bezel(radius, 0.07, Kit.solid_material(Color(0.55, 0.85, 1.0), 2.8), 26)
+	rim.position.y = 0.05
+	zone.add_child(rim)
+	var column := Kit.make_cylinder(radius * 0.9, 2.6, Kit.glass_material(Color(0.45, 0.75, 1.0), 0.07, 0.8, 0, true))
+	column.position.y = 1.3
+	zone.add_child(column)
+	for i in 4:
+		var arc := Kit.make_box(Vector3(0.035, 2.2, 0.035), Kit.solid_material(Color(0.75, 0.92, 1.0), 3.0))
+		var a := TAU * float(i) / 4.0
+		arc.position = Vector3(cos(a) * radius * 0.55, 1.1, sin(a) * radius * 0.55)
+		zone.add_child(arc)
+		zone.arcs.append(arc)
+	root.add_child(zone)
+	zone.global_position = center + Vector3.UP * 0.01
+	Audio.play_3d("ability_pulse", zone.global_position, -4.0)
+	return zone
+
+
+static func _spawn_shield(pawn: Pawn, radius: float, life: float, pass_team: bool, speed_mult: float, hide_gun: bool, tint: Color, alpha: float, energy: float) -> ShieldBody:
+	var root := effect_root(pawn)
+	if root == null or pawn == null:
+		return null
+	var body := ShieldBody.new()
+	body.name = "ShotShield"
+	body.setup(pawn, radius, life, pass_team, speed_mult, hide_gun)
+	var pane := Kit.make_cylinder(radius, 0.05, Kit.glass_material(tint, alpha, energy, 1, true))
+	pane.rotation.x = PI * 0.5
+	body.add_child(pane)
+	var rim := Kit.make_bezel(radius, 0.04, Kit.solid_material(tint, 2.2), 24)
+	rim.rotation.x = PI * 0.5
+	body.add_child(rim)
+	var cs := CollisionShape3D.new()
+	var shape := ConvexPolygonShape3D.new()
+	shape.points = disc_points(radius, 0.07)
+	cs.shape = shape
+	body.add_child(cs)
+	root.add_child(body)
+	body.global_position = pawn.global_position + Vector3.UP * (0.55 + radius)
+	return body
+
+
+## One entry point for the routed ability props, so the server and every mirroring peer
+## build exactly the same object from the same payload.
+static func spawn_kind(kind: String, pawn: Pawn, center: Vector3, radius: float, duration: float, power: float) -> Node:
+	match kind:
+		"shield":
+			return spawn_mobile_shield(pawn, radius, duration, power)
+		"deflect":
+			return spawn_deflect_shield(pawn, radius, duration, power)
+		"blight":
+			return spawn_blight(pawn, center, radius, duration, power)
+		"static":
+			return spawn_static_zone(pawn, center, radius, duration)
+	return null
 
 
 ## A short-lived beam for piercing ultimates. Drawn on every viewer; the damage

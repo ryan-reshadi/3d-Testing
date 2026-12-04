@@ -15,6 +15,7 @@ const KEYMAP := {
 	"reload": [KEY_R],
 	"ability_1": [KEY_Q],
 	"ability_2": [KEY_E],
+	"ability_3": [KEY_V],
 	"ultimate": [KEY_G],
 	"weapon_swap": [KEY_X],
 	"weapon_primary": [KEY_1],

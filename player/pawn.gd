@@ -79,6 +79,13 @@ var slide_dir := Vector3.ZERO
 var stance_until: float = 0.0
 var marked_until: float = 0.0
 var revealed_until: float = 0.0
+## Blight pools share one tick per victim, however many circles overlap on them.
+var blight_tick_until: float = 0.0
+## Timed multiplicative modifiers, keyed by their source so a source can refresh its own
+## entry without stacking with itself. Getters prune what has lapsed.
+var _speed_mods: Dictionary = {}
+var _fire_rate_mods: Dictionary = {}
+var _damage_mods: Dictionary = {}
 
 var kills: int = 0
 var deaths: int = 0
@@ -219,6 +226,7 @@ func apply_net_state(pos: Vector3, yaw_in: float, pitch_in: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_sync_presentation()
 	if is_controlled_here() or not net_has_target:
 		return
 	var k := clampf(delta * 14.0, 0.0, 1.0)
@@ -317,11 +325,12 @@ func _apply_movement(delta: float) -> void:
 		velocity.x = slide_dir.x * spd
 		velocity.z = slide_dir.z * spd
 	else:
-		var target := WALK_SPEED * class_def.speed_mult * stats.move_mult
+		var speed_scale := class_def.speed_mult * stats.move_mult * speed_multiplier()
+		var target := WALK_SPEED * speed_scale
 		if sprinting:
-			target = SPRINT_SPEED * class_def.speed_mult * stats.move_mult
+			target = SPRINT_SPEED * speed_scale
 		elif want_crouch:
-			target = CROUCH_SPEED * class_def.speed_mult * stats.move_mult
+			target = CROUCH_SPEED * speed_scale
 		if ads > 0.2:
 			target *= ADS_MULT
 		var accel := ACCEL_GROUND if is_on_floor() else ACCEL_AIR
@@ -464,6 +473,13 @@ func _update_pose(delta: float) -> void:
 
 
 func _handle_round_gates() -> void:
+	if abilities != null:
+		# Held keys are fed every tick: the med beam is a channel, not a press.
+		var held: Array = intent.ability_held
+		var live := not Game.is_frozen()
+		abilities.set_held(0, live and held.size() > 0 and bool(held[0]))
+		abilities.set_held(1, live and held.size() > 1 and bool(held[1]))
+		abilities.set_held(2, live and held.size() > 2 and bool(held[2]))
 	if Game.is_frozen():
 		return
 	if intent.wish_ability >= 0:
@@ -564,6 +580,77 @@ func stance_active() -> bool:
 	return abilities != null and abilities.stance_active()
 
 
+## Whether the current ability state forbids reloading (the mobile shield).
+func reload_blocked() -> bool:
+	return abilities != null and abilities.reload_blocked()
+
+
+## Whether the current ability state forbids firing (precise deflection).
+func firing_blocked() -> bool:
+	return abilities != null and abilities.firing_blocked()
+
+
+## Whether the carried weapon should be out of sight right now.
+func gun_hidden() -> bool:
+	return abilities != null and abilities.gun_hidden()
+
+
+func add_speed_mod(id: String, mult: float, duration: float) -> void:
+	_speed_mods[id] = {"mult": mult, "until": _now() + maxf(0.0, duration)}
+
+
+func speed_multiplier() -> float:
+	return _mod_product(_speed_mods)
+
+
+func add_fire_rate_mod(id: String, mult: float, duration: float) -> void:
+	_fire_rate_mods[id] = {"mult": mult, "until": _now() + maxf(0.0, duration)}
+
+
+func fire_rate_multiplier() -> float:
+	return _mod_product(_fire_rate_mods)
+
+
+func add_damage_mod(id: String, mult: float, duration: float) -> void:
+	_damage_mods[id] = {"mult": mult, "until": _now() + maxf(0.0, duration)}
+
+
+func damage_multiplier() -> float:
+	return _mod_product(_damage_mods)
+
+
+func _mod_product(mods: Dictionary) -> float:
+	var product := 1.0
+	var now := _now()
+	var stale: Array = []
+	for id in mods.keys():
+		var entry: Dictionary = mods[id]
+		if float(entry["until"]) <= now:
+			stale.append(id)
+			continue
+		product *= float(entry["mult"])
+	for id in stale:
+		mods.erase(id)
+	return product
+
+
+func _now() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+
+## Keeps the carried weapon in step with the ability state on every peer: a deflecting
+## Sentinel has nothing in their hands, so the viewmodel and the third-person gun go away.
+func _sync_presentation() -> void:
+	var hidden := gun_hidden()
+	var first_person := camera != null and camera.current
+	for i in viewmodels.size():
+		var vm := viewmodels[i] as Node3D
+		if vm != null:
+			vm.visible = first_person and not hidden and i == active_weapon_index
+	if model != null:
+		model.set_gun_visible(not hidden)
+
+
 func get_eye_position() -> Vector3:
 	if head != null:
 		return head.global_position
@@ -623,6 +710,20 @@ func refill_ammo() -> void:
 	for w in weapons:
 		if w != null:
 			w.refill()
+
+
+## Trickles reserve rounds in, for the static field's passive resupply.
+func add_ammo(amount: int) -> void:
+	for w in weapons:
+		if w != null:
+			w.add_ammo(amount)
+
+
+## Stops an in-flight reload, for the abilities that take the reload hand away.
+func cancel_reload() -> void:
+	for w in weapons:
+		if w != null and w.reloading:
+			w.cancel_reload()
 
 
 ## Restores hit points and returns the amount actually healed.
@@ -690,6 +791,8 @@ func die(killer: Pawn, cause: String = "shot") -> void:
 		if w != null:
 			w.set_process(false)
 	if abilities != null:
+		# A dead player must not keep showing armed Blighted Rounds over the spectate view.
+		abilities.cancel_blight()
 		abilities.set_process(false)
 	if ultimate != null:
 		ultimate.set_process(false)

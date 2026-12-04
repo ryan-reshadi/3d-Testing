@@ -19,7 +19,10 @@ var wish_fire := false
 var wish_fire_pressed := false
 var wish_ads := false
 var wish_reload := false
-var wish_ability := -1                ## 0 or 1, -1 = none
+var wish_ability := -1                ## 0, 1 or 2 (the med kit), -1 = none
+## Whether each ability key is being held. Charge abilities (Med Beam) read this every
+## tick; a cooldown ability only ever looks at the press edge above.
+var ability_held: Array = [false, false, false]
 var wish_weapon := -1                 ## WEAPON_PRIMARY/SECONDARY/SWAP, -1 = none
 var wish_ultimate := false
 
@@ -45,6 +48,7 @@ func reset_edges() -> void:
 func clear() -> void:
 	move_dir = Vector2.ZERO
 	look_delta = Vector2.ZERO
+	ability_held = [false, false, false]
 	wish_jump = false
 	wish_sprint = false
 	wish_crouch = false

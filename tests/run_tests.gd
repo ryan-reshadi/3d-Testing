@@ -84,6 +84,7 @@ func _ready() -> void:
 	await _test_spawn_sightlines()
 	await _test_teammate_health()
 	await _test_support_healing()
+	await _test_class_abilities()
 	await _test_friendly_fire()
 	await _test_bot_aim()
 	_test_squad_roles()
@@ -127,13 +128,13 @@ func _test_content() -> void:
 	check(Db.weapons.size() == 11, "expected 11 weapons, got %d" % Db.weapons.size())
 	check(Db.classes.size() == 5, "expected 5 classes, got %d" % Db.classes.size())
 	check(Db.attachments.size() >= 15, "expected >=15 attachments, got %d" % Db.attachments.size())
-	check(Db.gadgets.size() >= 9, "expected >=9 gadgets, got %d" % Db.gadgets.size())
+	check(Db.gadgets.size() >= 14, "expected >=14 gadgets, got %d" % Db.gadgets.size())
 	check(Db.ultimates.size() >= 8, "expected >=8 ultimates, got %d" % Db.ultimates.size())
 	check(Db.mode_order.size() >= 1, "no game mode loaded")
 
 	for cid in Db.class_order:
 		var cls: ClassDef = Db.classes[cid]
-		check(cls.abilities.size() == 3, "class %s should offer 3 abilities" % cid)
+		check(cls.abilities.size() == 4, "class %s should offer 4 abilities" % cid)
 		check(cls.weapons.size() >= 3, "class %s should offer 3 weapons" % cid)
 		for wid in cls.weapons:
 			check(Db.weapons.has(wid), "class %s weapon %s missing" % [cid, wid])
@@ -154,6 +155,16 @@ func _test_content() -> void:
 		kinds.append((Db.ultimates[uid] as UltimateDef).kind)
 	for kind in ["bastion", "quake", "rush", "deadeye", "resupply", "swarm", "oracle", "rail"]:
 		check(kinds.has(kind), "ultimate kind %s has a definition" % kind)
+
+	# The five newer class abilities exist and carry the kind the runtime switches on.
+	for pair in [["mobile_shield", "shield"], ["deflect", "deflect"], ["blight", "blight"],
+			["medbeam", "medbeam"], ["blink", "blink"]]:
+		var g: GadgetDef = Db.gadget(str(pair[0]))
+		check(g != null and g.kind == str(pair[1]), "ability %s is registered as %s" % [pair[0], pair[1]])
+	check(Db.gadget("medbeam") != null and Db.gadget("medbeam").charge_time > 0.0,
+		"the med beam is driven by a charge bar, not a cooldown")
+	check(Db.gadget("blink") != null and Db.gadget("blink").secondary_cooldown > 0.0,
+		"static blink owns a second cooldown for its field")
 
 	for slot in Loadout.SLOTS:
 		var any := false
@@ -703,8 +714,8 @@ func _test_ability_pick() -> void:
 		var deploy: Button = panel.get("_deploy")
 		var hint: Label = panel.get("_ability_hint")
 		var cls: ClassDef = Db.classes[lo.class_id]
-		check(cls.abilities.size() == 3, "the class offers three abilities (got %d)" % cls.abilities.size())
-		check(boxes.size() == 3, "the panel shows three ability boxes")
+		check(cls.abilities.size() == 4, "the class offers four abilities (got %d)" % cls.abilities.size())
+		check(boxes.size() == cls.abilities.size(), "the panel shows one box per ability (got %d)" % boxes.size())
 		check(lo.ability_ids.size() == 2, "a loadout opens with two abilities")
 		check(deploy != null and not deploy.disabled, "deploy is available for a full kit")
 		check(hint != null and not hint.visible, "no hint while both slots are filled")
@@ -2157,6 +2168,292 @@ func _test_support_healing() -> void:
 	floor_node.queue_free()
 	host.queue_free()
 	await get_tree().process_frame
+
+
+# --- class abilities ---------------------------------------------------------
+
+## Every ability is exercised through the path a match uses: a cast goes through Game, the
+## shields and pools resolve where bullets actually land, and the timers and modifiers are
+## read off the runtime rather than sampled from a frame.
+func _test_class_abilities() -> void:
+	print("[class abilities]")
+	Net.start_offline()
+	var host := Node3D.new()
+	add_child(host)
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	var previous_world := Game.world
+	var previous_pawns_root := Game.pawns_root
+	var previous_effects := Game.effects_root
+	var previous_map := Game.map
+	var previous_phase := Game.phase
+	var previous_pawns := Game.pawns
+	Game.attach_world(host, pawns_root, fx, null)
+	Game.phase = Game.Phase.LIVE
+	var floor_node := _make_floor()
+	var made: Array = []
+
+	# --- Vanguard: Mobile Shield
+	var vanguard := _ability_pawn("vanguard", 901, 0, Vector3(0, 0.1, 0), 0.0)
+	var enemy := _ability_pawn("ranger", 902, 1, Vector3(0, 0.1, -7), 0.0)
+	var ally := _ability_pawn("warden", 903, 0, Vector3(6, 0.1, 0), 0.0)
+	made.append_array([vanguard, enemy, ally])
+	_equip_abilities(vanguard, ["mobile_shield", "barrier"])
+	Game.pawns = [vanguard, enemy, ally]
+	await _settle(4)
+	var shield_def: GadgetDef = Db.gadget("mobile_shield")
+	check(vanguard.abilities.use(0), "the vanguard can raise a mobile shield")
+	await _settle(4)
+	check(vanguard.abilities.shield_active(), "the mobile shield is up for its window")
+	approx(vanguard.speed_multiplier(), shield_def.power, 0.03, "the shield slows its carrier")
+	vanguard.weapons[0].ammo = 5
+	vanguard.weapons[0].start_reload()
+	check(not vanguard.weapons[0].reloading, "reloading is disabled behind the mobile shield")
+	var vanguard_hp := vanguard.health.hp
+	Game.request_shot(enemy, enemy.get_eye_position(), _aim_at(enemy, vanguard))
+	approx(vanguard.health.hp, vanguard_hp, 0.001, "an enemy round stops on the mobile shield")
+	var enemy_hp := enemy.health.hp
+	Game.request_shot(vanguard, vanguard.get_eye_position(), _aim_at(vanguard, enemy))
+	check(enemy.health.hp < enemy_hp, "the carrier shoots straight through their own shield")
+
+	# --- Sentinel: Precise Deflection
+	var sentinel := _ability_pawn("sentinel", 904, 0, Vector3(14, 0.1, 0), 0.0)
+	var shooter := _ability_pawn("ranger", 905, 1, Vector3(14, 0.1, -7), 0.0)
+	made.append_array([sentinel, shooter])
+	_equip_abilities(sentinel, ["deflect", "pulse"])
+	Game.pawns = [sentinel, shooter]
+	await _settle(4)
+	var deflect_def: GadgetDef = Db.gadget("deflect")
+	check(sentinel.abilities.use(0), "the sentinel can plant a deflection pane")
+	await _settle(4)
+	check(sentinel.abilities.deflect_active(), "the deflection is up for its window")
+	check(sentinel.firing_blocked(), "a deflecting sentinel cannot fire")
+	var model_gun: Node3D = sentinel.model.get("_gun")
+	check(model_gun != null and not model_gun.visible, "the sentinel's gun model is stowed while deflecting")
+	approx(sentinel.speed_multiplier(), deflect_def.power, 0.03, "deflection hurries the sentinel")
+	var sentinel_hp := sentinel.health.hp
+	var shooter_hp := shooter.health.hp
+	Game.request_shot(shooter, shooter.get_eye_position(), _aim_at(shooter, sentinel))
+	approx(sentinel.health.hp, sentinel_hp, 0.001, "the deflection pane stops the round")
+	check(shooter.health.hp < shooter_hp, "the deflection sends the round back at its shooter")
+
+	# --- Ranger: Blighted Rounds
+	var ranger := _ability_pawn("ranger", 906, 0, Vector3(-14, 0.1, 12), 0.0)
+	var target := _ability_pawn("vanguard", 907, 1, Vector3(-14, 0.1, 5), 0.0)
+	made.append_array([ranger, target])
+	# A practice wall, so every blighted round lands somewhere the test can point at.
+	var wall := StaticBody3D.new()
+	wall.collision_layer = Kit.WORLD_LAYER
+	wall.collision_mask = 0
+	wall.position = Vector3(-14, 2.0, 8.0)
+	var wall_shape := CollisionShape3D.new()
+	var wall_box := BoxShape3D.new()
+	wall_box.size = Vector3(8, 4, 0.4)
+	wall_shape.shape = wall_box
+	wall.add_child(wall_shape)
+	host.add_child(wall)
+	_equip_abilities(ranger, ["blight", "dash"])
+	Game.pawns = [ranger, target]
+	await _settle(4)
+	var blight_def: GadgetDef = Db.gadget("blight")
+	check(ranger.abilities.use(0), "the ranger can arm blighted rounds")
+	check(ranger.abilities.blight_shots_left == int(round(blight_def.power)),
+		"arming loads five blighted rounds (got %d)" % ranger.abilities.blight_shots_left)
+	check(not ranger.abilities.ready(0), "an armed slot cannot be cast again")
+	check(not ranger.abilities.gun_hidden(), "the ranger keeps their weapon")
+	for i in int(round(blight_def.power)):
+		ranger.weapons[0].cooldown = 0.0
+		ranger.swap_lock = 0.0
+		ranger.weapons[0].try_fire()
+	check(ranger.abilities.blight_shots_left == 0, "five shots spend the armed rounds")
+	check(ranger.abilities.cooldown_left(0) > 0.0, "the cooldown starts once the last round is spent")
+	var pools := _blight_pools(fx)
+	check(pools.size() == int(round(blight_def.power)), "every blighted round left a pool (%d)" % pools.size())
+	if not pools.is_empty():
+		var pool: Node3D = pools[0]
+		target.global_position = Vector3(pool.global_position.x, 0.1, pool.global_position.z)
+		var hp_before := target.health.hp
+		Game.request_zone_tick(ranger, pool.global_position, blight_def.radius, blight_def.amount)
+		approx(target.health.hp, hp_before - blight_def.amount, 0.01, "a blight pool ticks its damage")
+		var hp_after := target.health.hp
+		Game.request_zone_tick(ranger, pool.global_position, blight_def.radius, blight_def.amount)
+		approx(target.health.hp, hp_after, 0.01, "overlapping pools cannot tick one victim twice")
+		await _settle(3)
+		check(target.speed_multiplier() < 1.0, "the blight slows whoever stands in it")
+	# Blighted Rounds ride either weapon: a secondary shot spends an armed round and
+	# leaves its pool just like the primary does.
+	ranger.abilities.cooldowns[0] = 0.0
+	check(ranger.abilities.use(0), "the ranger can re-arm after the cooldown")
+	check(ranger.equip(1), "the ranger draws the secondary")
+	ranger.weapons[1].ammo = 20
+	ranger.weapons[1].reserve = 40
+	var pools_before := _blight_pools(fx).size()
+	ranger.swap_lock = 0.0
+	ranger.weapons[1].cooldown = 0.0
+	ranger.weapons[1].try_fire()
+	check(ranger.abilities.blight_shots_left == int(round(blight_def.power)) - 1,
+		"a secondary shot spends an armed round (got %d)" % ranger.abilities.blight_shots_left)
+	check(_blight_pools(fx).size() > pools_before, "a secondary round leaves its pool")
+	for i in int(round(blight_def.power)) - 1:
+		ranger.swap_lock = 0.0
+		ranger.weapons[1].cooldown = 0.0
+		ranger.weapons[1].try_fire()
+	check(ranger.abilities.blight_shots_left == 0, "a secondary empties the armed rounds")
+	check(ranger.abilities.cooldown_left(0) > 0.0,
+		"the cooldown follows the secondary's last round")
+
+	# A death drops the armed rounds, so no ammunition tracker outlives the player.
+	ranger.abilities.cooldowns[0] = 0.0
+	check(ranger.abilities.use(0), "the ranger can arm a second time")
+	# `previous_phase` already holds the pre-test phase in this function's scope.
+	var death_phase := Game.phase
+	Game.phase = Game.Phase.LOADOUT
+	ranger.health.kill(target)
+	Game.phase = death_phase
+	check(not ranger.is_alive, "the ranger's death lands")
+	check(not ranger.abilities.blight_armed(), "dying clears the armed blighted rounds")
+	check(ranger.abilities.readout(0).get("mode", "") != "armed",
+		"a dead ranger's pill no longer counts blighted shots")
+
+	# --- Support: Med Beam
+	var support := _ability_pawn("support", 908, 0, Vector3(20, 0.1, 20), 0.0)
+	var patient := _ability_pawn("ranger", 909, 0, Vector3(20, 0.1, 15), 0.0)
+	var near := _ability_pawn("warden", 910, 0, Vector3(22, 0.1, 15), 0.0)
+	made.append_array([support, patient, near])
+	_equip_abilities(support, ["medbeam", "pod"])
+	Game.pawns = [support, patient, near]
+	await _settle(4)
+	var med_def: GadgetDef = Db.gadget("medbeam")
+	patient.health.hp = 40.0
+	near.health.hp = 60.0
+	support.health.hp = 80.0
+	var charge_before := support.abilities.charge_ratio(0)
+	support.abilities.set_held(0, true)
+	check(support.abilities.is_channeling(0), "holding the key starts the med beam")
+	support.abilities.tick(0.6)
+	check(patient.health.hp > 40.0, "the beam mends the teammate under it")
+	check(near.health.hp > 60.0, "the beam chains to an ally beside the patient")
+	check(support.health.hp > 80.0, "the beam mends the support too")
+	check(support.abilities.charge_ratio(0) < charge_before, "channelling drains the bar")
+	support.abilities.set_held(0, false)
+	check(not support.abilities.is_channeling(0), "releasing the key stops the beam")
+	var drained := support.abilities.charge_ratio(0)
+	support.abilities.tick(1.0)
+	check(support.abilities.charge_ratio(0) > drained, "the bar refills while the beam is idle")
+	check(med_def.charge_time > 0.0 and med_def.cooldown <= 0.0, "the med beam runs on charge alone")
+
+	# --- Quick Med: the third slot every loadout carries
+	support.health.hp = 40.0
+	check(support.abilities.slot(2) != null and support.abilities.slot(2).id == "quick_med",
+		"every player carries a quick med in the third slot")
+	check(vanguard.abilities.slot(2) != null and vanguard.abilities.slot(2).id == "quick_med",
+		"the med kit comes with every class, not from a pool")
+	check(support.abilities.use(2), "the quick med can be started below full health")
+	approx(support.health.hp, 40.0, 0.001, "the heal waits for its windup")
+	support.abilities.tick(1.0)
+	approx(support.health.hp, 40.0, 0.001, "one second of windup heals nothing yet")
+	support.abilities.tick(1.2)
+	approx(support.health.hp, 90.0, 0.01, "two seconds later the med restores 50 health")
+	check(not support.abilities.use(2), "the quick med goes on cooldown once used")
+	support.abilities.tick(30.0)
+	support.health.hp = support.health.max_hp
+	check(not support.abilities.use(2), "a full-health player cannot waste the med")
+	# The same slot reached the way a player does it: a wish on the intent, consumed by
+	# the pawn's round gate, and reported to the HUD through the readout.
+	support.health.hp = 30.0
+	support.intent.wish_ability = 2
+	await _settle(2)
+	check(str(support.abilities.readout(2).get("mode")) == "active",
+		"the med key starts its windup through the pawn")
+	support.abilities.tick(2.5)
+	approx(support.health.hp, 80.0, 0.01, "the med lands when the key press is used")
+
+	# --- Warden: Static Blink
+	var warden := _ability_pawn("warden", 911, 0, Vector3(-20, 0.1, -20), 0.0)
+	var zapped := _ability_pawn("ranger", 912, 1, Vector3(-20, 0.1, -23), 0.0)
+	var zone_ally := _ability_pawn("vanguard", 913, 0, Vector3(-16, 0.1, -18), 0.0)
+	made.append_array([warden, zapped, zone_ally])
+	_equip_abilities(warden, ["blink", "pod"])
+	Game.pawns = [warden, zapped]
+	await _settle(4)
+	var blink_def: GadgetDef = Db.gadget("blink")
+	var start := warden.global_position
+	var zapped_hp := zapped.health.hp
+	check(warden.abilities.use(0), "the warden can blink")
+	await _settle(3)
+	var moved := start.distance_to(warden.global_position)
+	check(moved > 2.0, "the blink moves the body (%.1f m)" % moved)
+	check(zapped.health.hp < zapped_hp, "the blink shocks an enemy in its path")
+	check(warden.abilities.cooldown_left(0) > 0.0, "the blink starts its own short cooldown")
+	approx(warden.abilities.zone_cooldown_left(0), blink_def.secondary_cooldown, 0.25,
+		"the landing spends the field's long cooldown")
+	check(not warden.abilities.use(0), "a second blink waits for its cooldown")
+	var fields := _static_fields(fx)
+	check(fields.size() == 1, "the blink seeds one lightning field (%d)" % fields.size())
+	if not fields.is_empty():
+		var field: Node3D = fields[0]
+		zone_ally.global_position = Vector3(field.global_position.x + 1.0, 0.1, field.global_position.z + 1.0)
+		zone_ally.weapons[0].reserve = 10
+		Game.pawns = [warden, zapped, zone_ally]
+		await _settle(4)
+		check(zone_ally.fire_rate_multiplier() > 1.0, "the static field quickens allied fire")
+		check(zone_ally.damage_multiplier() > 1.0, "the static field sharpens allied damage")
+		check(zone_ally.speed_multiplier() < 1.0, "the static field slows allies a little")
+		var reserve_before: int = zone_ally.weapons[0].reserve
+		field.call("_process", 0.6)
+		check(zone_ally.weapons[0].reserve > reserve_before, "the field trickles reserve ammo to allies")
+
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
+	for p in made:
+		if is_instance_valid(p):
+			(p as Node).queue_free()
+	wall.queue_free()
+	floor_node.queue_free()
+	host.queue_free()
+	await get_tree().process_frame
+
+
+## Lets both the idle and the physics step run, so a spawned node's own _process and any
+## physics query agree before the next assertion.
+func _settle(frames: int = 3) -> void:
+	for i in frames:
+		await get_tree().process_frame
+		await get_tree().physics_frame
+
+
+func _ability_pawn(class_id: String, slot: int, team: int, pos: Vector3, yaw_rad: float) -> Pawn:
+	var p := _make_pawn(class_id)
+	p.slot = slot
+	p.team = team
+	p.global_position = pos
+	p.yaw = yaw_rad
+	p.rotation.y = yaw_rad
+	return p
+
+
+func _equip_abilities(p: Pawn, ids: Array) -> void:
+	p.loadout.ability_ids = ids.duplicate()
+	p.abilities.setup(p)
+
+
+func _blight_pools(root: Node) -> Array:
+	var out: Array = []
+	for child in root.get_children():
+		if child is AbilityFx.BlightNode:
+			out.append(child)
+	return out
+
+
+func _static_fields(root: Node) -> Array:
+	var out: Array = []
+	for child in root.get_children():
+		if child is AbilityFx.StaticZoneNode:
+			out.append(child)
+	return out
 
 
 ## A bullet does not stop at its own team: a teammate standing square in the line of fire

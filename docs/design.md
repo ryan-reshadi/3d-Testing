@@ -67,13 +67,30 @@ Health is **double** the armour figure: a player spawns with `armour × 2` hit p
 (`Pawn.HEALTH_SCALE`), so a Vanguard starts on 280 and a Sentinel on 180. The armour column
 stays the class stat the catalogue and the body proportions read.
 
-Each class picks **2 of its 3 abilities** (one is the shared `Adrenaline`), and **1 of 3
-passives**: Reloader (−15% reload), Quickdraw (−20% ADS time), Ghost (−35% footstep noise).
+Each class offers **four abilities and equips two** (one of the four is the shared
+`Adrenaline`), and **1 of 3 passives**: Reloader (−15% reload), Quickdraw (−20% ADS time),
+Ghost (−35% footstep noise).
 
-Abilities run on a **cooldown per slot**, all of them around twenty seconds: dash 16 s,
+Abilities run on a **cooldown per slot**, most of them around twenty seconds: dash 16 s,
 slam 18 s, stance 18 s, knife 20 s, pulse 20 s, barrier 22 s, drone 22 s, adrenaline 24 s,
 pod 25 s. A cast starts that slot's own timer and only time clears it, so a two-and-a-half
 minute round gets several uses out of an ability while a quick one gets a couple.
+
+Every loadout also carries a **Quick Med** in a third slot (V), outside the class pool and
+impossible to swap out: a two-second windup that restores 50 health on landing, then a 20 s
+cooldown. It is the only self-heal every class has, it cannot be wasted at full health, and
+it dies with the carrier if they are killed mid-windup.
+
+Each class also carries one **signature ability**, built as a tool rather than a damage
+button:
+
+| Class | Ability | Shape |
+|---|---|---|
+| Vanguard | Mobile Shield | 7 s carried disc on a 12 s cooldown. Stops enemy fire from the side it faces, spans head and torso (legs stay exposed), and the carrier sees and shoots straight through it — at 35% slower movement and with no reloads. |
+| Sentinel | Precise Deflection | 3 s mirror pane on an 8 s cooldown. Every round that lands on it is thrown back at whoever fired it; nothing passes, so the gun is stowed and the Sentinel moves 15% faster. |
+| Ranger | Blighted Rounds | Arms the next five rounds, primary or secondary alike. Each leaves a 2.5 m pool for 10 s that ticks 3 damage every half second and slows by 15%; overlapping pools still tick a body once. The 20 s cooldown starts when the fifth round is spent. Dying drops whatever rounds were still armed, so the tracker never outlives the Ranger. |
+| Support | Med Beam | Runs on a charge bar instead of a cooldown: 8 s to refill, about 3 s of continuous beam. Holds 22 hp/s on the teammate under the reticle, chains 10 hp/s to two allies around them, and mends the Support for 8 hp/s while channelling. |
+| Warden | Static Blink | Blinks 7 m along the aim on a 5 s cooldown, shocking every enemy in the corridor for 30. If the field is off its own 15 s cooldown, the landing seeds a 3.5 m static field for 8 s: allies inside regain reserve ammo, gain 15% damage and 20% fire rate, and give up 10% movement speed. |
 
 Each class also picks **one of two ultimates**. The meter is per round and fills from the
 round clock (`charge_time` seconds alone) plus a bonus from damage actually applied

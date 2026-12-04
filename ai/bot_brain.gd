@@ -965,7 +965,16 @@ func _maybe_use_ultimate(out: IntentSource) -> void:
 
 
 func _maybe_use_ability(out: IntentSource) -> void:
-	if _ability_cd > 0.0 or pawn.abilities == null or Game.is_frozen():
+	if pawn.abilities == null or Game.is_frozen():
+		return
+	# Charge abilities are held, not pressed: a Support keeps the beam on a patient while
+	# the bar lasts, which starts and stops on the same key a cooldown ability uses.
+	for i in pawn.abilities.slots.size():
+		var charge_def: GadgetDef = pawn.abilities.slot(i)
+		if charge_def != null and charge_def.kind == "medbeam":
+			out.ability_held[i] = pawn.abilities.ready(i) and patient != null \
+				and pawn.global_position.distance_to(patient.global_position) < 20.0
+	if _ability_cd > 0.0:
 		return
 	_ability_cd = randf_range(2.5, 5.0)
 
@@ -973,7 +982,7 @@ func _maybe_use_ability(out: IntentSource) -> void:
 	var role := director.role_for(pawn.slot)
 	var holding := state == State.HOLD or state == State.COVER or state == State.SUPPRESS
 
-	for i in 2:
+	for i in pawn.abilities.slots.size():
 		var g: GadgetDef = pawn.abilities.slot(i)
 		if g == null or not pawn.abilities.ready(i):
 			continue
@@ -1017,5 +1026,30 @@ func _maybe_use_ability(out: IntentSource) -> void:
 					return
 			"stance":
 				if target != null and pawn.global_position.distance_to(target.global_position) > 20.0:
+					out.wish_ability = i
+					return
+			"shield":
+				# The shield is the entry's moving cover: up when the squad is trading.
+				if holding and director.has_recent_contact(4.0):
+					out.wish_ability = i
+					return
+			"deflect":
+				if _under_fire():
+					out.wish_ability = i
+					return
+			"blight":
+				if target != null and pawn.global_position.distance_to(target.global_position) < 30.0:
+					out.wish_ability = i
+					return
+			"blink":
+				if state == State.PUSH or state == State.RETREAT:
+					out.wish_ability = i
+					return
+				if target != null and pawn.global_position.distance_to(target.global_position) < 8.0:
+					out.wish_ability = i
+					return
+			"quickmed":
+				# Everyone carries one; a bot patches up once it has stepped out of the fire.
+				if hp < 0.5 and not _under_fire():
 					out.wish_ability = i
 					return

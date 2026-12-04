@@ -47,7 +47,8 @@ func is_reloading() -> bool:
 
 
 func can_aim() -> bool:
-	return pawn != null and pawn.is_alive and not pawn.is_sliding() and pawn.swap_lock <= 0.0
+	return pawn != null and pawn.is_alive and not pawn.is_sliding() and pawn.swap_lock <= 0.0 \
+		and not pawn.firing_blocked()
 
 
 func _process(delta: float) -> void:
@@ -105,6 +106,8 @@ func try_fire() -> void:
 		return
 	if Game.is_frozen() or reloading or cooldown > 0.0 or pawn.swap_lock > 0.0:
 		return
+	if pawn.firing_blocked():
+		return
 	if pawn.is_sliding() or pawn.is_sprinting():
 		return
 	if ammo <= 0:
@@ -114,7 +117,11 @@ func try_fire() -> void:
 
 	ammo -= 1
 	shots_fired += 1
-	cooldown = stats.fps_cooldown()
+	# Armed Blighted Rounds ride whichever weapon fires: one armed round per shot.
+	var blighted := false
+	if pawn.abilities != null:
+		blighted = pawn.abilities.consume_blight_shot()
+	cooldown = stats.fps_cooldown() / maxf(0.1, pawn.fire_rate_multiplier())
 	if pawn.ultimate == null or not pawn.ultimate.deadeye_active():
 		bloom = minf(stats.bloom_max, bloom + stats.bloom_per_shot)
 
@@ -139,7 +146,7 @@ func try_fire() -> void:
 			if stats.is_healing():
 				trace = Color(0.35, 1.0, 0.7)
 			Events.shot_traced.emit(origin, end, trace)
-		Game.request_shot(pawn, origin, dir)
+		Game.request_shot(pawn, origin, dir, blighted)
 
 	pawn.apply_recoil(
 		stats.recoil_vertical * (1.0 - ads_frac * 0.3),
@@ -151,6 +158,8 @@ func try_fire() -> void:
 
 func start_reload() -> void:
 	if reloading or stats == null:
+		return
+	if pawn != null and pawn.reload_blocked():
 		return
 	if ammo >= stats.mag_size or reserve <= 0:
 		return
@@ -176,6 +185,22 @@ func _finish_reload() -> void:
 func refill() -> void:
 	reserve = stats.reserve_ammo
 	ammo_changed.emit(ammo, reserve)
+
+
+## Adds rounds to the reserve, never past the weapon's own ceiling.
+func add_ammo(amount: int) -> void:
+	if stats == null or amount <= 0:
+		return
+	var before := reserve
+	reserve = mini(stats.reserve_ammo, reserve + amount)
+	if reserve != before:
+		ammo_changed.emit(ammo, reserve)
+
+
+## Drops a reload without finishing it: the ability that took the hand away owns it now.
+func cancel_reload() -> void:
+	reloading = false
+	reload_left = 0.0
 
 
 func current_spread_deg() -> float:
