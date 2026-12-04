@@ -210,9 +210,56 @@ func _build_roster() -> void:
 	Events.roster_changed.emit()
 
 
+## The class a bot starts the roster with. The real choice happens at deploy time in
+## `_assign_bot_roles`, which needs the class the humans actually picked; this is only the
+## placeholder the loadout screen shows before anyone has deployed.
 func _bot_class(i: int) -> String:
-	var order := ["vanguard", "ranger", "warden", "sentinel"]
-	return order[i % order.size()]
+	var role: String = SquadDirector.ROLE_ORDER[i % SquadDirector.ROLE_ORDER.size()]
+	return SquadDirector.class_for_role(role)
+
+
+## Bots pick their operator at deploy time, from the roles the humans did not take. EMBER
+## fields one of each, and AZURE fills in around whatever the player chose, so a squad
+## always has an entry, a cover, a flank and a support rather than four copies of whichever
+## class the slot index happened to land on. Runs each round, so changing class between
+## rounds re-fills the squad around the new pick.
+func _assign_bot_roles() -> void:
+	if Net.online and not multiplayer.is_server():
+		return
+	for team in 2:
+		var used_roles: Array = []
+		var used_classes: Array = []
+		for entry in roster:
+			if int(entry["team"]) != team or bool(entry["is_bot"]):
+				continue
+			var human_class := str(entry.get("class_id", "ranger"))
+			used_roles.append(SquadDirector.role_for_class(human_class))
+			used_classes.append(human_class)
+		for entry in roster:
+			if int(entry["team"]) != team or not bool(entry["is_bot"]):
+				continue
+			var role: String = _open_role(used_roles)
+			used_roles.append(role)
+			var class_id := SquadDirector.class_for_role(role, used_classes)
+			used_classes.append(class_id)
+			entry["class_id"] = class_id
+			entry["loadout"] = Db.default_loadout(class_id)
+
+
+## The first role in ROLE_ORDER nobody on the team holds, or the thinnest one when every
+## role is already covered (more bots than roles, which only happens with duplicate humans).
+func _open_role(used_roles: Array) -> String:
+	for candidate in SquadDirector.ROLE_ORDER:
+		if not used_roles.has(str(candidate)):
+			return str(candidate)
+	var best := str(SquadDirector.ROLE_ORDER[0])
+	var best_count := 99
+	for candidate in SquadDirector.ROLE_ORDER:
+		var count := used_roles.count(str(candidate))
+		if count < best_count:
+			best_count = count
+			best = str(candidate)
+	return best
 
 
 func _bot_name(team: int, i: int) -> String:
@@ -332,6 +379,7 @@ func request_deploy(loadout: Loadout) -> void:
 
 func _start_round() -> void:
 	_commit_pending()
+	_assign_bot_roles()
 	round_index += 1
 	reset_health_pickups()
 	# `_spawn_round` is the single spawn path: it despawns, builds one payload, applies it to

@@ -28,6 +28,7 @@ var geo_root: Node3D
 var spawns: Dictionary = { 0: [], 1: [] }
 var lanes: Array = []
 var pickups: Array = []
+var _cover_spots: Array = []
 
 
 func build() -> void:
@@ -136,21 +137,9 @@ func _brushes() -> Array:
 	b.append({"pos": Vector3(28, 1.2, 13), "size": Vector3(5, 2.4, 4), "mat": "panel"})
 
 	# --- cover around the centre and along the lanes ------------------------
-	var cover := [
-		Vector3(-9, 0.6, 6), Vector3(9, 0.6, 6),
-		Vector3(-9, 0.6, -6), Vector3(9, 0.6, -6),
-		Vector3(-6, 0.6, 14), Vector3(6, 0.6, 14),
-		Vector3(-6, 0.6, -14), Vector3(6, 0.6, -14),
-		Vector3(-24, 0.6, 12), Vector3(24, 0.6, -12),
-		Vector3(-24, 0.6, -12), Vector3(24, 0.6, 12),
-	]
-	for c in cover:
-		b.append({"pos": c, "size": Vector3(4, 1.2, 1.0), "mat": "panel"})
-	# Crate clusters on the flank connectors.
-	b.append({"pos": Vector3(-10, 1.0, 18), "size": Vector3(2, 2, 2), "mat": "crate"})
-	b.append({"pos": Vector3(10, 1.0, 18), "size": Vector3(2, 2, 2), "mat": "crate"})
-	b.append({"pos": Vector3(-10, 1.0, -18), "size": Vector3(2, 2, 2), "mat": "crate"})
-	b.append({"pos": Vector3(10, 1.0, -18), "size": Vector3(2, 2, 2), "mat": "crate"})
+	for piece in cover_boxes():
+		var piece_dict: Dictionary = piece
+		b.append(piece_dict.duplicate())
 
 	# --- spawn bays ---------------------------------------------------------
 	# Each bay is closed toward the centre by a blast wall across its mouth, with the two
@@ -166,6 +155,76 @@ func _brushes() -> Array:
 		for x in [-9.0, 9.0]:
 			b.append({"pos": Vector3(x, 2, SPAWN_PILLAR_Z * s), "size": Vector3(1, 4, 8), "mat": "wall"})
 	return b
+
+
+## The authored cover, once. Bots station on the faces of these pieces, so the list is the
+## single source of truth for both the geometry and `cover_spots()`.
+## Panels are 1.2 m tall — level with a crouched chest, so a body behind one is safe while
+## it crouches and exposed standing — and the flank clusters are full-height crates.
+static func cover_boxes() -> Array:
+	return [
+		{"pos": Vector3(-9, 0.6, 6), "size": Vector3(4, 1.2, 1.0), "mat": "panel"},
+		{"pos": Vector3(9, 0.6, 6), "size": Vector3(4, 1.2, 1.0), "mat": "panel"},
+		{"pos": Vector3(-9, 0.6, -6), "size": Vector3(4, 1.2, 1.0), "mat": "panel"},
+		{"pos": Vector3(9, 0.6, -6), "size": Vector3(4, 1.2, 1.0), "mat": "panel"},
+		{"pos": Vector3(-6, 0.6, 14), "size": Vector3(4, 1.2, 1.0), "mat": "panel"},
+		{"pos": Vector3(6, 0.6, 14), "size": Vector3(4, 1.2, 1.0), "mat": "panel"},
+		{"pos": Vector3(-6, 0.6, -14), "size": Vector3(4, 1.2, 1.0), "mat": "panel"},
+		{"pos": Vector3(6, 0.6, -14), "size": Vector3(4, 1.2, 1.0), "mat": "panel"},
+		{"pos": Vector3(-24, 0.6, 12), "size": Vector3(4, 1.2, 1.0), "mat": "panel"},
+		{"pos": Vector3(24, 0.6, -12), "size": Vector3(4, 1.2, 1.0), "mat": "panel"},
+		{"pos": Vector3(-24, 0.6, -12), "size": Vector3(4, 1.2, 1.0), "mat": "panel"},
+		{"pos": Vector3(24, 0.6, 12), "size": Vector3(4, 1.2, 1.0), "mat": "panel"},
+		{"pos": Vector3(-10, 1.0, 18), "size": Vector3(2, 2, 2), "mat": "crate"},
+		{"pos": Vector3(10, 1.0, 18), "size": Vector3(2, 2, 2), "mat": "crate"},
+		{"pos": Vector3(-10, 1.0, -18), "size": Vector3(2, 2, 2), "mat": "crate"},
+		{"pos": Vector3(10, 1.0, -18), "size": Vector3(2, 2, 2), "mat": "crate"},
+	]
+
+
+## Where a body can stand to use the authored cover: one point per face, offset far enough
+## that a 0.4 m capsule does not clip the piece. Built on first use rather than at bake
+## time, because the colliders have to be in the physics space before a shape query can
+## tell whether the point is actually free.
+func cover_spots() -> Array:
+	if not _cover_spots.is_empty():
+		return _cover_spots
+	var raw: Array = []
+	for piece in cover_boxes():
+		var pos: Vector3 = piece["pos"]
+		var size: Vector3 = piece["size"]
+		var floor_y: float = pos.y - size.y * 0.5
+		for side in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+			var stand := Vector3(
+				pos.x + side.x * (size.x * 0.5 + 0.8),
+				floor_y,
+				pos.z + side.z * (size.z * 0.5 + 0.8)
+			)
+			raw.append({ "pos": stand, "facing": -side, "height": size.y })
+	var space: PhysicsDirectSpaceState3D = null
+	if is_inside_tree():
+		space = get_world_3d().direct_space_state
+	var kept: Array = []
+	if space != null:
+		for spot in raw:
+			if _stand_fits(space, spot["pos"]):
+				kept.append(spot)
+	# Fall back to the geometric points when nothing passed the probe: a headless bake can
+	# query a space that has not registered this frame's colliders yet.
+	_cover_spots = kept if not kept.is_empty() else raw
+	return _cover_spots
+
+
+func _stand_fits(space: PhysicsDirectSpaceState3D, pos: Vector3) -> bool:
+	var probe := CapsuleShape3D.new()
+	probe.radius = 0.36
+	probe.height = 1.7
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = probe
+	query.transform = Transform3D(Basis.IDENTITY, pos + Vector3.UP * 0.9)
+	query.collision_mask = Kit.MOVE_MASK
+	query.margin = 0.01
+	return space.intersect_shape(query, 1).is_empty()
 
 
 func _build_arena() -> void:

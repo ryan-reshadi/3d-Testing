@@ -3,8 +3,13 @@ extends RefCounted
 ## One bot's mind: sense -> decide -> steer -> shoot.
 ## Deliberately a small state machine plus utility scores, not a behaviour tree,
 ## so the debug overlay can explain every decision in one line.
+##
+## Every decision reads the squad's plan (SquadDirector.plan) rather than inventing its
+## own: an entry only steps into an angle when the flank is in place and the cover bot is
+## suppressing it, and a bot that is being shot at from two sides looks for a wall
+## before it looks for another target.
 
-enum State { ADVANCE, ENGAGE, PUSH, HOLD, RETREAT, REGROUP }
+enum State { ADVANCE, ENGAGE, PUSH, HOLD, RETREAT, REGROUP, COVER, SUPPRESS, DISENGAGE }
 
 ## Aim jitter: the aim wanders inside this band, in radians of angle at the target, at
 ## skill 0 and skill 1. It used to be 0.050/0.012 behind a 3/s wander rate, and the
@@ -24,6 +29,19 @@ const REACTION_HIGH := 0.24
 const SLEW_LOW := 4.5
 const SLEW_HIGH := 10.5
 
+## Teammates inside this radius push a bot apart, which is what keeps a pair from wedging
+## itself in a doorway. Navigation avoidance cannot do it: the agent's avoidance needs a
+## velocity callback this pawn owns, so the flag alone did nothing.
+const SEPARATION_RADIUS := 1.6
+const SEPARATION_WEIGHT := 0.9
+## How far down the navigation path the bot steers: at the next corner it cuts the wall
+## between them, at the far goal it clips the doorway on the way.
+const LOOKAHEAD := 1.2
+## How long a cover spot is trusted before it is looked up again.
+const COVER_MEMORY := 2.0
+const PEEK_HOLD := 0.8
+const PEEK_TIME := 1.2
+
 var pawn: Pawn
 var director: SquadDirector
 
@@ -38,10 +56,13 @@ var waypoint := Vector3.ZERO
 var has_waypoint: bool = false
 var aim_error := Vector2.ZERO
 var skill: float = 0.55
+## The cover station this bot is working from, for the overlay and for its own steering.
+var cover_goal := Vector3.ZERO
+## True on the tick this bot is laying down cover fire.
+var suppressing: bool = false
 
 var agent: NavigationAgent3D
 var _agent_ready: bool = false
-var _fire_cd: float = 0.0
 var _burst_left: float = 0.0
 var _burst_pause: float = 0.0
 var _pause_left: float = 0.0
@@ -52,8 +73,11 @@ var _stuck_timer: float = 0.0
 var _last_pos := Vector3.ZERO
 var _crouch_hold: bool = false
 var _tick: float = 0.0
-var _reported := {}
-var _suppress_report: float = 0.0
+var _repathed: bool = false
+var _cover_point := Vector3.ZERO
+var _cover_valid_until := -1.0
+var _peek_timer: float = 0.0
+var _peeking: bool = false
 
 
 func _init(p_pawn: Pawn, p_director: SquadDirector) -> void:
@@ -66,7 +90,7 @@ func _init(p_pawn: Pawn, p_director: SquadDirector) -> void:
 
 
 func state_name() -> String:
-	return ["ADVANCE", "ENGAGE", "PUSH", "HOLD", "RETREAT", "REGROUP"][state]
+	return ["ADVANCE", "ENGAGE", "PUSH", "HOLD", "RETREAT", "REGROUP", "COVER", "SUPPRESS", "DISENGAGE"][state]
 
 
 func think(delta: float, out: IntentSource) -> void:
@@ -75,7 +99,6 @@ func think(delta: float, out: IntentSource) -> void:
 	if pawn.weapon == null:
 		return
 	_tick += delta
-	_fire_cd = maxf(0.0, _fire_cd - delta)
 	_burst_pause = maxf(0.0, _burst_pause - delta)
 	_pause_left = maxf(0.0, _pause_left - delta)
 	_ability_cd = maxf(0.0, _ability_cd - delta)
@@ -100,7 +123,9 @@ func _ensure_agent() -> void:
 	agent.target_desired_distance = 0.9
 	agent.radius = 0.45
 	agent.height = 1.7
-	agent.avoidance_enabled = true
+	# Avoidance is off on purpose: it needs a velocity callback the pawn does not feed, so
+	# the flag only promised separation that never happened. `_separation` does the work.
+	agent.avoidance_enabled = false
 	agent.max_speed = 7.0
 	pawn.add_child(agent)
 	agent.target_position = pawn.global_position
@@ -108,12 +133,14 @@ func _ensure_agent() -> void:
 	_last_pos = pawn.global_position
 
 
-func _sense(delta: float) -> void:
+func _sense(_delta: float) -> void:
 	if target != null and (not is_instance_valid(target) or not target.is_alive):
 		target = null
 
 	var best: Pawn = null
 	var best_dist := 1e9
+	var close: Pawn = null
+	var close_dist := 10.0
 	for raw_enemy in Game.enemies_of(pawn.team):
 		var enemy := raw_enemy as Pawn
 		if enemy == null or not enemy.is_alive:
@@ -121,9 +148,23 @@ func _sense(delta: float) -> void:
 		var dist: float = pawn.global_position.distance_to(enemy.global_position)
 		if dist > 70.0:
 			continue
-		if dist < best_dist and _can_see(enemy):
+		if not _can_see(enemy):
+			continue
+		if dist < best_dist:
 			best = enemy
 			best_dist = dist
+		if dist < close_dist:
+			close = enemy
+			close_dist = dist
+
+	# Focus fire: same target as the rest of the squad unless something is close enough to
+	# be a threat on its own.
+	if close != null:
+		best = close
+	else:
+		var focus := director.focus_target()
+		if focus != null and focus != best and focus.is_alive and _can_see(focus):
+			best = focus
 
 	if best != null:
 		if best != target:
@@ -132,8 +173,8 @@ func _sense(delta: float) -> void:
 		last_seen = best.global_position
 		last_seen_time = _tick
 		director.report_contact(best, best.global_position)
-		_reported[best.slot] = _tick
-		# A bot that sees an enemy while holding is doing its job: call suppression.
+		# A cover bot that can see an enemy is doing its job: call the suppression window
+		# the rest of the squad reads before it steps out.
 		if director.role_for(pawn.slot) == SquadDirector.ROLE_COVER:
 			director.begin_suppression(best.global_position, 2.5)
 	else:
@@ -185,44 +226,60 @@ func _can_see(enemy: Pawn) -> bool:
 	return space.intersect_ray(q).is_empty()
 
 
-func _decide(delta: float) -> void:
+func _decide(_delta: float) -> void:
 	var hp := pawn.health.ratio()
 	var role := director.role_for(pawn.slot)
-	var last_alive := director.last_alive()
 	var visible := target != null and _tick - last_seen_time < 0.4
+	var contact := director.has_recent_contact(4.0)
 
 	_crouch_hold = false
+	suppressing = false
 
-	if hp < 0.32 and visible and not last_alive:
-		_set_state(State.RETREAT)
+	# 1. Being beaten: break the fight and put a wall between the shooter and the chest.
+	if _should_disengage():
+		_commit_state(State.DISENGAGE)
 		return
-	if visible:
-		var preferred := _preferred_range()
-		var dist := pawn.global_position.distance_to(target.global_position)
-		if director.should_push(pawn.slot) and dist > preferred * 0.6 and hp > 0.45:
-			_set_state(State.PUSH)
-		else:
-			_set_state(State.ENGAGE)
+	# 2. Wounded with no push to support: take the angle from cover, not from the open.
+	if hp < 0.45 and _under_fire() and not director.is_executing():
+		_commit_state(State.COVER)
 		return
-	if director.has_recent_contact(4.0):
-		if director.should_push(pawn.slot) or role == SquadDirector.ROLE_ENTRY:
-			_set_state(State.PUSH)
-		elif director.should_suppress(pawn.slot):
-			_set_state(State.ENGAGE)
+	if visible and hp > 0.3:
+		if director.is_executing() and (role == SquadDirector.ROLE_ENTRY or role == SquadDirector.ROLE_FLANK):
+			_commit_state(State.PUSH)
 		else:
-			_set_state(State.HOLD)
+			_commit_state(State.ENGAGE)
+		# A badly hurt operator fights from behind something, but only once it is actually
+		# taking fire: dropping into cover at 55% made three of four bots stop contesting
+		# the angle, and with no health regeneration a round could stall at 50% each side.
+		if hp < 0.4 and _under_fire() and not director.is_executing() and _cover_in_reach():
+			_commit_state(State.COVER)
+		return
+	if contact:
+		if role == SquadDirector.ROLE_COVER and director.should_suppress(pawn.slot):
+			_commit_state(State.SUPPRESS)
+		elif role == SquadDirector.ROLE_SUPPORT and hp < 0.6 and _cover_in_reach():
+			_commit_state(State.COVER)
+		elif director.is_executing() and (role == SquadDirector.ROLE_ENTRY or role == SquadDirector.ROLE_FLANK):
+			_commit_state(State.PUSH)
+		else:
+			_commit_state(State.HOLD)
 			_crouch_hold = true
 		return
-	# No contact: work the assigned lane, but as a squad.
-	if last_alive:
-		_set_state(State.HOLD)
+	# No contact: a lone survivor holds an angle instead of hunting the last enemy.
+	if director.last_alive():
+		_commit_state(State.HOLD)
 		_crouch_hold = true
 		return
-	if director.should_hold(pawn.slot) and _tick > 6.0:
-		_set_state(State.HOLD)
+	_commit_state(State.ADVANCE)
+
+
+## State changes that also refresh what the state needs: a cover station, or none.
+func _commit_state(next_state: int) -> void:
+	_set_state(next_state)
+	if next_state == State.COVER or next_state == State.DISENGAGE:
+		cover_goal = _ensure_cover()
 	else:
-		_set_state(State.ADVANCE)
-	delta = delta # keep signature honest for future per-state timers
+		cover_goal = Vector3.ZERO
 
 
 func _set_state(next_state: int) -> void:
@@ -230,6 +287,61 @@ func _set_state(next_state: int) -> void:
 		state = next_state
 		has_waypoint = false
 		_stuck_timer = 0.0
+		_repathed = false
+		_cover_valid_until = -1.0
+		_cover_point = Vector3.ZERO
+		_peek_timer = 0.0
+		_peeking = false
+
+
+## Two enemies on top of a bot and no teammate near it is not a duel to win: it is an angle
+## to leave. The old retreat only fired on a *visible* target and only ran to the spawn.
+func _should_disengage() -> bool:
+	var hp := pawn.health.ratio()
+	if hp < 0.4 and _under_fire() and not director.last_alive():
+		return true
+	if director.last_alive():
+		return hp < 0.3 and _under_fire()
+	return director.local_advantage(pawn.global_position, 14.0) < -1
+
+
+## Shot at in the last two seconds, whoever fired.
+func _under_fire() -> bool:
+	if pawn.health == null or pawn.health.last_damage_time < 0.0:
+		return false
+	var since := Time.get_ticks_msec() / 1000.0 - pawn.health.last_damage_time
+	return since >= 0.0 and since <= 2.0
+
+
+## Where the danger is coming from: the body that shot last while the hits are fresh, then
+## the last seen contact, then the squad's contact point.
+func _threat_point() -> Vector3:
+	if _under_fire() and pawn.health.last_attacker is Pawn:
+		var attacker := pawn.health.last_attacker as Pawn
+		if is_instance_valid(attacker) and attacker.is_alive:
+			return attacker.global_position
+	if _tick - last_seen_time < 6.0 and last_seen != Vector3.ZERO:
+		return last_seen
+	return director.contact_point()
+
+
+func _ensure_cover() -> Vector3:
+	if _cover_valid_until > _tick and _cover_point != Vector3.ZERO:
+		return _cover_point
+	var spot := director.find_cover(pawn.global_position, _threat_point(), SquadDirector.COVER_SEARCH, [pawn.global_position])
+	if spot == Vector3.ZERO:
+		# No wall to use: fall back to the role's own station instead of standing still.
+		spot = director.claim_for(pawn.slot)
+		if spot == Vector3.ZERO:
+			spot = pawn.global_position
+	_cover_point = spot
+	_cover_valid_until = _tick + COVER_MEMORY
+	return _cover_point
+
+
+func _cover_in_reach(max_dist: float = 12.0) -> bool:
+	var spot := _ensure_cover()
+	return spot != Vector3.ZERO and spot.distance_to(pawn.global_position) <= max_dist
 
 
 func _preferred_range() -> float:
@@ -261,25 +373,23 @@ func _preferred_range() -> float:
 
 
 func _steer(out: IntentSource, delta: float) -> void:
+	if agent == null:
+		_ensure_agent()
 	var goal := _goal_point()
-	if not has_waypoint:
+	if agent != null and (not has_waypoint or goal.distance_to(waypoint) > 2.0):
 		waypoint = goal
 		has_waypoint = true
-	elif goal.distance_to(waypoint) > 2.0:
-		waypoint = goal
-
-	if agent != null and agent.is_inside_tree():
 		agent.target_position = waypoint
-		if not agent.is_navigation_finished():
-			var next := agent.get_next_path_position()
-			waypoint = next
 
-	var to := waypoint - pawn.global_position
-	to.y = 0.0
-	var dir := to
+	var dir := _path_direction()
+	if dir == Vector3.ZERO:
+		var to := waypoint - pawn.global_position
+		to.y = 0.0
+		if to.length() > 0.1:
+			dir = to.normalized()
 
-	# Combat footwork: close to preferred range, then strafe instead of standing still.
 	if state == State.ENGAGE and target != null:
+		# Combat footwork: close to preferred range, then strafe instead of standing still.
 		var flat := target.global_position - pawn.global_position
 		flat.y = 0.0
 		var dist := flat.length()
@@ -296,38 +406,161 @@ func _steer(out: IntentSource, delta: float) -> void:
 			dir += forward * 0.9
 		elif dist < preferred - 3.0:
 			dir -= forward * 0.9
-		dir = dir.normalized()
-	elif state == State.RETREAT:
-		var away := pawn.global_position - (last_seen if last_seen != Vector3.ZERO else pawn.global_position)
-		away.y = 0.0
-		dir = away.normalized() if away.length() > 0.1 else dir
+	elif state == State.COVER and cover_goal != Vector3.ZERO:
+		if pawn.global_position.distance_to(cover_goal) > 1.4:
+			# Still walking to the wall: path there, do not peek yet.
+			_peeking = false
+			_crouch_hold = false
+		else:
+			dir = _peek_step(delta)
+	elif state == State.SUPPRESS:
+		# Cover fire is fired from the station, not while still sliding into it.
+		if pawn.global_position.distance_to(waypoint) < 1.4:
+			dir = Vector3.ZERO
+	elif state == State.HOLD and pawn.global_position.distance_to(waypoint) < 1.2:
+		dir = Vector3.ZERO
 
+	dir += _separation()
+	var sharp := _sharp_turn(dir)
 	if dir.length() < 0.05:
 		out.move_dir = Vector2.ZERO
 	else:
 		var local := dir.normalized().rotated(Vector3.UP, -pawn.yaw)
 		out.move_dir = Vector2(local.x, local.z).normalized()
 
-	# One-life discipline: crouch on a hold, walk (not sprint) when close to contact.
-	var wants_sprint := state == State.RETREAT or state == State.ADVANCE
-	if director.has_recent_contact(6.0) and state != State.RETREAT:
+	# Role speeds: only the assault sprints, and only when the plan says so.
+	var role := director.role_for(pawn.slot)
+	var wants_sprint := state == State.DISENGAGE or state == State.RETREAT
+	if not wants_sprint and role != SquadDirector.ROLE_COVER and role != SquadDirector.ROLE_SUPPORT:
+		if state == State.ADVANCE and not director.has_recent_contact(6.0):
+			wants_sprint = true
+		elif state == State.PUSH and director.is_executing():
+			wants_sprint = true
+	if sharp:
 		wants_sprint = false
-	if state == State.PUSH and director.squad_has_advantage():
-		wants_sprint = true
 	out.wish_sprint = wants_sprint
-	out.wish_crouch = _crouch_hold and state == State.HOLD
+	# Crouch at the station, not on the way to it: a squad that crouch-walks to its own
+	# stations crosses the map at 2.6 m/s and loses the round before it arrives.
+	var at_station := pawn.global_position.distance_to(waypoint) < 2.5
+	out.wish_crouch = (state == State.HOLD or state == State.SUPPRESS) and at_station
+	if state == State.COVER:
+		out.wish_crouch = _crouch_hold
 
-	# Unstick: if we have not moved while trying to, hop.
+	# Unstick: re-path first, step aside next, hop only as a last resort.
 	if Vector2(pawn.velocity.x, pawn.velocity.z).length() < 0.4 and out.move_dir.length() > 0.1:
 		_stuck_timer += delta
-		if _stuck_timer > 1.2:
+		if _stuck_timer > 0.6 and not _repathed:
+			_repathed = true
+			has_waypoint = false
+		if _stuck_timer > 1.6:
 			out.wish_jump = true
-			_stuck_timer = 0.0
 			_strafe_dir = -_strafe_dir
+			_stuck_timer = 0.0
+			_repathed = false
 	else:
 		_stuck_timer = 0.0
+		_repathed = false
 	if state == State.RETREAT:
 		out.wish_jump = false
+
+
+## Crouch behind the wall, then stand and step out for a window. A bot that only crouches
+## is a target that never shoots; one that never crouches is not using the cover at all.
+func _peek_step(delta: float) -> Vector3:
+	_peek_timer += delta
+	if _peek_timer > PEEK_HOLD + PEEK_TIME:
+		_peek_timer = 0.0
+	_peeking = _peek_timer > PEEK_HOLD
+	_crouch_hold = not _peeking
+	if not _peeking or target == null:
+		return Vector3.ZERO
+	var flat := target.global_position - pawn.global_position
+	flat.y = 0.0
+	if flat.length() < 0.1:
+		return Vector3.ZERO
+	return Vector3(-flat.z, 0.0, flat.x).normalized() * _strafe_dir * 0.8
+
+
+## Direction toward the point on the path one lookahead ahead of the bot's *projection*
+## onto it. Aiming at the next corner made a bot that had just passed that corner drive
+## back toward it, which is why a squad crawled out of its own spawn at a third of a walk.
+func _path_direction() -> Vector3:
+	if agent == null or not agent.is_inside_tree() or agent.is_navigation_finished():
+		return Vector3.ZERO
+	var path := agent.get_current_navigation_path()
+	if path.size() < 2:
+		return Vector3.ZERO
+	var pos := pawn.global_position
+
+	# Closest segment to the bot, and where along it the bot actually is.
+	var best_i := 0
+	var best_t := 0.0
+	var best_d := 1e9
+	for i in range(path.size() - 1):
+		var a: Vector3 = path[i]
+		var b: Vector3 = path[i + 1]
+		var ab := b - a
+		ab.y = 0.0
+		var len2 := ab.length_squared()
+		var t := 0.0
+		if len2 > 0.0001:
+			t = clampf((pos - a).dot(ab) / len2, 0.0, 1.0)
+		var d := (a + ab * t).distance_to(pos)
+		if d < best_d:
+			best_d = d
+			best_i = i
+			best_t = t
+
+	# Walk that lookahead forward along the path.
+	var remaining := LOOKAHEAD
+	var seg_i := best_i
+	var seg_t := best_t
+	while seg_i < path.size() - 1:
+		var a2: Vector3 = path[seg_i]
+		var b2: Vector3 = path[seg_i + 1]
+		var seg := b2 - a2
+		var seg_len := seg.length()
+		if seg_len < 0.001:
+			seg_i += 1
+			seg_t = 0.0
+			continue
+		var left := seg_len * (1.0 - seg_t)
+		if left >= remaining:
+			var target := a2 + seg * (seg_t + remaining / seg_len)
+			var to := target - pos
+			to.y = 0.0
+			return to.normalized() if to.length() > 0.05 else Vector3.ZERO
+		remaining -= left
+		seg_i += 1
+		seg_t = 0.0
+	var end_point: Vector3 = path[path.size() - 1]
+	var to_end := end_point - pos
+	to_end.y = 0.0
+	return to_end.normalized() if to_end.length() > 0.05 else Vector3.ZERO
+
+
+func _sharp_turn(dir: Vector3) -> bool:
+	var vel := Vector3(pawn.velocity.x, 0.0, pawn.velocity.z)
+	if vel.length() < 1.0 or dir.length() < 0.1:
+		return false
+	return rad_to_deg(vel.normalized().angle_to(dir.normalized())) > 60.0
+
+
+## Teammates within arm's reach push a bot sideways, which is what stops a pair from
+## walking into the same doorway and wedging.
+func _separation() -> Vector3:
+	var push := Vector3.ZERO
+	for raw_mate in Game.pawns_of(pawn.team):
+		var mate := raw_mate as Pawn
+		if mate == null or mate == pawn or not mate.is_alive:
+			continue
+		var away := pawn.global_position - mate.global_position
+		away.y = 0.0
+		var d := away.length()
+		if d < 0.05 or d >= SEPARATION_RADIUS:
+			continue
+		push += away.normalized() * (1.0 - d / SEPARATION_RADIUS)
+	return push * SEPARATION_WEIGHT
 
 
 func _goal_point() -> Vector3:
@@ -339,18 +572,34 @@ func _goal_point() -> Vector3:
 				var preferred := _preferred_range()
 				if flat.length() > preferred + 2.0:
 					return target.global_position
+				if flat.length() < preferred - 4.0:
+					return pawn.global_position + flat.normalized() * 6.0
 			return pawn.global_position
 		State.PUSH:
-			return last_seen if last_seen != Vector3.ZERO else director.contact_point()
+			if target != null:
+				return target.global_position
+			if last_seen != Vector3.ZERO and director.is_pushing():
+				return last_seen
+			if director.push_point != Vector3.ZERO:
+				return director.push_point
+			return director.claim_for(pawn.slot)
 		State.HOLD:
 			var claim := director.claim_for(pawn.slot)
-			if claim != Vector3.ZERO:
-				return claim
-			return pawn.global_position
+			return claim if claim != Vector3.ZERO else pawn.global_position
+		State.COVER:
+			return cover_goal if cover_goal != Vector3.ZERO else pawn.global_position
+		State.SUPPRESS:
+			var station := director.claim_for(pawn.slot)
+			return station if station != Vector3.ZERO else pawn.global_position
+		State.DISENGAGE:
+			if cover_goal != Vector3.ZERO:
+				return cover_goal
+			return _nearest_teammate_point()
 		State.RETREAT:
 			return Game.spawn_position_for(pawn.team)
 		State.REGROUP:
-			return _nearest_teammate_point()
+			var anchor := director.anchor()
+			return anchor if anchor != Vector3.ZERO else _nearest_teammate_point()
 		_:
 			var lane := director.claim_for(pawn.slot)
 			if lane == Vector3.ZERO and not director.lanes.is_empty():
@@ -398,12 +647,21 @@ func _aim(out: IntentSource, delta: float) -> void:
 		# Error shrinks the longer the bot holds the angle.
 		var settle := clampf((_tick - last_seen_time) / 1.2, 0.0, 1.0)
 		var err_scale := aim_error_scale(settle)
-		if director.now() < director.suppress_until and pawn.slot != _nearest_teammate_slot():
-			err_scale *= 0.5
+		# Cover fire tightens the aim of the operator taking the angle off it, and nobody
+		# else: the old rule halved every bot's error on the team off one bot's trigger.
+		var role := director.role_for(pawn.slot)
+		var supported := (role == SquadDirector.ROLE_ENTRY or role == SquadDirector.ROLE_FLANK) \
+			and director.is_suppressing(target.global_position)
+		if supported:
+			err_scale *= 0.6
 		aim_error = aim_error.lerp(
 			Vector2(randf_range(-err_scale, err_scale), randf_range(-err_scale, err_scale)),
 			clampf(delta * AIM_WANDER_RATE, 0.0, 1.0)
 		)
+	elif state == State.SUPPRESS and director.has_recent_contact(6.0):
+		# Cover fire is aimed at where the enemy was, which is the point of it.
+		point = director.contact_point() + Vector3(0.0, 1.2, 0.0)
+		speed = lerpf(SLEW_LOW, SLEW_HIGH, skill)
 	elif director.has_recent_contact(6.0):
 		point = director.contact_point() + Vector3(0, 1.4, 0)
 		speed = 4.0
@@ -418,10 +676,6 @@ func _aim(out: IntentSource, delta: float) -> void:
 	out.aim_pitch = clampf(pitch_target, -1.3, 1.3)
 	out.aim_speed = speed
 	pawn.aim_debug = patient if healing else target
-
-
-func _nearest_teammate_slot() -> int:
-	return -1
 
 
 func _should_headshot() -> bool:
@@ -441,6 +695,11 @@ func _trigger(out: IntentSource, delta: float) -> void:
 		_maybe_use_ability(out)
 		return
 
+	if state == State.SUPPRESS:
+		_trigger_suppression(out, delta)
+		_maybe_use_ability(out)
+		return
+
 	if target == null or not target.is_alive or reaction_left > 0.0:
 		_maybe_use_ability(out)
 		return
@@ -452,6 +711,10 @@ func _trigger(out: IntentSource, delta: float) -> void:
 		return
 
 	var dist: float = pawn.global_position.distance_to(target.global_position)
+	# Leaving a fight means leaving it: no standing still to trade with two enemies.
+	if state == State.DISENGAGE and dist > 12.0:
+		_maybe_use_ability(out)
+		return
 	var max_range := _preferred_range() * 2.4
 	if dist > max_range:
 		return
@@ -475,8 +738,36 @@ func _trigger(out: IntentSource, delta: float) -> void:
 	_burst_left -= delta
 	if _burst_left <= 0.0:
 		_pause_left = randf_range(0.15, 0.4) * (1.5 - skill)
-	_fire_cd = 60.0 / maxf(60.0, pawn.stats.rpm)
 	_maybe_use_ability(out)
+
+
+## Cover fire: the cover bot keeps the contact's head down while the entry takes the angle.
+## It fires at the last known position rather than at nothing, in short bursts, and keeps a
+## quarter of the magazine back to defend itself with afterwards.
+func _trigger_suppression(out: IntentSource, delta: float) -> void:
+	var point := director.contact_point()
+	if point == Vector3.ZERO or _pause_left > 0.0:
+		return
+	if pawn.weapon == null or pawn.weapon.ammo <= 0 or pawn.weapon.reloading:
+		return
+	if float(pawn.weapon.ammo) / float(maxi(1, pawn.stats.mag_size)) < 0.25:
+		return
+	var to := point + Vector3.UP * 1.2 - pawn.get_eye_position()
+	if to.length() > _preferred_range() * 2.4:
+		return
+	var forward := -pawn.global_transform.basis.z
+	if rad_to_deg(forward.angle_to(to.normalized())) > 18.0:
+		return
+	if _burst_left <= 0.0:
+		_burst_left = randf_range(0.4, 0.65)
+	out.wish_fire = true
+	if not pawn.stats.automatic:
+		out.wish_fire_pressed = true
+	_burst_left -= delta
+	if _burst_left <= 0.0:
+		_pause_left = randf_range(0.5, 0.9) * (1.5 - skill)
+	suppressing = true
+	director.begin_suppression(point, 1.2)
 
 
 func _should_scope() -> bool:
@@ -543,7 +834,7 @@ func _maybe_use_ultimate(out: IntentSource) -> void:
 			if nearby >= 2:
 				out.wish_ultimate = true
 		"bastion":
-			if state == State.HOLD and director.has_recent_contact(4.0):
+			if (state == State.HOLD or state == State.SUPPRESS) and director.has_recent_contact(4.0):
 				out.wish_ultimate = true
 		"rush":
 			if target != null and dist > 8.0:
@@ -555,7 +846,7 @@ func _maybe_use_ultimate(out: IntentSource) -> void:
 			if hp < 0.7 and director.has_recent_contact(4.0):
 				out.wish_ultimate = true
 		"swarm":
-			if state == State.ADVANCE:
+			if state == State.ADVANCE or director.is_executing():
 				out.wish_ultimate = true
 		"oracle":
 			if director.has_recent_contact(5.0):
@@ -572,6 +863,7 @@ func _maybe_use_ability(out: IntentSource) -> void:
 
 	var hp := pawn.health.ratio()
 	var role := director.role_for(pawn.slot)
+	var holding := state == State.HOLD or state == State.COVER or state == State.SUPPRESS
 
 	for i in 2:
 		var g: GadgetDef = pawn.abilities.slot(i)
@@ -583,7 +875,11 @@ func _maybe_use_ability(out: IntentSource) -> void:
 					out.wish_ability = i
 					return
 			"barrier":
-				if state == State.HOLD and director.has_recent_contact(4.0):
+				# The barrier is what the entry walks through a door behind.
+				if holding and director.has_recent_contact(4.0):
+					out.wish_ability = i
+					return
+				if role == SquadDirector.ROLE_ENTRY and director.is_executing() and hp > 0.5:
 					out.wish_ability = i
 					return
 			"slam":
@@ -599,7 +895,8 @@ func _maybe_use_ability(out: IntentSource) -> void:
 					out.wish_ability = i
 					return
 			"pod":
-				if role == SquadDirector.ROLE_SUPPORT and state == State.HOLD:
+				# The supply pod lands on the firebase, where the squad is actually standing.
+				if role == SquadDirector.ROLE_SUPPORT and holding:
 					out.wish_ability = i
 					return
 			"drone":

@@ -24,17 +24,26 @@ func _draw() -> void:
 
 	for team in 2:
 		var d := Game.director_for(team)
-		draw_string(font, Vector2(x, y), "%s  alive %d  push %s  contacts %d" % [
-			Game.team_name(team), Game.alive_count(team), str(d.is_pushing()), d.contacts.size()
+		draw_string(font, Vector2(x, y), "%s  alive %d  %s  push %s  contacts %d" % [
+			Game.team_name(team), Game.alive_count(team), d.plan_phase().to_upper(), str(d.is_pushing()), d.contacts.size()
 		], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UIStyle.TEAM[team])
 		y += 16.0
+		var focus := d.focus_target()
 		for p in Game.pawns_of(team):
 			if not p.is_alive:
 				continue
 			var line := "  %s  bot=%s  hp=%d" % [p.display_name, str(p.is_bot), int(p.health.total())]
 			if p.intent is BotIntent:
 				var brain: BotBrain = (p.intent as BotIntent).brain
-				line += "  ·  %s/%s" % [brain.state_name(), d.role_for(p.slot)]
+				var role := d.role_for(p.slot)
+				line += "  ·  %s/%s %s" % [brain.state_name(), role, d.element_for(role)]
+				line += "  ·  local %+d" % d.local_advantage(p.global_position)
+				if brain.suppressing:
+					line += "  ·  SUPPRESS"
+				if brain.cover_goal != Vector3.ZERO:
+					line += "  ·  cover %.0fm" % p.global_position.distance_to(brain.cover_goal)
+				if focus != null and is_instance_valid(focus):
+					line += "  ·  focus %s" % focus.display_name
 				if brain.aim_debug != null and is_instance_valid(brain.aim_debug):
 					line += "  →%s" % brain.aim_debug.display_name
 				if brain.agent != null and brain.agent.is_inside_tree():

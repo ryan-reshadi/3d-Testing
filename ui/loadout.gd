@@ -21,6 +21,7 @@ var _stats_label: Label
 var _header: Label
 var _deploy: Button
 var _class_buttons: Dictionary = {}
+var _role_line: Label
 var _primary_tab: Button
 var _secondary_tab: Button
 var _editing_secondary: bool = false
@@ -88,6 +89,11 @@ func _build() -> void:
 	_class_row.add_theme_constant_override("h_separation", 6)
 	_class_row.add_theme_constant_override("v_separation", 6)
 	left.add_child(_class_row)
+	# The class *is* the squad role: this line is how a player knows which job they are
+	# taking and that the bots will cover the ones they leave open.
+	_role_line = UIStyle.make_label("", 11, UIStyle.ACCENT)
+	_role_line.clip_text = true
+	left.add_child(_role_line)
 	left.add_child(UIStyle.separator())
 	left.add_child(UIStyle.make_label("ABILITIES  (pick 2 of 3 — click again to clear)", 13, UIStyle.DIM))
 	var abilities_box := VBoxContainer.new()
@@ -217,6 +223,7 @@ func refresh() -> void:
 	loadout.sanitize()
 	_editing_secondary = false
 	_build_class_buttons()
+	_update_role_line()
 	_update_weapon_tabs()
 	_rebuild_weapon_list()
 	_rebuild_attachments()
@@ -248,6 +255,19 @@ func _build_class_buttons() -> void:
 		_class_buttons[cid] = b
 
 
+## The class the player picks is the role they take; the bots fill the three it leaves
+## open. Shown as one line so the pick is legible without a second screen.
+func _update_role_line() -> void:
+	if _role_line == null or loadout == null:
+		return
+	var mine := SquadDirector.role_for_class(loadout.class_id)
+	var bots: Array = []
+	for role in SquadDirector.ROLE_ORDER:
+		if str(role) != mine:
+			bots.append(str(role).to_upper())
+	_role_line.text = "SQUAD ROLE — %s  ·  bots fill %s" % [mine.to_upper(), ", ".join(PackedStringArray(bots))]
+
+
 func _select_class(class_id: String) -> void:
 	if loadout.class_id == class_id:
 		return
@@ -267,6 +287,7 @@ func _select_class(class_id: String) -> void:
 
 func _refresh_controls() -> void:
 	_build_class_buttons()
+	_update_role_line()
 	_update_weapon_tabs()
 	_rebuild_weapon_list()
 	_rebuild_attachments()

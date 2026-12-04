@@ -75,6 +75,10 @@ func _ready() -> void:
 	await _test_support_healing()
 	await _test_friendly_fire()
 	await _test_bot_aim()
+	_test_squad_roles()
+	await _test_squad_plan()
+	await _test_cover_use()
+	await _test_suppression()
 	await _test_bot_match()
 	await _test_match_flow()
 
@@ -2612,6 +2616,296 @@ func _test_bot_aim() -> void:
 	enemy.queue_free()
 	pawn.queue_free()
 	floor_node.queue_free()
+	await get_tree().process_frame
+
+
+# --- squad roles --------------------------------------------------------------
+
+## Roles are pinned to operators: EMBER fields exactly one of each, and AZURE's bots take
+## the three roles the player's class did not, whichever of the five classes that is.
+func _test_squad_roles() -> void:
+	print("[squad roles]")
+	var previous_mode := Game.mode
+	var previous_loadout := Game.local_loadout
+	var previous_roster: Array = Game.roster.duplicate(true)
+	Game.mode = Db.mode("elimination")
+	for class_id in Db.class_order:
+		Game.local_loadout = Db.default_loadout(str(class_id))
+		Game._build_roster()
+		Game._assign_bot_roles()
+		var mine := SquadDirector.role_for_class(str(class_id))
+		var ember_roles: Array = []
+		var azure_roles: Array = []
+		var azure_classes: Array = [str(class_id)]
+		for entry in Game.roster:
+			var cid := str(entry["class_id"])
+			if int(entry["team"]) == 1:
+				ember_roles.append(SquadDirector.role_for_class(cid))
+			elif bool(entry["is_bot"]):
+				azure_roles.append(SquadDirector.role_for_class(cid))
+				azure_classes.append(cid)
+		check(ember_roles.size() == 4, "EMBER should field four bots (%d)" % ember_roles.size())
+		for role in SquadDirector.ROLE_ORDER:
+			check(ember_roles.count(str(role)) == 1,
+				"EMBER must field exactly one %s against a %s player (got %s)" % [role, class_id, str(ember_roles)])
+		check(azure_roles.size() == 3, "AZURE should field three bots beside the player (%d)" % azure_roles.size())
+		check(not azure_roles.has(mine),
+			"AZURE bots must not take the role the player already picked (%s -> %s)" % [class_id, mine])
+		var distinct: Array = []
+		for role in azure_roles:
+			if not distinct.has(role):
+				distinct.append(role)
+		check(distinct.size() == azure_roles.size(),
+			"the three AZURE bots should hold three different roles (%s)" % str(azure_roles))
+		var unique_classes: Array = []
+		for cid in azure_classes:
+			if not unique_classes.has(cid):
+				unique_classes.append(cid)
+		check(unique_classes.size() == azure_classes.size(),
+			"a four-operator squad should not carry a duplicate class (%s)" % str(azure_classes))
+	Game.mode = previous_mode
+	Game.local_loadout = previous_loadout
+	Game.roster = previous_roster
+
+
+# --- squad plan ---------------------------------------------------------------
+
+## Roles are stable, stations are spread, and the plan gates the push: probe, form up,
+## execute — and no execute at all for a squad that is outnumbered.
+func _test_squad_plan() -> void:
+	print("[squad plan]")
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	var previous_mode := Game.mode
+	Game.phase = Game.Phase.LIVE
+	# No match clock in this test: the plan should be driven by the contacts, not by a
+	# round timer left over from an earlier suite.
+	Game.mode = null
+	Game.pawns = []
+	var floor_node := _make_floor()
+	var director := SquadDirector.new()
+	director.setup(0, [Vector3(-10, 0, 0), Vector3(0, 0, 0), Vector3(10, 0, 0)])
+
+	var team: Array = []
+	for i in 4:
+		var p := _make_pawn("ranger")
+		p.slot = 100 + i
+		p.team = 0
+		p.global_position = Vector3(-3.0 + i * 2.0, 0.2, 20.0)
+		Game.pawns.append(p)
+		team.append(p)
+	var foes: Array = []
+	for i in 4:
+		var e := _make_pawn("vanguard")
+		e.slot = 200 + i
+		e.team = 1
+		e.global_position = Vector3(-3.0 + i * 2.0, 0.2, -20.0)
+		Game.pawns.append(e)
+		foes.append(e)
+	await get_tree().physics_frame
+
+	# Four identical operators still cover four roles, and a bot keeps its own across ticks.
+	director.tick(0.2, team, foes)
+	var first_roles: Array = []
+	for p in team:
+		first_roles.append(director.role_for(p.slot))
+	for i in 10:
+		director.tick(0.2, team, foes)
+		for p in team:
+			p.global_position += Vector3(0.3, 0.0, -0.2)
+	for i in team.size():
+		check(director.role_for(team[i].slot) == first_roles[i],
+			"a bot keeps its role across ticks (%d: %s -> %s)" % [team[i].slot, first_roles[i], director.role_for(team[i].slot)])
+	var distinct_roles: Array = []
+	for role in first_roles:
+		if not distinct_roles.has(role):
+			distinct_roles.append(role)
+	check(distinct_roles.size() == 4,
+		"four rangers should still cover four different roles (%s)" % str(first_roles))
+
+	var too_close := 0
+	for i in team.size():
+		for j in range(i + 1, team.size()):
+			var a := director.claim_for(team[i].slot)
+			var b := director.claim_for(team[j].slot)
+			if a.distance_to(b) < 2.4:
+				too_close += 1
+	check(too_close == 0, "squad stations must be separated (%d pairs too close)" % too_close)
+
+	# Even numbers and a fresh contact: probe first, then form up, then execute.
+	director.report_contact(foes[0], foes[0].global_position)
+	var opened := false
+	var saw_probe := false
+	for i in 40:
+		director.tick(0.2, team, foes)
+		if director.plan_phase() == SquadDirector.PLAN_PROBE:
+			saw_probe = true
+		if director.is_executing():
+			opened = true
+			break
+	check(saw_probe, "a fresh contact should open with a probe, not an all-in push")
+	check(opened, "an even squad with a contact should open an execute inside 8 s")
+
+	# Two enemies down the squad's throat: nobody pushes.
+	for i in range(1, 4):
+		team[i].is_alive = false
+		Game.pawns.erase(team[i])
+	for i in 6:
+		director.tick(0.2, team, foes)
+	check(not director.is_executing(), "a squad that is outnumbered must not open an execute")
+	check(director.plan_phase() == SquadDirector.PLAN_RESET,
+		"an outnumbered squad should reset to holding (got %s)" % director.plan_phase())
+
+	for p in team:
+		p.queue_free()
+	for p in foes:
+		p.queue_free()
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.mode = previous_mode
+	floor_node.queue_free()
+	await get_tree().process_frame
+
+
+# --- cover --------------------------------------------------------------------
+
+## A wounded bot under fire looks for a wall that breaks the shooter's line, and a bot
+## being beaten from two sides leaves toward that wall instead of running to its spawn.
+func _test_cover_use() -> void:
+	print("[cover]")
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	var previous_world := Game.world
+	Game.phase = Game.Phase.LIVE
+	var world_host := Node3D.new()
+	add_child(world_host)
+	Game.world = world_host
+	var floor_node := _make_floor()
+	var block := StaticBody3D.new()
+	block.collision_layer = Kit.WORLD_LAYER
+	block.collision_mask = 0
+	block.position = Vector3(0, 1.0, 26)
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(4, 2, 1)
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	block.add_child(cs)
+	world_host.add_child(block)
+
+	var bot := _make_pawn("ranger")
+	bot.slot = 100
+	bot.team = 0
+	bot.global_position = Vector3(0, 0.2, 30)
+	var mate := _make_pawn("ranger")
+	mate.slot = 101
+	mate.team = 0
+	mate.global_position = Vector3(4, 0.2, 33)
+	var foe := _make_pawn("vanguard")
+	foe.slot = 200
+	foe.team = 1
+	foe.global_position = Vector3(0, 0.2, 23)
+	Game.pawns = [bot, mate, foe]
+	var director := SquadDirector.new()
+	director.setup(0, [Vector3(-10, 0, 0), Vector3(0, 0, 0), Vector3(10, 0, 0)])
+	director.tick(0.2, [bot, mate], [foe])
+	await get_tree().physics_frame
+
+	bot.health.hp = bot.health.max_hp * 0.4
+	bot.health.last_damage_time = Time.get_ticks_msec() / 1000.0
+	bot.health.last_attacker = foe
+	var brain := BotBrain.new(bot, director)
+	brain._decide(0.016)
+	check(brain.state == BotBrain.State.COVER,
+		"a wounded bot under fire should take cover (got %s)" % brain.state_name())
+	check(brain.cover_goal != Vector3.ZERO, "the cover state needs a station to walk to")
+	var space := world_host.get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(foe.get_eye_position(), brain.cover_goal + Vector3.UP * 1.2, Kit.WORLD_LAYER)
+	check(not space.intersect_ray(q).is_empty(), "the chosen cover must break the threat's line")
+
+	# Beaten from two sides: leave the angle, toward cover rather than toward spawn.
+	bot.health.hp = bot.health.max_hp * 0.3
+	var second := _make_pawn("ranger")
+	second.slot = 201
+	second.team = 1
+	second.global_position = Vector3(2, 0.2, 27)
+	Game.pawns.append(second)
+	brain._decide(0.016)
+	check(brain.state == BotBrain.State.DISENGAGE,
+		"a bot at 30%% health under fire should disengage (got %s)" % brain.state_name())
+	var goal := brain._goal_point()
+	var spawn := Game.spawn_position_for(0)
+	check(goal.distance_to(spawn) > goal.distance_to(bot.global_position),
+		"a disengaging bot falls back to cover, not to its spawn")
+
+	bot.queue_free()
+	mate.queue_free()
+	foe.queue_free()
+	second.queue_free()
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.world = previous_world
+	floor_node.queue_free()
+	world_host.queue_free()
+	await get_tree().process_frame
+
+
+# --- suppression ---------------------------------------------------------------
+
+## Cover fire is real: the cover bot keeps the contact's head down with nobody visible,
+## and a suppression window is what lets the entry take the angle.
+func _test_suppression() -> void:
+	print("[suppression]")
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	var previous_world := Game.world
+	Game.phase = Game.Phase.LIVE
+	var world_host := Node3D.new()
+	add_child(world_host)
+	Game.world = world_host
+	var floor_node := _make_floor()
+	var cover_bot := _make_pawn("sentinel")
+	cover_bot.slot = 100
+	cover_bot.team = 0
+	cover_bot.global_position = Vector3(0, 0.2, 20)
+	var foe := _make_pawn("vanguard")
+	foe.slot = 200
+	foe.team = 1
+	foe.global_position = Vector3(0, 0.2, -20)
+	Game.pawns = [cover_bot, foe]
+	var director := SquadDirector.new()
+	director.setup(0, [Vector3(-10, 0, 0), Vector3(0, 0, 0), Vector3(10, 0, 0)])
+	director.tick(0.2, [cover_bot], [foe])
+	await get_tree().physics_frame
+	check(director.role_for(100) == SquadDirector.ROLE_COVER,
+		"a sentinel is the squad's cover operator (got %s)" % director.role_for(100))
+
+	director.report_contact(foe, foe.global_position)
+	director._set_plan(SquadDirector.PLAN_EXECUTE, director.now())
+	var brain := BotBrain.new(cover_bot, director)
+	var intent := IntentSource.new()
+	intent.absolute_aim = true
+	brain._decide(0.016)
+	check(brain.state == BotBrain.State.SUPPRESS,
+		"the cover bot should suppress while the entry takes the angle (got %s)" % brain.state_name())
+	brain._trigger(intent, 0.016)
+	check(intent.wish_fire, "cover fire should put rounds at the contact point with nobody visible")
+	check(brain.suppressing, "the suppressing bot should report its window to the squad")
+	check(director.is_suppressing(foe.global_position),
+		"the suppression window should cover the contact the squad is pushing on")
+
+	director._set_plan(SquadDirector.PLAN_STAGE, director.now())
+	intent.wish_fire = false
+	brain._decide(0.016)
+	brain._trigger(intent, 0.016)
+	check(not intent.wish_fire, "cover fire should stop once the plan is no longer pushing")
+
+	cover_bot.queue_free()
+	foe.queue_free()
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.world = previous_world
+	floor_node.queue_free()
+	world_host.queue_free()
 	await get_tree().process_frame
 
 
