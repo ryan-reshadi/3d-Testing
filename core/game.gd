@@ -188,7 +188,10 @@ func _build_roster() -> void:
 	for team in 2:
 		for i in size:
 			var slot := team * 100 + i
-			var class_id := _bot_class(i)
+			# Placeholder only: `_assign_bot_roles` re-picks every bot at deploy, when the
+			# class the humans actually take is known.
+			var role: String = SquadDirector.ROLE_ORDER[i % SquadDirector.ROLE_ORDER.size()]
+			var class_id := SquadDirector.class_for_role(role)
 			var entry := {
 				"slot": slot,
 				"team": team,
@@ -208,14 +211,6 @@ func _build_roster() -> void:
 				entry["loadout"] = local_loadout
 			roster.append(entry)
 	Events.roster_changed.emit()
-
-
-## The class a bot starts the roster with. The real choice happens at deploy time in
-## `_assign_bot_roles`, which needs the class the humans actually picked; this is only the
-## placeholder the loadout screen shows before anyone has deployed.
-func _bot_class(i: int) -> String:
-	var role: String = SquadDirector.ROLE_ORDER[i % SquadDirector.ROLE_ORDER.size()]
-	return SquadDirector.class_for_role(role)
 
 
 ## Bots pick their operator at deploy time, from the roles the humans did not take. EMBER

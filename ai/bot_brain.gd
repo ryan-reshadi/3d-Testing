@@ -123,9 +123,8 @@ func _ensure_agent() -> void:
 	agent.target_desired_distance = 0.9
 	agent.radius = 0.45
 	agent.height = 1.7
-	# Avoidance is off on purpose: it needs a velocity callback the pawn does not feed, so
-	# the flag only promised separation that never happened. `_separation` does the work.
-	agent.avoidance_enabled = false
+	# No navigation avoidance: it needs a velocity callback this pawn never feeds, so the
+	# flag only promised separation that never happened. `_separation` does the work.
 	agent.max_speed = 7.0
 	pawn.add_child(agent)
 	agent.target_position = pawn.global_position

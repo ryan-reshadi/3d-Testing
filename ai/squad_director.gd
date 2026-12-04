@@ -94,6 +94,9 @@ var clock: float = 0.0
 var coordinator_slot: int = -1
 
 var _role_signature: String = ""
+## slot -> class id the role was assigned for, so a survivor keeps its job when a teammate
+## dies and a player who switches operator still gets a new one.
+var _role_classes: Dictionary = {}
 var _claim_base := Vector3.ZERO
 ## The last place the squad actually fought. It outlives the contact that reported it, so a
 ## squad that is ahead can go and clear where the survivors are instead of holding the
@@ -108,6 +111,7 @@ func setup(p_team: int, p_lanes: Array) -> void:
 	lanes = p_lanes.duplicate()
 	claims.clear()
 	roles.clear()
+	_role_classes.clear()
 	_role_signature = ""
 	_claim_base = Vector3.ZERO
 	_objective = Vector3.ZERO
@@ -190,6 +194,10 @@ func tick(delta: float, team_pawns: Array, enemies: Array) -> void:
 ## Roles come from the operator, once per pawn set. Recomputing them every tick was what
 ## made a bot an ENTRY on one tick and a SUPPORT on the next: its waypoint reset with the
 ## role, so it never settled on a station and never finished a move.
+##
+## A survivor also keeps the role it already had when a teammate dies, and only a new
+## operator (a join, or a player switching class) gets assigned. Re-deriving every role from
+## scratch on each death made the pair swap jobs mid-fight and lose the angle it was holding.
 func _refresh_roles(living: Array) -> void:
 	var ordered: Array = living.duplicate()
 	ordered.sort_custom(func(a: Pawn, b: Pawn) -> bool: return a.slot < b.slot)
@@ -199,10 +207,27 @@ func _refresh_roles(living: Array) -> void:
 	if sig == _role_signature:
 		return
 	_role_signature = sig
-	roles.clear()
+
+	var kept: Dictionary = {}
+	var kept_classes: Dictionary = {}
 	var taken: Array = []
+	# Pass one: a living slot whose operator has not changed keeps its role.
 	for p in ordered:
-		var role := role_for_class(p.class_def.id if p.class_def != null else "ranger")
+		var cid: String = p.class_def.id if p.class_def != null else "ranger"
+		if str(_role_classes.get(p.slot, "")) != cid:
+			continue
+		var held := str(roles.get(p.slot, ""))
+		if held == "" or taken.has(held):
+			continue
+		kept[p.slot] = held
+		kept_classes[p.slot] = cid
+		taken.append(held)
+	# Pass two: everyone new takes its operator's role, or the first role nobody holds.
+	for p in ordered:
+		if kept.has(p.slot):
+			continue
+		var cid: String = p.class_def.id if p.class_def != null else "ranger"
+		var role := role_for_class(cid)
 		# Two operators of the same class (a player and a bot, or two humans) still make a
 		# squad: the later slot takes the first role nobody holds yet.
 		if taken.has(role):
@@ -211,7 +236,10 @@ func _refresh_roles(living: Array) -> void:
 					role = str(candidate)
 					break
 		taken.append(role)
-		roles[p.slot] = role
+		kept[p.slot] = role
+		kept_classes[p.slot] = cid
+	roles = kept
+	_role_classes = kept_classes
 
 
 # --- plan --------------------------------------------------------------------

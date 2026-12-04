@@ -10,6 +10,8 @@ var _weapon_option: OptionButton
 var _passive_option: OptionButton
 var _ultimate_option: OptionButton
 var _ultimate_desc: Label
+## Rows built once and reused: a class offers at most four abilities.
+const MAX_ABILITIES := 4
 var _ability_checks: Array = []
 var _ability_descs: Array = []
 var _ability_hint: Label
@@ -95,11 +97,11 @@ func _build() -> void:
 	_role_line.clip_text = true
 	left.add_child(_role_line)
 	left.add_child(UIStyle.separator())
-	left.add_child(UIStyle.make_label("ABILITIES  (pick 2 of 3 — click again to clear)", 13, UIStyle.DIM))
+	left.add_child(UIStyle.make_label("ABILITIES  (pick 2 — click again to clear)", 13, UIStyle.DIM))
 	var abilities_box := VBoxContainer.new()
 	abilities_box.add_theme_constant_override("separation", 6)
 	left.add_child(abilities_box)
-	for i in 3:
+	for i in MAX_ABILITIES:
 		var row := VBoxContainer.new()
 		row.add_theme_constant_override("separation", 0)
 		abilities_box.add_child(row)
@@ -261,11 +263,17 @@ func _update_role_line() -> void:
 	if _role_line == null or loadout == null:
 		return
 	var mine := SquadDirector.role_for_class(loadout.class_id)
+	var cls: ClassDef = Db.classes.get(loadout.class_id, null)
+	var class_name_text := loadout.class_id.capitalize()
+	if cls != null:
+		class_name_text = cls.display_name
 	var bots: Array = []
 	for role in SquadDirector.ROLE_ORDER:
 		if str(role) != mine:
 			bots.append(str(role).to_upper())
-	_role_line.text = "SQUAD ROLE — %s  ·  bots fill %s" % [mine.to_upper(), ", ".join(PackedStringArray(bots))]
+	_role_line.text = "SQUAD ROLE — %s (%s)  ·  bots fill %s" % [
+		mine.to_upper(), class_name_text, ", ".join(PackedStringArray(bots))
+	]
 
 
 func _select_class(class_id: String) -> void:
@@ -426,7 +434,7 @@ func _on_attachment_selected(slot: String, index: int) -> void:
 
 func _rebuild_ability_checks() -> void:
 	var cls: ClassDef = Db.classes[loadout.class_id]
-	for i in 3:
+	for i in _ability_checks.size():
 		var cb: CheckBox = _ability_checks[i]
 		var desc: Label = _ability_descs[i]
 		if i < cls.abilities.size():
@@ -435,7 +443,12 @@ func _rebuild_ability_checks() -> void:
 			cb.text = g.display_name
 			cb.set_pressed_no_signal(loadout.ability_ids.has(g.id))
 			desc.visible = true
-			desc.text = "%s   ·   %d s cooldown" % [g.description, int(round(g.cooldown))]
+			# Charge abilities have no cooldown worth printing; what a player needs to know
+			# is how long the bar takes to come back.
+			var timing := "%d s cooldown" % int(round(g.cooldown))
+			if g.kind == "medbeam":
+				timing = "charge · %.0f s to full" % g.charge_time
+			desc.text = "%s   ·   %s" % [g.description, timing]
 		else:
 			cb.visible = false
 			desc.visible = false
@@ -455,7 +468,7 @@ func _on_ability_toggled(index: int) -> void:
 		# rather than being silently ignored by a full set.
 		while loadout.ability_ids.size() > 2:
 			var dropped: String = loadout.ability_ids.pop_front()
-			for i in 3:
+			for i in _ability_checks.size():
 				var other: GadgetDef = Db.gadget(str(cls.abilities[i])) if i < cls.abilities.size() else null
 				if other != null and other.id == dropped:
 					(_ability_checks[i] as CheckBox).set_pressed_no_signal(false)
@@ -476,9 +489,9 @@ func _apply_ability_state() -> void:
 	var cls: ClassDef = Db.classes[loadout.class_id]
 	if cls == null:
 		return
-	for i in 3:
+	for i in _ability_checks.size():
 		var g: GadgetDef = Db.gadget(str(cls.abilities[i])) if i < cls.abilities.size() else null
-		if g != null and i < _ability_checks.size():
+		if g != null:
 			(_ability_checks[i] as CheckBox).set_pressed_no_signal(loadout.ability_ids.has(g.id))
 	var open := 2 - loadout.ability_ids.size()
 	if _ability_hint != null:

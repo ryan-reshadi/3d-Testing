@@ -70,15 +70,20 @@ func _ready() -> void:
 	await _test_ultimates()
 	await _test_bot_weapon_swap()
 	await _test_health_pickups()
+	await _test_maps()
 	await _test_spawn_sightlines()
 	await _test_teammate_health()
 	await _test_support_healing()
+	await _test_class_abilities()
 	await _test_friendly_fire()
 	await _test_bot_aim()
 	_test_squad_roles()
 	await _test_squad_plan()
+	await _test_role_lock()
 	await _test_cover_use()
 	await _test_suppression()
+	await _test_role_line()
+	await _test_debug_overlay()
 	await _test_bot_match()
 	await _test_match_flow()
 
@@ -2907,6 +2912,239 @@ func _test_suppression() -> void:
 	floor_node.queue_free()
 	world_host.queue_free()
 	await get_tree().process_frame
+
+
+# --- role lock ----------------------------------------------------------------
+
+## A death mid-round must not re-roll the survivors' jobs, and no role pushes before the
+## plan actually reaches execute.
+func _test_role_lock() -> void:
+	print("[role lock]")
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	var previous_mode := Game.mode
+	Game.phase = Game.Phase.LIVE
+	Game.mode = null
+	Game.pawns = []
+	var floor_node := _make_floor()
+	var director := SquadDirector.new()
+	director.setup(0, [Vector3(-10, 0, 0), Vector3(0, 0, 0), Vector3(10, 0, 0)])
+	var team: Array = []
+	for i in 4:
+		var p := _make_pawn("ranger")
+		p.slot = 100 + i
+		p.team = 0
+		p.global_position = Vector3(i * 2.0, 0.2, 20)
+		Game.pawns.append(p)
+		team.append(p)
+	var foes: Array = []
+	for i in 4:
+		var e := _make_pawn("vanguard")
+		e.slot = 200 + i
+		e.team = 1
+		e.global_position = Vector3(i * 2.0, 0.2, -20)
+		Game.pawns.append(e)
+		foes.append(e)
+	await get_tree().physics_frame
+
+	director.tick(0.2, team, foes)
+	var before: Dictionary = {}
+	var entry_pawn: Pawn = null
+	for p in team:
+		before[p.slot] = director.role_for(p.slot)
+		if before[p.slot] == SquadDirector.ROLE_ENTRY:
+			entry_pawn = p
+	check(entry_pawn != null, "one of four rangers should hold the entry role")
+
+	# A fresh contact alone is not a push order.
+	director.report_contact(foes[0], foes[0].global_position)
+	director.tick(0.2, team, foes)
+	for p in team:
+		check(not director.should_push(p.slot),
+			"no role pushes before the plan reaches execute (%s at %s)" % [before[p.slot], director.plan_phase()])
+
+	# The entry dies: the survivors keep the jobs they were holding.
+	if entry_pawn != null:
+		entry_pawn.is_alive = false
+		Game.pawns.erase(entry_pawn)
+		director.tick(0.2, team, foes)
+		for p in team:
+			if p == entry_pawn:
+				continue
+			check(director.role_for(p.slot) == before[p.slot],
+				"a death must not re-roll a survivor's role (%s -> %s)" % [before[p.slot], director.role_for(p.slot)])
+
+	for p in team:
+		p.queue_free()
+	for p in foes:
+		p.queue_free()
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.mode = previous_mode
+	floor_node.queue_free()
+	await get_tree().process_frame
+
+
+# --- role line (loadout) ------------------------------------------------------
+
+## The loadout line is generated from the selected class, for every selectable operator,
+## and the support role falls back to the warden when the healer is already taken.
+func _test_role_line() -> void:
+	print("[role line]")
+	var previous_mode := Game.mode
+	var previous_loadout := Game.local_loadout
+	Game.mode = Db.mode("elimination")
+	var expected := {
+		"vanguard": "ENTRY",
+		"sentinel": "COVER",
+		"ranger": "FLANK",
+		"support": "SUPPORT",
+		"warden": "SUPPORT",
+	}
+	var screen: Control = preload("res://ui/loadout.gd").new()
+	add_child(screen)
+	for class_id in Db.class_order:
+		Game.local_loadout = Db.default_loadout(str(class_id))
+		screen.refresh()
+		var text: String = screen._role_line.text
+		var role: String = expected[str(class_id)]
+		var class_text: String = (Db.classes[str(class_id)] as ClassDef).display_name
+		check(text.contains(role),
+			"the role line should name the %s role for a %s (got \"%s\")" % [role, class_id, text])
+		check(text.contains(class_text),
+			"the role line should name the operator %s (got \"%s\")" % [class_text, text])
+		for other in SquadDirector.ROLE_ORDER:
+			if str(other).to_upper() == role:
+				continue
+			check(text.contains(str(other).to_upper()),
+				"the role line should list the %s the bots will fill when the player is %s (got \"%s\")" % [other, role, text])
+	# Switching operator on the open screen rewrites the line live, rather than leaving the
+	# previous class's role sitting on it.
+	Game.local_loadout = Db.default_loadout("vanguard")
+	screen.refresh()
+	check(screen._role_line.text.contains("ENTRY"),
+		"the role line should follow the deployed class (got \"%s\")" % screen._role_line.text)
+	screen._select_class("support")
+	check(screen._role_line.text.contains("SUPPORT (Support)"),
+		"choosing another operator should rewrite the role line (got \"%s\")" % screen._role_line.text)
+	check(SquadDirector.class_for_role(SquadDirector.ROLE_SUPPORT, []) == "support",
+		"the support role prefers the healer")
+	check(SquadDirector.class_for_role(SquadDirector.ROLE_SUPPORT, ["support"]) == "warden",
+		"the support role falls back to the warden when the healer is taken")
+	check(SquadDirector.role_for_class("warden") == SquadDirector.ROLE_SUPPORT,
+		"a warden plays the support role")
+	screen.queue_free()
+	Game.mode = previous_mode
+	Game.local_loadout = previous_loadout
+	await get_tree().process_frame
+
+
+# --- debug overlay ------------------------------------------------------------
+
+## F3's text is read from the live directors: plan phase, per-bot role and element, and the
+## squad's focus target or an explicit "none".
+func _test_debug_overlay() -> void:
+	print("[debug overlay]")
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	var previous_mode := Game.mode
+	var previous_round := Game.round_index
+	var previous_time := Game.phase_time
+	var previous_directors: Dictionary = Game.directors
+	var previous_world := Game.world
+	Game.phase = Game.Phase.LIVE
+	Game.mode = null
+	Game.round_index = 2
+	Game.phase_time = 121.0
+	Game.pawns = []
+	var world_host := Node3D.new()
+	add_child(world_host)
+	Game.world = world_host
+	var floor_node := _make_floor()
+
+	var director := SquadDirector.new()
+	director.setup(0, [Vector3(-10, 0, 0), Vector3(0, 0, 0), Vector3(10, 0, 0)])
+	var enemy_director := SquadDirector.new()
+	enemy_director.setup(1, [Vector3(-10, 0, 0), Vector3(0, 0, 0), Vector3(10, 0, 0)])
+	Game.directors = { 0: director, 1: enemy_director }
+
+	var bot := _make_pawn("ranger")
+	bot.slot = 100
+	bot.team = 0
+	bot.display_name = "Kestrel"
+	bot.global_position = Vector3(0, 0.2, 20)
+	var mate := _make_pawn("sentinel")
+	mate.slot = 101
+	mate.team = 0
+	mate.display_name = "Anvil"
+	mate.global_position = Vector3(3, 0.2, 20)
+	var foe := _make_pawn("vanguard")
+	foe.slot = 200
+	foe.team = 1
+	foe.display_name = "Vulture"
+	foe.global_position = Vector3(0, 0.2, -20)
+	Game.pawns = [bot, mate, foe]
+	await get_tree().physics_frame
+
+	director.report_contact(foe, foe.global_position)
+	for i in 3:
+		director.tick(0.2, [bot, mate], [foe])
+		enemy_director.tick(0.2, [foe], [bot, mate])
+	# The overlay only prints role and element for a bot-driven pawn: give these two the real
+	# intent, then assert without letting a physics frame tick them first.
+	bot.intent = BotIntent.new(bot, director)
+	mate.intent = BotIntent.new(mate, director)
+
+	var overlay: Control = preload("res://ui/debug_overlay.gd").new()
+	add_child(overlay)
+	var text := _overlay_text(overlay.build_lines())
+	var lower := text.to_lower()
+	check(text.contains("round 2"),
+		"the overlay should show the live round (got \"%s\")" % text)
+	check(text.contains("LIVE"),
+		"the overlay should show the live phase (got \"%s\")" % text)
+	check(text.contains(Game.team_name(0)) and text.contains(Game.team_name(1)),
+		"the overlay should list both teams")
+	check(text.contains(director.plan_phase().to_upper()),
+		"the overlay should print the director's plan phase (%s)" % director.plan_phase())
+	check(lower.contains("flank"),
+		"the overlay should print the ranger's live role (got \"%s\")" % text)
+	check(lower.contains("assault"),
+		"the overlay should print the role's element")
+	check(text.contains("Kestrel") and text.contains("Anvil"),
+		"the overlay should list the live squad")
+	check(text.contains("focus " + foe.display_name),
+		"the overlay should name the director's focus target (got \"%s\")" % text)
+
+	director.contacts.clear()
+	var empty_text := _overlay_text(overlay.build_lines())
+	check(empty_text.contains("focus none"),
+		"the overlay should say focus none when the squad has no target (got \"%s\")" % empty_text)
+
+	overlay.queue_free()
+	bot.intent = StubIntent.new()
+	mate.intent = StubIntent.new()
+	bot.queue_free()
+	mate.queue_free()
+	foe.queue_free()
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.mode = previous_mode
+	Game.round_index = previous_round
+	Game.phase_time = previous_time
+	Game.directors = previous_directors
+	Game.world = previous_world
+	floor_node.queue_free()
+	world_host.queue_free()
+	await get_tree().process_frame
+
+
+func _overlay_text(lines: Array) -> String:
+	var parts := PackedStringArray()
+	for line in lines:
+		var row: Dictionary = line
+		parts.append(str(row["text"]))
+	return "\n".join(parts)
 
 
 func _test_bot_match() -> void:
