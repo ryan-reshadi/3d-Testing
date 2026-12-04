@@ -700,6 +700,34 @@ func apply_remote_reveal(_team: int, target_slot: int, duration: float) -> void:
 
 # --- combat -----------------------------------------------------------------
 
+## The ray a bullet follows. A teammate in the way does not stop a shot: the ray re-casts
+## past every friendly body it meets (that body is excluded from the next cast) until it
+## reaches world geometry, a barrier or an enemy. Support weapons are the exception - a
+## teammate is exactly what they are aimed at - so they keep the first friendly hit.
+##
+## Returns the hit dictionary, or an empty one when the shot reaches nothing.
+func trace_shot(space: PhysicsDirectSpaceState3D, shooter: Pawn, origin: Vector3, dir: Vector3, length: float) -> Dictionary:
+	var dirn := dir.normalized()
+	var end := origin + dirn * length
+	var exclude: Array[RID] = [shooter.get_rid()]
+	var from := origin
+	var pass_friendlies: bool = shooter.stats == null or not shooter.stats.is_healing()
+	# One cast per body that could be in the line: a team is four, so this runs out of
+	# friendlies long before it runs out of casts.
+	for i in 16:
+		var q := PhysicsRayQueryParameters3D.create(from, end, Kit.AIM_MASK, exclude)
+		var hit := space.intersect_ray(q)
+		if hit.is_empty():
+			return hit
+		var collider: Variant = hit.get("collider")
+		if pass_friendlies and collider is Pawn and (collider as Pawn).team == shooter.team:
+			exclude.append((collider as Pawn).get_rid())
+			from = hit["position"]
+			continue
+		return hit
+	return {}
+
+
 func request_shot(shooter: Pawn, origin: Vector3, dir: Vector3) -> void:
 	if shooter == null or not shooter.is_alive:
 		return
@@ -722,8 +750,7 @@ func resolve_remote_shot(slot: int, origin: Vector3, dir: Vector3, sender_peer: 
 
 func _resolve_shot(shooter: Pawn, origin: Vector3, dir: Vector3) -> void:
 	var space := world.get_world_3d().direct_space_state
-	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir.normalized() * 160.0, Kit.AIM_MASK, [shooter.get_rid()])
-	var hit := space.intersect_ray(q)
+	var hit := trace_shot(space, shooter, origin, dir, 160.0)
 	if hit.is_empty():
 		return
 	var collider: Variant = hit.get("collider")

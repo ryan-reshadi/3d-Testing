@@ -129,8 +129,9 @@ func try_fire() -> void:
 	for i in maxi(1, stats.pellets):
 		var dir := _cone_spread(forward, spread)
 		if space != null:
-			var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 140.0, Kit.AIM_MASK, [pawn.get_rid()])
-			var hit: Dictionary = space.intersect_ray(q)
+			# Same ray the server resolves with, so the tracer runs through a teammate the
+			# bullet passes through instead of stopping on them.
+			var hit: Dictionary = Game.trace_shot(space, pawn, origin, dir, 140.0)
 			var end := origin + dir * 140.0
 			if not hit.is_empty():
 				end = hit["position"]

@@ -114,6 +114,15 @@ multiplicatively first, then additively, then clamp. Examples: drum + extended m
 3× capacity at 1.55× reload; a suppressor costs 5% damage but raises the minimum falloff; a
 3× scope costs hip-fire accuracy.
 
+### Team fire
+
+A bullet passes through the shooter's own team. `Game.trace_shot()` re-casts past every
+friendly body in its line until it reaches world geometry, a barrier or an enemy, so a
+teammate standing in front of you costs the shot nothing and two players can hold the same
+angle. The muzzle tracer follows the same ray, so it draws through the teammate as well.
+Support weapons are the exception: a teammate is what they are aimed at, and letting a body
+in front absorb the ray would heal the wrong pawn.
+
 ### Support fire
 
 The Support class carries healing weapons (Mender Beam, Triage Burst, Suture Dart). Their

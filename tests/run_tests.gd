@@ -69,6 +69,7 @@ func _ready() -> void:
 	await _test_spawn_sightlines()
 	await _test_teammate_health()
 	await _test_support_healing()
+	await _test_friendly_fire()
 	await _test_bot_aim()
 	await _test_bot_match()
 	await _test_match_flow()
@@ -1677,6 +1678,85 @@ func _test_support_healing() -> void:
 	healer.queue_free()
 	ally.queue_free()
 	enemy.queue_free()
+	floor_node.queue_free()
+	host.queue_free()
+	await get_tree().process_frame
+
+
+## A bullet does not stop at its own team: a teammate standing square in the line of fire
+## neither takes the shot nor costs it anything, and the enemy behind them is hit for the
+## full damage. The same body on the other team does stop it. Support weapons keep their
+## friendly hit, because a teammate is what they are aimed at ([support] covers that).
+func _test_friendly_fire() -> void:
+	print("[friendly fire]")
+	var host := Node3D.new()
+	add_child(host)
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	var previous_world := Game.world
+	var previous_pawns_root := Game.pawns_root
+	var previous_effects := Game.effects_root
+	var previous_map := Game.map
+	var previous_phase := Game.phase
+	Game.attach_world(host, pawns_root, fx, null)
+	Game.phase = Game.Phase.LIVE
+	var floor_node := _make_floor()
+
+	var shooter := _make_pawn("ranger")
+	var mate := _make_pawn("vanguard")
+	var enemy := _make_pawn("vanguard")
+	var blocker := _make_pawn("vanguard")
+	shooter.global_position = Vector3(0, 0.2, 0)
+	mate.global_position = Vector3(0, 0.2, -4)
+	enemy.global_position = Vector3(0, 0.2, -8)
+	blocker.global_position = Vector3(6, 0.2, -6)
+	enemy.team = 1
+	blocker.team = 1
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	# A teammate squarely in the way: the shot carries on to the enemy behind them.
+	var mate_hp := mate.health.hp
+	var enemy_hp := enemy.health.hp
+	Game.request_shot(shooter, shooter.get_eye_position(), _aim_at(shooter, enemy))
+	approx(mate.health.hp, mate_hp, 0.001, "a shot is not absorbed by a teammate")
+	check(enemy.health.hp < enemy_hp, "the enemy behind a teammate takes the shot")
+	approx(enemy_hp - enemy.health.hp, shooter.stats_primary.damage_at(8.0), 0.8,
+		"the teammate in the way costs the shot no damage")
+	check(mate.is_alive and enemy.is_alive, "the teammate is untouched and the enemy took the hit")
+
+	# The same body on the other team does stop it: an enemy ahead of their own teammate
+	# eats the shot, and the teammate behind them is never touched.
+	# One body at a time: teleporting the blocker onto the spot the teammate just left would
+	# leave the solver to resolve an overlap that only exists mid-frame, and kick it clear.
+	mate.global_position = Vector3(6, 0.2, -3)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	blocker.global_position = Vector3(0, 0.2, -4)
+	enemy.health.hp = enemy.health.max_hp
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var blocker_hp := blocker.health.hp
+	var far_hp := enemy.health.hp
+	Game.request_shot(shooter, shooter.get_eye_position(), _aim_at(shooter, enemy))
+	check(blocker.health.hp < blocker_hp, "an enemy in the way does stop the shot")
+	approx(enemy.health.hp, far_hp, 0.001, "the enemy behind their own teammate is not hit")
+
+	# A barrier still stops a bullet even with a teammate in front of it, and the tracer the
+	# client draws ends where the server's ray ends.
+	var space := host.get_world_3d().direct_space_state
+	var traced: Dictionary = Game.trace_shot(space, shooter, shooter.get_eye_position(), _aim_at(shooter, blocker), 160.0)
+	check(not traced.is_empty() and traced.get("collider") == blocker,
+		"the shot ray ends on the first enemy it meets")
+
+	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
+	Game.phase = previous_phase
+	shooter.queue_free()
+	mate.queue_free()
+	enemy.queue_free()
+	blocker.queue_free()
 	floor_node.queue_free()
 	host.queue_free()
 	await get_tree().process_frame
