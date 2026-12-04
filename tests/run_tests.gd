@@ -662,6 +662,55 @@ func _test_physics_robustness() -> void:
 			await get_tree().physics_frame
 	check(sank.is_empty(), "sliding into a wall never puts the body under the floor (%d: %s)" % [sank.size(), str(sank.slice(0, 2))])
 	check(escaped.is_empty(), "sliding into a wall never puts the body outside the arena (%d: %s)" % [escaped.size(), str(escaped.slice(0, 2))])
+
+	# 4. The staircase is solid. Its treads used to be 0.6 m slabs hanging over the floor,
+	#    leaving a crawlspace under the upper ones that a crouched slide could enter from the
+	#    side: a sweep of the whole arena found the only spot where the body shared space with
+	#    level geometry, and it was that crawlspace (the body wedged under a tread at y=0).
+	#    A full block per tread has no space to get into.
+	var hollow: Array = []
+	var point_shape := BoxShape3D.new()
+	point_shape.size = Vector3(0.1, 0.1, 0.1)
+	for s in [1.0, -1.0]:
+		for z in [8.6, 9.0, 9.6, 10.2, 10.9]:
+			for x in [-3.0, 0.0, 3.0]:
+				var spot := Vector3(x, 0.3, z * s)
+				var q := PhysicsShapeQueryParameters3D.new()
+				q.shape = point_shape
+				q.transform = Transform3D(Basis.IDENTITY, spot)
+				q.collision_mask = Kit.WORLD_LAYER
+				if space.intersect_shape(q, 1).is_empty():
+					hollow.append(str(spot))
+	check(hollow.is_empty(), "every staircase tread reaches the floor (%d hollow spots, e.g. %s)"
+		% [hollow.size(), str(hollow.slice(0, 3))])
+
+	# 5. Sliding into the staircase's side stops at the riser instead of getting under it.
+	var under_stairs: Array = []
+	for s in [1.0, -1.0]:
+		for side in [-1.0, 1.0]:
+			var slider := _make_pawn("ranger")
+			# z 8.9 is the band where the slab treads left a crouch-height crawlspace.
+			slider.global_position = Vector3(side * 5.5, 0.1, 8.9 * s)
+			await get_tree().physics_frame
+			await get_tree().physics_frame
+			slider.intent.move_dir = Vector2(-side, 0)
+			slider.intent.wish_sprint = true
+			for i in 20:
+				await get_tree().physics_frame
+			slider.intent.wish_slide = true
+			var low := 99.0
+			for i in 50:
+				await get_tree().physics_frame
+				low = minf(low, slider.global_position.y)
+			var end := slider.global_position
+			# The treads span x -3.5..3.5; a body whose centre stays outside that never got
+			# under one (the slab version let it in to x=3.48 and wedged it there).
+			if low < -0.1 or absf(end.x) < 3.75:
+				under_stairs.append("side %s, stair %s: ended %s, lowest y %.2f" % [str(side), str(s), str(end.snapped(Vector3(0.01, 0.01, 0.01))), low])
+			slider.queue_free()
+			await get_tree().physics_frame
+	check(under_stairs.is_empty(), "a crouched slide cannot get under the staircase (%d: %s)"
+		% [under_stairs.size(), str(under_stairs.slice(0, 2))])
 	host.queue_free()
 	await get_tree().physics_frame
 

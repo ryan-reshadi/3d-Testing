@@ -48,10 +48,15 @@ func _brushes() -> Array:
 
 	# --- central catwalk and stairs -----------------------------------------
 	b.append({"pos": Vector3(0, BRIDGE_Y - 0.2, 0), "size": Vector3(7, 0.4, 16), "mat": "catwalk"})
+	# Each tread is a block from the floor to its own top, not a 0.6 m slab hanging in the
+	# air: the slab version left a 1.2 m crawlspace under the upper treads that a crouched
+	# slide could enter from the side, where the body shared space with the tread above it
+	# and only the stance rule stood between it and a shove into the step. A full block has
+	# no space to get into, and the stairs read as solid mass instead of floating planks.
 	for i in 4:
 		var top: float = 0.6 * (i + 1)
-		b.append({"pos": Vector3(0, top - 0.3, 10.9 - i * 1.0), "size": Vector3(7, 0.6, 1.0), "mat": "catwalk"})
-		b.append({"pos": Vector3(0, top - 0.3, -10.9 + i * 1.0), "size": Vector3(7, 0.6, 1.0), "mat": "catwalk"})
+		b.append({"pos": Vector3(0, top * 0.5, 10.9 - i * 1.0), "size": Vector3(7, top, 1.0), "mat": "catwalk"})
+		b.append({"pos": Vector3(0, top * 0.5, -10.9 + i * 1.0), "size": Vector3(7, top, 1.0), "mat": "catwalk"})
 
 	# --- perimeter ----------------------------------------------------------
 	b.append({"pos": Vector3(0, 4, 32.75), "size": Vector3(67, 8, 1.5), "mat": "wall"})

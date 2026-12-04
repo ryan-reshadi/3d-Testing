@@ -23,7 +23,7 @@ Coordinates that matter:
 |---|---|
 | Floor level | y = 0 |
 | Central pit | x ∈ [−12, 12], z ∈ [−8, 8], open to y = −8 (falling is death) |
-| Catwalk | x ∈ [−3.5, 3.5], top y = 2.4, stairs at |z| 8–12 |
+| Catwalk | x ∈ [−3.5, 3.5], top y = 2.4, stairs at |z| 8–12 (solid treads, 0.6 m rises) |
 | West tunnel | x ≈ −22, roofed at y = 4.6, long cover box down the middle |
 | East loading bay | container stacks at x 19–28, one climbable tier |
 | Lane dividers | walls at x = ±13, gaps at |z| < 10 (the flank connectors) |
@@ -36,6 +36,11 @@ Lane waypoints handed to the AI director: `(−20, 0, 0)`, `(0, 2.4, 0)`, `(20, 
 - Three routes with different risk: the tunnel is dark and close (shotgun/SMG), the catwalk
   is exposed but central (DMR/sniper), the loading bay is cover-dense vertical play.
 - The pit punishes careless sliding and rewards barrier placement at the chokepoints.
+- The staircase treads are solid blocks from the floor to their top, not slabs hanging over
+  it. With 0.6 m slabs the upper treads left a crouch-height crawlspace underneath, and that
+  was the one spot in the arena where a sliding body could share space with level geometry
+  (a sweep of every walkable surface found it and nothing else). A full block has no space
+  to get into, so the map does not lean on the stance rule to keep a body out of a tread.
 - Two flank connectors exist so a squad that holds one lane can still be broken from the side.
 - Each spawn bay is sealed toward the pit. A pawn in a bay can see only its own wall and the
   sky above it: no standing, crouched or moving shot reaches the enemy bay, so the opening
