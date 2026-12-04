@@ -45,6 +45,9 @@ class PlantedBotIntent:
 
 func _ready() -> void:
 	await get_tree().process_frame
+	# A suite run gets a blank profile of its own: it must neither read the player's progress
+	# and saved kits nor write its own kits over them.
+	Profile.use_scratch("user://profile_test.json")
 	print("=== NULL SECTOR test run ===")
 	if "--maps-only" in OS.get_cmdline_user_args():
 		await _test_maps()
@@ -65,6 +68,8 @@ func _ready() -> void:
 	await _test_underpass()
 	await _test_stairs()
 	_test_ability_pick()
+	await _test_loadout_pages()
+	await _test_loadout_persistence()
 	await _test_model_arms()
 	await _test_attachment_models()
 	await _test_weapon_gaps()
@@ -710,7 +715,7 @@ func _test_ability_pick() -> void:
 	if panel != null:
 		panel.refresh()
 		var lo: Loadout = panel.loadout
-		var boxes: Array = panel.get("_ability_checks")
+		var boxes: Array = panel.get("_abilities_page").get("_ability_checks")
 		var deploy: Button = panel.get("_deploy")
 		var hint: Label = panel.get("_ability_hint")
 		var cls: ClassDef = Db.classes[lo.class_id]
@@ -757,6 +762,301 @@ func _test_ability_pick() -> void:
 	Game.local_loadout = previous_loadout
 	layer.queue_free()
 	await get_tree().process_frame
+
+
+## The loadout is one screen with four pages: a hub that shows the whole kit and the
+## three section screens that replace it. Checks the swap itself, that a class pick
+## resets the kit the hub then shows, that ultimate and passive are set from the hub,
+## and that deploy follows the ability slots wherever they were filled.
+func _test_loadout_pages() -> void:
+	print("[loadout pages]")
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var previous_phase := Game.phase
+	var previous_loadout := Game.local_loadout
+	Game.phase = Game.Phase.LOADOUT
+	Game.mode = Db.mode("elimination")
+	Game.local_loadout = Db.default_loadout("vanguard")
+	Game.local_loadout.sanitize()
+
+	var panel = _instantiate_ui("res://ui/loadout.gd", layer)
+	check(panel != null, "loadout panel built for the page check")
+	if panel == null:
+		Game.phase = previous_phase
+		Game.local_loadout = previous_loadout
+		layer.queue_free()
+		return
+	panel.visible = true
+	panel.refresh()
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var pages: Dictionary = panel.get("_pages")
+	var host: Control = panel.get("_page_host")
+	var back: Button = panel.get("_back")
+	check(pages.size() == 4, "the loadout has four pages (got %d)" % pages.size())
+	if pages.size() == 4:
+		check(str(panel.get("_page")) == "main", "the loadout opens on the hub")
+		check(_visible_pages(pages) == ["main"], "only the hub is visible at open (%s)" % str(_visible_pages(pages)))
+		check(not back.visible, "the hub has no back button")
+		check((pages["main"] as Control).size == host.size and host.size.x > 0.0,
+			"the hub fills the page host (%s of %s)" % [str((pages["main"] as Control).size), str(host.size)])
+
+		# Each section replaces the hub, fills the same box and offers a way back.
+		for name in ["class", "abilities", "weapons"]:
+			var action: Button = panel.get("_%s_action" % name)
+			check(action != null and action.is_visible_in_tree(), "the hub shows the %s action" % name)
+			if action == null:
+				continue
+			action.pressed.emit()
+			check(str(panel.get("_page")) == name, "%s opens from the hub" % name)
+			var shown := _visible_pages(pages)
+			check(shown == [name], "%s replaces the hub (%s)" % [name, str(shown)])
+			check((pages[name] as Control).size == host.size, "the %s page fills the host" % name)
+			check(back.visible, "the %s page offers a back button" % name)
+			back.pressed.emit()
+			check(str(panel.get("_page")) == "main", "back returns from %s to the hub" % name)
+			check(_visible_pages(pages) == ["main"], "back leaves only the hub visible")
+
+	var lo: Loadout = panel.loadout
+	var cls: ClassDef = Db.classes.get(lo.class_id, null)
+	check(cls != null, "the loadout holds a class that resolves")
+	if cls != null:
+		# The hub reads the kit it is holding.
+		var class_line: Label = panel.get("_class_summary")
+		check(class_line.text.begins_with(cls.display_name.to_upper()), "the hub names the class (%s)" % class_line.text)
+		check(class_line.text.contains("%d armour" % cls.armor), "the hub prints the armour pool (%s)" % class_line.text)
+		check((panel.get("_role_line") as Label).text.begins_with("SQUAD ROLE"), "the hub prints the squad role")
+		var abilities_line: Label = panel.get("_abilities_summary")
+		var first_gadget: GadgetDef = Db.gadget(str(lo.ability_ids[0]))
+		check(first_gadget != null and abilities_line.text.contains(first_gadget.display_name),
+			"the hub names an equipped ability (%s)" % abilities_line.text)
+		var weapons_line: Label = panel.get("_weapons_summary")
+		check(weapons_line.text.contains(Db.weapons[lo.weapon_id].display_name.to_upper()),
+			"the hub names the primary (%s)" % weapons_line.text)
+		check(weapons_line.text.contains(Db.weapons[lo.secondary_id].display_name.to_upper()),
+			"the hub names the secondary (%s)" % weapons_line.text)
+
+		# Ultimate and passive are chosen on the hub, not behind a section.
+		var ultimate: OptionButton = panel.get("_ultimate_option")
+		var uids: Array = Db.ultimates_for_class(lo.class_id)
+		var upick := 1 if str(uids[0]) == lo.ultimate_id else 0
+		ultimate.item_selected.emit(upick)
+		check(lo.ultimate_id == str(uids[upick]), "the hub ultimate pick stores (%s)" % lo.ultimate_id)
+		check((panel.get("_ultimate_desc") as Label).text.begins_with(Db.ultimate(lo.ultimate_id).description),
+			"the hub describes the chosen ultimate")
+		var passive: OptionButton = panel.get("_passive_option")
+		passive.item_selected.emit(2)
+		check(lo.passive == Loadout.PASSIVES[2], "the hub passive pick stores (%s)" % lo.passive)
+
+		# A class pick resets the kit and returns to the hub, which follows it.
+		var other := ""
+		for cid in Db.class_order:
+			if str(cid) != lo.class_id:
+				other = str(cid)
+				break
+		var class_page: Node = pages["class"]
+		(panel.get("_class_action") as Button).pressed.emit()
+		var buttons: Dictionary = class_page.get("_class_buttons")
+		check(buttons.size() == Db.class_order.size(), "the class page lists every class (%d)" % buttons.size())
+		var current_card: Button = buttons.get(lo.class_id, null)
+		check(current_card != null and current_card.text == "SELECTED" and current_card.disabled,
+			"the class page marks the class in play")
+		check(other != "" and buttons.has(other), "the class page offers another class")
+		if other != "" and buttons.has(other):
+			# A class the player has never set up opens on its defaults; what a class that
+			# does have a saved kit opens on is the persistence test's business.
+			Profile.saved_loadouts.erase(other)
+			(buttons[other] as Button).pressed.emit()
+			lo = panel.loadout
+			check(lo.class_id == other, "picking a class applies it (%s)" % lo.class_id)
+			check(str(panel.get("_page")) == "main", "picking a class returns to the hub")
+			var fresh: ClassDef = Db.classes[other]
+			check(lo.weapon_id == str(fresh.weapons[0]), "a new class carries its own primary (%s)" % lo.weapon_id)
+			check(lo.ability_ids == fresh.abilities.slice(0, 2),
+				"a new class starts on its own abilities (%s)" % str(lo.ability_ids))
+			check(lo.ultimate_id == Db.default_ultimate(other), "a new class starts on its own ultimate (%s)" % lo.ultimate_id)
+			check(lo.attachments.is_empty() and lo.secondary_attachments.is_empty(),
+				"a new class clears the old attachments")
+			check(class_line.text.begins_with(fresh.display_name.to_upper()),
+				"the hub follows the class pick (%s)" % class_line.text)
+			check((class_page.get("_class_buttons") as Dictionary).has(other), "the class page rebuilt its cards")
+
+		# The footer and the ability screen agree about an open slot, wherever it was filled.
+		var deploy: Button = panel.get("_deploy")
+		var hint: Label = panel.get("_ability_hint")
+		check(not deploy.disabled, "deploy is available after the class reset")
+		(panel.get("_abilities_action") as Button).pressed.emit()
+		check(str(panel.get("_page")) == "abilities", "the abilities page opens for the slot check")
+		var boxes: Array = pages["abilities"].get("_ability_checks")
+		var live: ClassDef = Db.classes[lo.class_id]
+		check(boxes.size() == live.abilities.size(),
+			"the abilities page shows one box per ability (%d)" % boxes.size())
+		var equipped := -1
+		for i in boxes.size():
+			if (boxes[i] as CheckBox).button_pressed:
+				equipped = i
+				break
+		check(equipped >= 0, "the abilities page opens with a ticked ability")
+		if equipped >= 0:
+			(boxes[equipped] as CheckBox).button_pressed = false
+			check(lo.ability_ids.size() == 1, "clearing an ability leaves one slot open (%d)" % lo.ability_ids.size())
+			check(deploy.disabled, "deploy waits while a slot is open")
+			check(hint.visible and hint.text.contains("1 more"), "the footer names the open slot (%s)" % hint.text)
+			var filled := false
+			for i in boxes.size():
+				var cb: CheckBox = boxes[i]
+				if cb.visible and not cb.button_pressed:
+					cb.button_pressed = true
+					filled = true
+					break
+			check(filled and lo.ability_ids.size() == 2, "another ability closes the slot (%s)" % str(lo.ability_ids))
+			check(not deploy.disabled, "deploy comes back with a full kit")
+			check(not hint.visible, "the footer warning clears with the slot")
+			check(lo.is_valid(), "the edited loadout is still valid")
+		back.pressed.emit()
+		check(str(panel.get("_page")) == "main", "back returns to the hub after the slot check")
+
+		# Every fresh loadout phase — the next round, or a new match after leaving one —
+		# opens on the hub and rebinds the draft to the kit the match is carrying.
+		(panel.get("_weapons_action") as Button).pressed.emit()
+		check(str(panel.get("_page")) == "weapons", "a section is open before the new phase")
+		var saved_passive := Game.local_loadout.passive
+		lo.passive = Loadout.PASSIVES[0] if saved_passive != Loadout.PASSIVES[0] else Loadout.PASSIVES[1]
+		var dirty := lo.passive
+		check(dirty != saved_passive, "the draft carries a pick the match does not have")
+		Game.phase = Game.Phase.LIVE
+		await get_tree().process_frame
+		Game.phase = Game.Phase.LOADOUT
+		await get_tree().process_frame
+		await get_tree().process_frame
+		check(str(panel.get("_page")) == "main", "a new loadout phase opens on the hub")
+		check(_visible_pages(pages) == ["main"],
+			"a new loadout phase shows only the hub (%s)" % str(_visible_pages(pages)))
+		check(panel.loadout != lo, "a new loadout phase rebinds the draft")
+		check(panel.loadout.passive == saved_passive,
+			"a new loadout phase drops the un-deployed pick (%s, expected %s)" % [panel.loadout.passive, saved_passive])
+
+	Game.phase = previous_phase
+	Game.local_loadout = previous_loadout
+	layer.queue_free()
+	await get_tree().process_frame
+
+
+## A kit belongs to its class. Switching away and back, and relaunching the game, both come
+## back to what the player set up on that class rather than to its defaults, and the kits
+## survive a trip through the profile file.
+func _test_loadout_persistence() -> void:
+	print("[loadout persistence]")
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var previous_phase := Game.phase
+	var previous_loadout := Game.local_loadout
+	Game.phase = Game.Phase.LOADOUT
+	Game.mode = Db.mode("elimination")
+	Game.local_loadout = null
+	Profile.saved_loadouts.erase("ranger")
+	Profile.saved_loadouts.erase("vanguard")
+	Profile.last_class = "ranger"
+	Game._prepare_local_loadout()
+	check(Game.local_loadout != null and Game.local_loadout.class_id == "ranger",
+		"a launch opens the class that was last in play")
+	check(Game.local_loadout != null and Game.local_loadout.ultimate_id == Db.default_ultimate("ranger"),
+		"a class that was never set up opens on its defaults")
+
+	var panel = _instantiate_ui("res://ui/loadout.gd", layer)
+	check(panel != null, "loadout panel built for the persistence check")
+	if panel == null:
+		Game.phase = previous_phase
+		Game.local_loadout = previous_loadout
+		layer.queue_free()
+		return
+	panel.visible = true
+	panel.refresh()
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var pages: Dictionary = panel.get("_pages")
+	var lo: Loadout = panel.loadout
+	var uids: Array = Db.ultimates_for_class("ranger")
+	check(uids.size() >= 2, "the ranger offers more than one ultimate to pick between")
+	var upick := 1 if str(uids[0]) == lo.ultimate_id else 0
+	var ranger_ultimate := str(uids[upick])
+	(panel.get("_ultimate_option") as OptionButton).item_selected.emit(upick)
+	check(lo.ultimate_id == ranger_ultimate, "the ranger ultimate is picked on the hub (%s)" % lo.ultimate_id)
+	var passive_index := 2
+	(panel.get("_passive_option") as OptionButton).item_selected.emit(passive_index)
+	check(lo.passive == Loadout.PASSIVES[passive_index], "the ranger passive is picked on the hub")
+	check(Profile.saved_loadouts.has("ranger"), "a pick is written to the profile as it is made")
+	var stored: Dictionary = Profile.saved_loadouts.get("ranger", {})
+	check(str(stored.get("ultimate_id", "")) == ranger_ultimate, "the ranger ultimate reaches the profile")
+	check(str(stored.get("passive", "")) == Loadout.PASSIVES[passive_index], "the ranger passive reaches the profile")
+
+	# Switching away keeps the class being left and opens the new class on its own kit.
+	var class_page: Node = pages["class"]
+	var buttons: Dictionary = class_page.get("_class_buttons")
+	(panel.get("_class_action") as Button).pressed.emit()
+	(buttons["vanguard"] as Button).pressed.emit()
+	check(panel.loadout.class_id == "vanguard", "the switch lands on the vanguard (%s)" % panel.loadout.class_id)
+	check(panel.loadout.ultimate_id == Db.default_ultimate("vanguard"),
+		"a class first picked opens on its own defaults (%s)" % panel.loadout.ultimate_id)
+	check(panel.loadout.passive == Db.default_loadout("vanguard").passive,
+		"the new class does not inherit the old passive (%s)" % panel.loadout.passive)
+	check(Profile.saved_loadouts.has("vanguard"), "the new class gets its own slot in the profile")
+	check(Profile.last_class == "vanguard", "the class in play is stored (%s)" % Profile.last_class)
+	var vids: Array = Db.ultimates_for_class("vanguard")
+	var vpick := 1 if str(vids[0]) == panel.loadout.ultimate_id else 0
+	var vanguard_ultimate := str(vids[vpick])
+	(panel.get("_ultimate_option") as OptionButton).item_selected.emit(vpick)
+	check(panel.loadout.ultimate_id == vanguard_ultimate, "the vanguard ultimate is picked on the hub")
+
+	# Switching back restores the ranger's own kit, untouched by the vanguard's.
+	(panel.get("_class_action") as Button).pressed.emit()
+	(buttons["ranger"] as Button).pressed.emit()
+	check(panel.loadout.class_id == "ranger", "the switch back lands on the ranger (%s)" % panel.loadout.class_id)
+	check(panel.loadout.ultimate_id == ranger_ultimate,
+		"the ranger ultimate came back (%s, expected %s)" % [panel.loadout.ultimate_id, ranger_ultimate])
+	check(panel.loadout.passive == Loadout.PASSIVES[passive_index],
+		"the ranger passive came back (%s)" % panel.loadout.passive)
+	check(str((Profile.saved_loadouts.get("vanguard", {}) as Dictionary).get("ultimate_id", "")) == vanguard_ultimate,
+		"the vanguard kept its own pick while the ranger was back in play")
+	check(Profile.last_class == "ranger", "the class in play follows the switch (%s)" % Profile.last_class)
+
+	# A relaunch is a fresh process with no local loadout at all.
+	Game.local_loadout = null
+	Game._prepare_local_loadout()
+	check(Game.local_loadout != null and Game.local_loadout.class_id == "ranger",
+		"a relaunch opens the class that was last in play")
+	check(Game.local_loadout != null and Game.local_loadout.ultimate_id == ranger_ultimate,
+		"a relaunch restores the saved ultimate (%s)" % (Game.local_loadout.ultimate_id if Game.local_loadout != null else ""))
+	check(Game.local_loadout != null and Game.local_loadout.passive == Loadout.PASSIVES[passive_index],
+		"a relaunch restores the saved passive")
+
+	# And the kits really are on disk: what save() wrote is what _load() reads back.
+	Profile.save()
+	check(FileAccess.file_exists(Profile.path), "the profile is written to %s" % Profile.path)
+	Profile.saved_loadouts = {}
+	Profile.last_class = "ranger"
+	Profile._load()
+	check(Profile.saved_loadouts.has("ranger") and Profile.saved_loadouts.has("vanguard"),
+		"a reload brings every saved kit back")
+	check(Profile.last_class == "ranger", "a reload remembers the class in play (%s)" % Profile.last_class)
+	var reloaded: Loadout = Profile.loadout_for_class("ranger")
+	check(reloaded.ultimate_id == ranger_ultimate, "a reload restores the ultimate from disk (%s)" % reloaded.ultimate_id)
+	check(reloaded.passive == Loadout.PASSIVES[passive_index], "a reload restores the passive from disk (%s)" % reloaded.passive)
+
+	Game.phase = previous_phase
+	Game.local_loadout = previous_loadout
+	layer.queue_free()
+	await get_tree().process_frame
+
+
+func _visible_pages(pages: Dictionary) -> Array:
+	var out: Array = []
+	for key in pages:
+		if (pages[key] as Control).is_visible_in_tree():
+			out.append(str(key))
+	return out
 
 
 # --- movement ---------------------------------------------------------------

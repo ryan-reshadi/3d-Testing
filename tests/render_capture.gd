@@ -17,6 +17,8 @@ var problems: int = 0
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	Settings.allow_capture = false
+	# A blank profile of its own, so the captures never touch the player's saved kits.
+	Profile.use_scratch("user://profile_capture_test.json")
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT_DIR))
 
 	main = load("res://scenes/main.tscn").instantiate()
@@ -28,7 +30,15 @@ func _ready() -> void:
 	Game.start_offline("Operator")
 	Game.local_loadout = Db.default_loadout("vanguard")
 	await _settle(45)
+	# The loadout is one screen with four pages: the hub, then the three sections that
+	# replace it. Each gets its own root-level shot so the layout can be inspected.
 	await _shot("02_loadout")
+	for page in [["02a_class", "class"], ["02b_abilities", "abilities"], ["02c_weapons", "weapons"]]:
+		main.loadout.call("_show_page", str(page[1]), false)
+		await _settle(4)
+		await _shot(str(page[0]))
+	main.loadout.call("_show_page", "main", false)
+	await _settle(4)
 
 	Game.request_deploy(Game.local_loadout)
 	await _wait_phase(Game.Phase.LIVE, 15.0)
@@ -58,7 +68,7 @@ func _ready() -> void:
 	await _shot("05_death")
 
 	print("RENDER_SHOTS %d PROBLEMS %d" % [shots, problems])
-	get_tree().quit(1 if shots < 5 or problems > 0 else 0)
+	get_tree().quit(1 if shots < 8 or problems > 0 else 0)
 
 
 func _shot(name: String) -> void:

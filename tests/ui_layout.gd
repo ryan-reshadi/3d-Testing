@@ -32,6 +32,8 @@ func _ready() -> void:
 		get_window().content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 		await get_tree().process_frame
 	Settings.allow_capture = false
+	# A blank profile of its own, so the harness never touches the player's saved kits.
+	Profile.use_scratch("user://profile_layout_test.json")
 
 	var vp := get_viewport().get_visible_rect().size
 	_size_tag = "%dx%d" % [int(vp.x), int(vp.y)]
@@ -50,18 +52,42 @@ func _ready() -> void:
 	main.menu.call("_toggle_settings")
 	await _settle(4)
 
-	# Loadout between rounds: verify the two weapon tabs and the ultimate picker
-	# through the panel's own handlers before capturing it.
+	# Loadout between rounds: verify the hub and the three section screens through the
+	# panel's own handlers before capturing each one.
 	Game.start_offline("Operator")
 	Game.local_loadout = Db.default_loadout("vanguard")
 	await _settle(50)
-	_verify_loadout(main.loadout)
 	# The round can reach the field while the panel is being poked at; the loadout is
-	# what this shot is for, so open it the way the game opens it.
+	# what these shots are for, so open it the way the game opens it.
 	if not main.loadout.visible:
 		main.loadout.visible = true
-	await _settle(6)
-	await _screen("03_loadout", main.loadout)
+	await _settle(4)
+	_verify_loadout(main.loadout)
+	var loadout_shots := [
+		["03_loadout", "main"],
+		["03a_class", "class"],
+		["03b_abilities", "abilities"],
+		["03c_weapons", "weapons"],
+	]
+	for entry in loadout_shots:
+		main.loadout.call("_show_page", str(entry[1]), false)
+		await _settle(4)
+		await _screen(str(entry[0]), main.loadout)
+	main.loadout.call("_show_page", "main", false)
+	await _settle(4)
+
+	# Pausing is not a new loadout phase: the section being edited is still open after a
+	# resume, and only the hub is dropped by a real phase change.
+	main.loadout.call("_show_page", "weapons", false)
+	await _settle(2)
+	main.call("_set_paused", true)
+	await _settle(3)
+	main.call("_set_paused", false)
+	await _settle(3)
+	_check_result(str(main.loadout.get("_page")) == "weapons",
+		"pause: resuming keeps the section being edited")
+	main.loadout.call("_show_page", "main", false)
+	await _settle(2)
 
 	# Pause panel.
 	main.overlays.show_pause(true)
@@ -101,6 +127,20 @@ func _ready() -> void:
 	await _settle(20)
 	await _screen("06_result", main.overlays)
 
+	# Leaving a match and starting another reopens the loadout on the hub, whichever
+	# section was on screen when the last one ended.
+	main.loadout.call("_show_page", "weapons", false)
+	await _settle(2)
+	main.overlays.show_result(false)
+	Game.leave_to_menu("")
+	await _settle(8)
+	Game.start_offline("Operator")
+	await _settle(40)
+	_check_result(main.loadout.visible, "restart: the loadout panel comes back after leaving")
+	_check_result(str(main.loadout.get("_page")) == "main", "restart: the loadout opens on the hub")
+	_check_result(_visible_pages(main.loadout.get("_pages")) == ["main"],
+		"restart: only the hub is on screen (%s)" % str(_visible_pages(main.loadout.get("_pages"))))
+
 	print("--- %d checks, %d failures, %d shots ---" % [checks, failures.size(), shots])
 	for f in failures:
 		print("FAILED: %s" % f)
@@ -116,15 +156,126 @@ func _verify_loadout(panel: Control) -> void:
 	_check_result(lo != null, "loadout: the panel holds a loadout")
 	if lo == null:
 		return
-	var weapon_opt: OptionButton = panel.get("_weapon_option")
+	var pages: Dictionary = panel.get("_pages")
+	var host: Control = panel.get("_page_host")
+	var back: Button = panel.get("_back")
 	var ultimate_opt: OptionButton = panel.get("_ultimate_option")
 	var desc: Label = panel.get("_ultimate_desc")
-	var attach: Dictionary = panel.get("_attach_options")
-	var primary_tab: Button = panel.get("_primary_tab")
-	var secondary_tab: Button = panel.get("_secondary_tab")
+
+	# The hub opens the screen, shows the kit it is holding and hides the way back.
+	_check_result(str(panel.get("_page")) == "main", "loadout: opens on the hub")
+	_check_result(_visible_pages(pages) == ["main"], "loadout: only the hub is visible (%s)" % str(_visible_pages(pages)))
+	_check_result(not back.visible, "loadout: the hub hides the back button")
+	_check_result((pages["main"] as Control).size == host.size and host.size.x > 0.0,
+		"loadout: the hub fills the page host (%s of %s)" % [str((pages["main"] as Control).size), str(host.size)])
+	var cls: ClassDef = Db.classes.get(lo.class_id)
+	_check_result(cls != null, "loadout: the class id resolves")
+	if cls == null:
+		return
+	var class_line: Label = panel.get("_class_summary")
+	_check_result(class_line.text.begins_with(cls.display_name.to_upper()),
+		"loadout: the hub names '%s' (got '%s')" % [cls.display_name, class_line.text])
+	_check_result(class_line.text.contains("%d armour" % cls.armor), "loadout: the hub shows the armour pool")
+	_check_result((panel.get("_role_line") as Label).text.begins_with("SQUAD ROLE"),
+		"loadout: the hub shows the squad role")
+	var abilities_line: Label = panel.get("_abilities_summary")
+	var g0: GadgetDef = Db.gadget(str(lo.ability_ids[0]))
+	_check_result(g0 != null and abilities_line.text.contains(g0.display_name),
+		"loadout: the hub names the equipped abilities (got '%s')" % abilities_line.text)
+	var weapons_line: Label = panel.get("_weapons_summary")
+	_check_result(weapons_line.text.contains(Db.weapons[lo.weapon_id].display_name.to_upper()),
+		"loadout: the hub names the primary (got '%s')" % weapons_line.text)
+	_check_result(weapons_line.text.contains(Db.weapons[lo.secondary_id].display_name.to_upper()),
+		"loadout: the hub names the secondary (got '%s')" % weapons_line.text)
+
+	# Ultimate and passive are chosen on the hub, not behind a section.
+	var uids: Array = Db.ultimates_for_class(lo.class_id)
+	_check_result(uids.size() >= 2, "loadout: the class offers at least two ultimates")
+	_check_result(ultimate_opt.item_count == uids.size(),
+		"loadout: the ultimate picker lists %d option(s)" % uids.size())
+	var u0: UltimateDef = Db.ultimate(lo.ultimate_id)
+	_check_result(u0 != null, "loadout: the selected ultimate resolves")
+	if u0 == null:
+		return
+	_check_result(_selected_text(ultimate_opt).begins_with(u0.display_name),
+		"loadout: the picker shows '%s' (got '%s')" % [u0.display_name, _selected_text(ultimate_opt)])
+	_check_result(desc.visible and desc.text.begins_with(u0.description),
+		"loadout: the description shows '%s'" % u0.display_name)
+	_check_result(desc.text.contains("%.0fs alone" % u0.charge_time),
+		"loadout: the charge line shows the %ds time charge" % int(u0.charge_time))
+	_check_result(desc.text.contains("+%d%% per 100 damage" % int(round(u0.charge_per_damage * 10000.0))),
+		"loadout: the charge line shows the damage rate")
+	var pick := 1 if str(uids[0]) == lo.ultimate_id else 0
+	ultimate_opt.select(pick)
+	ultimate_opt.item_selected.emit(pick)
+	var u1: UltimateDef = Db.ultimate(str(uids[pick]))
+	_check_result(lo.ultimate_id == u1.id, "loadout: choosing '%s' stores it" % u1.display_name)
+	_check_result(_selected_text(ultimate_opt).begins_with(u1.display_name),
+		"loadout: the picker switched to '%s'" % u1.display_name)
+	_check_result(desc.text.begins_with(u1.description),
+		"loadout: the description switched to '%s'" % u1.display_name)
+	_check_result(desc.text.contains("%.0fs alone" % u1.charge_time),
+		"loadout: the description shows the new %.0fs charge" % u1.charge_time)
+	_selected_ultimate = u1.id
+	var passive: OptionButton = panel.get("_passive_option")
+	var pid := 2 if lo.passive != Loadout.PASSIVES[2] else 1
+	passive.select(pid)
+	passive.item_selected.emit(pid)
+	_check_result(lo.passive == Loadout.PASSIVES[pid], "loadout: the hub passive pick stores (%s)" % lo.passive)
+	_check_result(passive.selected == pid, "loadout: the passive picker shows the chosen passive")
+
+	# The class picker is its own screen: every class is listed, the one in play is
+	# marked, and going back changes nothing.
+	(panel.get("_class_action") as Button).pressed.emit()
+	_check_result(str(panel.get("_page")) == "class", "loadout: CHANGE CLASS opens the class page")
+	_check_result(_visible_pages(pages) == ["class"],
+		"loadout: the class page replaces the hub (%s)" % str(_visible_pages(pages)))
+	_check_result(back.visible, "loadout: the class page offers a back button")
+	var class_page: Node = pages["class"]
+	var class_buttons: Dictionary = class_page.get("_class_buttons")
+	_check_result(class_buttons.size() == Db.class_order.size(),
+		"loadout: the class page lists %d classes (got %d)" % [Db.class_order.size(), class_buttons.size()])
+	for cid in Db.class_order:
+		var card_button: Button = class_buttons.get(cid, null)
+		var selected: bool = str(cid) == lo.class_id
+		_check_result(card_button != null and card_button.text == ("SELECTED" if selected else "SELECT"),
+			"loadout: the %s card reads '%s'" % [str(cid), card_button.text if card_button != null else "<missing>"])
+		_check_result(card_button == null or card_button.disabled == selected,
+			"loadout: only the class in play is a settled card")
+	back.pressed.emit()
+	_check_result(str(panel.get("_page")) == "main", "loadout: back returns to the hub")
+	_check_result(_visible_pages(pages) == ["main"], "loadout: the hub is the only page after back")
+
+	# The ability screen owns the pooled checkboxes and the slot count.
+	(panel.get("_abilities_action") as Button).pressed.emit()
+	_check_result(str(panel.get("_page")) == "abilities", "loadout: EDIT ABILITIES opens the abilities page")
+	var abilities_page: Node = pages["abilities"]
+	var boxes: Array = abilities_page.get("_ability_checks")
+	_check_result(boxes.size() == cls.abilities.size(),
+		"loadout: the abilities page shows one box per ability (got %d)" % boxes.size())
+	for i in boxes.size():
+		var cb: CheckBox = boxes[i]
+		_check_result(cb.button_pressed == lo.ability_ids.has(str(cls.abilities[i])),
+			"loadout: the %s box matches the loadout" % str(cls.abilities[i]))
+	_check_result((abilities_page.get("_slots") as Label).text.contains("%d / 2" % lo.ability_ids.size()),
+		"loadout: the abilities page counts the slots")
+	back.pressed.emit()
+	_check_result(str(panel.get("_page")) == "main", "loadout: back returns from the abilities page")
+
+	# Weapon customisation, opened the way a player opens it.
+	(panel.get("_weapons_action") as Button).pressed.emit()
+	_check_result(str(panel.get("_page")) == "weapons", "loadout: CUSTOMISE WEAPONS opens the weapons page")
+	_check_result(_visible_pages(pages) == ["weapons"],
+		"loadout: the weapons page replaces the hub (%s)" % str(_visible_pages(pages)))
+	_check_result(back.visible, "loadout: the weapons page offers a back button")
+	var weapons: Node = pages["weapons"]
+	var weapon_opt: OptionButton = weapons.get("_weapon_option")
+	var attach: Dictionary = weapons.get("_attach_options")
+	var primary_tab: Button = weapons.get("_primary_tab")
+	var secondary_tab: Button = weapons.get("_secondary_tab")
 
 	# PRIMARY is the opening tab and edits the primary weapon.
-	_check_result(panel.get("_editing_secondary") == false, "loadout: opens on the PRIMARY tab")
+	_check_result(weapons.get("_editing_secondary") == false, "loadout: opens on the PRIMARY tab")
 	_check_result(primary_tab.visible and secondary_tab.visible, "loadout: both weapon tabs are visible")
 	_check_result(_tab_is_active(primary_tab) and not _tab_is_active(secondary_tab),
 		"loadout: PRIMARY carries the active tab style at open")
@@ -138,7 +289,7 @@ func _verify_loadout(panel: Control) -> void:
 
 	# The secondary tab retargets the weapon picker and the five attachment rows.
 	secondary_tab.pressed.emit()
-	_check_result(panel.get("_editing_secondary") == true, "loadout: SECONDARY switches the editor")
+	_check_result(weapons.get("_editing_secondary") == true, "loadout: SECONDARY switches the editor")
 	_check_result(_tab_is_active(secondary_tab) and not _tab_is_active(primary_tab),
 		"loadout: the active tab style moves to SECONDARY")
 	var secondary: WeaponDef = Db.weapons.get(lo.secondary_id)
@@ -170,7 +321,7 @@ func _verify_loadout(panel: Control) -> void:
 
 	# Back to PRIMARY: its own rows are untouched by the secondary edit.
 	primary_tab.pressed.emit()
-	_check_result(panel.get("_editing_secondary") == false, "loadout: PRIMARY returns to the primary editor")
+	_check_result(weapons.get("_editing_secondary") == false, "loadout: PRIMARY returns to the primary editor")
 	_check_result(_tab_is_active(primary_tab) and not _tab_is_active(secondary_tab),
 		"loadout: the active tab style returns to PRIMARY")
 	_check_result(_selected_text(weapon_opt).begins_with(primary.display_name),
@@ -182,7 +333,7 @@ func _verify_loadout(panel: Control) -> void:
 
 	# Back to SECONDARY: the edit is still selected there.
 	secondary_tab.pressed.emit()
-	_check_result(panel.get("_editing_secondary") == true, "loadout: SECONDARY switches back")
+	_check_result(weapons.get("_editing_secondary") == true, "loadout: SECONDARY switches back")
 	_check_result(_tab_is_active(secondary_tab) and not _tab_is_active(primary_tab),
 		"loadout: the active tab style is back on SECONDARY")
 	_check_result(_selected_text(weapon_opt).begins_with(secondary.display_name),
@@ -192,54 +343,30 @@ func _verify_loadout(panel: Control) -> void:
 		_check_result(srow.selected == 1 and str(lo.secondary_attachments.get(_picked_slot, "")) == _picked_attachment,
 			"loadout: the secondary's %s edit survived the tab switch" % _picked_slot)
 
-	# Ultimate picker: content follows the selected definition, and choosing another
-	# option through the real signal updates both the model and the description.
-	var uids: Array = Db.ultimates_for_class(lo.class_id)
-	_check_result(uids.size() >= 2, "loadout: the class offers at least two ultimates")
-	_check_result(ultimate_opt.item_count == uids.size(),
-		"loadout: the ultimate picker lists %d option(s)" % uids.size())
-	var u0: UltimateDef = Db.ultimate(lo.ultimate_id)
-	_check_result(u0 != null, "loadout: the selected ultimate resolves")
-	if u0 == null:
-		return
-	_check_result(_selected_text(ultimate_opt).begins_with(u0.display_name),
-		"loadout: the picker shows '%s' (got '%s')" % [u0.display_name, _selected_text(ultimate_opt)])
-	_check_result(desc.visible and desc.text.begins_with(u0.description),
-		"loadout: the description shows '%s'" % u0.display_name)
-	_check_result(desc.text.contains("%.0fs alone" % u0.charge_time),
-		"loadout: the charge line shows the %ds time charge" % int(u0.charge_time))
-	_check_result(desc.text.contains("+%d%% per 100 damage" % int(round(u0.charge_per_damage * 10000.0))),
-		"loadout: the charge line shows the damage rate")
-
-	var pick := 1 if str(uids[0]) == lo.ultimate_id else 0
-	ultimate_opt.select(pick)
-	ultimate_opt.item_selected.emit(pick)
-	var u1: UltimateDef = Db.ultimate(str(uids[pick]))
-	_check_result(lo.ultimate_id == u1.id, "loadout: choosing '%s' stores it" % u1.display_name)
-	_check_result(_selected_text(ultimate_opt).begins_with(u1.display_name),
-		"loadout: the picker switched to '%s'" % u1.display_name)
-	_check_result(desc.text.begins_with(u1.description),
-		"loadout: the description switched to '%s'" % u1.display_name)
-	_check_result(desc.text.contains("%.0fs alone" % u1.charge_time),
-		"loadout: the description shows the new %.0fs charge" % u1.charge_time)
-	_selected_ultimate = u1.id
-
 	# The line under the five rows: a hovered row shows its own slot, and a pick shows
 	# the option's own description while clearing brings the fallback back.
-	_verify_attachment_desc(panel, lo, attach)
-	_verify_stats_delta(panel, lo)
+	_verify_attachment_desc(weapons, lo, attach)
+	_verify_stats_delta(weapons, lo)
+
+	# The section hands the hub back with its own picks untouched: editing a weapon did
+	# not move the ultimate or the passive the hub is holding.
+	back.pressed.emit()
+	_check_result(str(panel.get("_page")) == "main", "loadout: back returns from the weapons page")
+	_check_result(_visible_pages(pages) == ["main"], "loadout: the hub is the only page after back")
+	_check_result(lo.ultimate_id == u1.id, "loadout: the weapons section left the ultimate alone")
+	_check_result(lo.passive == Loadout.PASSIVES[pid], "loadout: the weapons section left the passive alone")
 
 
 ## Every description in data has to be reachable in the one line under the rows: the
 ## hovered slot shows even when empty, and a pick shows the option's description.
-func _verify_attachment_desc(panel: Control, lo: Loadout, attach: Dictionary) -> void:
-	var line: Label = panel.get("_attach_desc")
+func _verify_attachment_desc(weapons: Node, lo: Loadout, attach: Dictionary) -> void:
+	var line: Label = weapons.get("_attach_desc")
 	_check_result(line != null and line.is_visible_in_tree(), "loadout: the attachment description line exists")
 	if line == null:
 		return
 	# The primary is the weapon this part edits, and the tab on the right is the only
 	# way the rows and the stats readout both target the same weapon.
-	var primary_tab: Button = panel.get("_primary_tab")
+	var primary_tab: Button = weapons.get("_primary_tab")
 	primary_tab.pressed.emit()
 	var slot := ""
 	var row: HBoxContainer = null
@@ -274,14 +401,14 @@ func _verify_attachment_desc(panel: Control, lo: Loadout, attach: Dictionary) ->
 
 ## A pick has to show what it did to the numbers: the readout compares the weapon with
 ## nothing mounted to the same weapon with the option, and clearing drops the diff again.
-func _verify_stats_delta(panel: Control, lo: Loadout) -> void:
-	var label: Label = panel.get("_stats_label")
-	var row_opt: OptionButton = panel.get("_attach_options").get("mag") as OptionButton
+func _verify_stats_delta(weapons: Node, lo: Loadout) -> void:
+	var label: Label = weapons.get("_stats_label")
+	var row_opt: OptionButton = weapons.get("_attach_options").get("mag") as OptionButton
 	_check_result(label != null, "loadout: the stats readout exists")
 	_check_result(row_opt != null and row_opt.item_count > 1, "loadout: the mag row offers an option")
 	if label == null or row_opt == null or row_opt.item_count <= 1:
 		return
-	var primary_tab: Button = panel.get("_primary_tab")
+	var primary_tab: Button = weapons.get("_primary_tab")
 	primary_tab.pressed.emit()
 	var def: WeaponDef = Db.weapons.get(lo.weapon_id, null)
 	var ids: Array = Db.attachments_for(lo.weapon_id, "mag")
@@ -424,6 +551,15 @@ func _selected_text(opt: OptionButton) -> String:
 	if opt.selected < 0 or opt.selected >= opt.item_count:
 		return ""
 	return opt.get_item_text(opt.selected)
+
+
+## The ids of the pages that are on screen: exactly one while the screen is behaving.
+func _visible_pages(pages: Dictionary) -> Array:
+	var out: Array = []
+	for key in pages:
+		if (pages[key] as Control).is_visible_in_tree():
+			out.append(str(key))
+	return out
 
 
 ## UIStyle.style_button paints the active tab's normal box with the accent border.

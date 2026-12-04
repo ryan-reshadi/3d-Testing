@@ -149,11 +149,11 @@ func join_match(address: String, port: int = Net.DEFAULT_PORT) -> int:
 	return OK
 
 
+## A relaunch opens the class the player last set up, with the kit saved under that class,
+## instead of always starting over on the ranger's defaults.
 func _prepare_local_loadout() -> void:
 	if local_loadout == null:
-		local_loadout = Profile.saved_loadout("ranger")
-	if local_loadout == null:
-		local_loadout = Db.default_loadout("ranger")
+		local_loadout = Profile.loadout_for_class(Profile.last_class)
 	local_loadout.sanitize()
 
 

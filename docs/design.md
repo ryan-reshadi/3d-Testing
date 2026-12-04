@@ -110,6 +110,42 @@ it earlier. Casting spends the whole meter and resets with the next round.
 | Support | Sanctuary Field | 9 m field, 20 s: ammo + 25 armour | 150 s / 0.0010 |
 | Support | Vigil Sweep | reveals every enemy for 6 s | 130 s / 0.0012 |
 
+## Loadout screen
+
+The between-round loadout is one screen with four pages, and only one of them is ever on
+screen: a hub that shows the whole kit, and the three sections that replace it.
+
+- **Hub** — the class and the squad role it takes, the two equipped abilities, both weapons
+  with their magazines, and the ultimate and passive pickers. Every section is a card
+  carrying the live pick and the button that opens it, so the kit can be read without
+  opening anything. The right-hand column keeps a reserved card for sections that come
+  later; adding one is a single call and it inherits the layout.
+- **Select class** — every operator as a card: its role, armour, speed and the weapons it
+  may carry. Picking one applies it and returns to the hub. Every class keeps its own kit:
+  leaving one writes the draft back under that class, and picking it up again opens the
+  weapons, attachments, abilities, ultimate and passive it was left with. A class opens on
+  its defaults only the first time it is ever picked, so nothing from another class leaks in.
+- **Abilities** — the class's four abilities with their descriptions and timings, two slots.
+  Clicking picks, clicking again clears, and a third pick evicts the ability chosen first.
+- **Weapon customisation** — primary and secondary tabs over the same five attachment rows,
+  each weapon keeping its own attachments, and the stat readout comparing the weapon with
+  nothing mounted to the build being edited.
+
+The header and the deploy footer stay on every page: deploy is always one click (or Enter)
+away, an open ability slot greys it out, and the reason sits under it. Backspace walks back
+to the hub; Escape still opens the pause menu.
+
+The screen opens on the hub every time a loadout phase begins — the first round, the next
+round, or a new match after leaving one — and rebinds the draft to the kit the match is
+carrying, so a pick that was never deployed does not return with the next round. Pausing is
+not a phase change, so the section being edited and its edits survive a resume.
+
+Kits are kept per class in the profile (`user://profile.json`, keyed by class id), written as
+a pick is made and again, sanitised, when it deploys. The class in play is stored alongside
+them, so a relaunch opens the operator last set up with the kit saved for it instead of
+starting over on the ranger's defaults. Switching class back and forth is therefore
+lossless: each class holds whatever it was last left with.
+
 ## Weapons
 
 | Weapon | Damage | RPM | Mag | Reload | ADS | Zoom | Falloff |
@@ -141,8 +177,8 @@ multiplicatively first, then additively, then clamp. Examples: drum + extended m
 Every option changes the weapon on the model, not just in the numbers: `AttachmentDef.look`
 selects the build (irons with a bead on the sight line, a reflex hood or the open 3x/4x
 tube; a compensator, suppressor or brake; an angled, vertical or laser grip; a 3-segment,
-4-segment, quick or drum magazine; a long, short or heavy barrel), and the loadout panel
-prints that option's description under the five rows. All of it is on the same model for the
+4-segment, quick or drum magazine; a long, short or heavy barrel), and the weapon screen
+of the loadout prints that option's description under the five rows. All of it is on the same model for the
 first-person view and the third-person pawn.
 
 ### Team fire
@@ -210,5 +246,6 @@ cover distance, whether it is suppressing, the squad's focus target, and path re
 ## Progression (light RPG layer)
 
 Kills and round wins award XP; levels gate nothing in this build (all attachments are
-available), so balance testing is not blocked by unlocks. XP, K/D and saved loadouts persist
-in `user://profile.json`.
+available), so balance testing is not blocked by unlocks. XP, K/D and the saved loadouts
+persist in `user://profile.json` — one kit per class, plus the class last in play, which a
+relaunch opens on.
