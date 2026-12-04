@@ -117,8 +117,9 @@ multiplicatively first, then additively, then clamp. Examples: drum + extended m
 Every option changes the weapon on the model, not just in the numbers: `AttachmentDef.look`
 selects the build (irons with a bead on the sight line, a reflex hood or the open 3x/4x
 tube; a compensator, suppressor or brake; an angled, vertical or laser grip; a 3-segment,
-4-segment, quick or drum magazine; a long, short or heavy barrel). All of it is on the same
-model for the first-person view and the third-person pawn.
+4-segment, quick or drum magazine; a long, short or heavy barrel), and the loadout panel
+prints that option's description under the five rows. All of it is on the same model for the
+first-person view and the third-person pawn.
 
 ### Team fire
 

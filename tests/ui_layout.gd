@@ -224,6 +224,52 @@ func _verify_loadout(panel: Control) -> void:
 		"loadout: the description shows the new %.0fs charge" % u1.charge_time)
 	_selected_ultimate = u1.id
 
+	# The line under the five rows: a hovered row shows its own slot, and a pick shows
+	# the option's own description while clearing brings the fallback back.
+	_verify_attachment_desc(panel, lo, attach)
+
+
+## Every description in data has to be reachable in the one line under the rows: the
+## hovered slot shows even when empty, and a pick shows the option's description.
+func _verify_attachment_desc(panel: Control, lo: Loadout, attach: Dictionary) -> void:
+	var line: Label = panel.get("_attach_desc")
+	_check_result(line != null and line.is_visible_in_tree(), "loadout: the attachment description line exists")
+	if line == null:
+		return
+	# The primary is the weapon this part edits, and the tab on the right is the only
+	# way the rows and the stats readout both target the same weapon.
+	var primary_tab: Button = panel.get("_primary_tab")
+	primary_tab.pressed.emit()
+	var slot := ""
+	var row: HBoxContainer = null
+	var opt: OptionButton = null
+	for s in Loadout.SLOTS:
+		var o: OptionButton = attach[s]
+		if o.item_count > 1:
+			slot = str(s)
+			opt = o
+			row = o.get_parent() as HBoxContainer
+			break
+	_check_result(slot != "", "loadout: a row offers an option to describe")
+	if slot == "" or row == null:
+		return
+	var none := "%s · None" % slot.to_upper()
+	row.mouse_entered.emit()
+	_check_result(line.text.begins_with(none),
+		"loadout: hovering the empty %s row shows '%s' (got '%s')" % [slot, none, line.text])
+	var list: Array = Db.attachments_for(lo.weapon_id, slot)
+	opt.select(1)
+	opt.item_selected.emit(1)
+	var a: AttachmentDef = list[0]
+	_check_result(line.text.begins_with("%s · %s" % [slot.to_upper(), a.display_name]),
+		"loadout: picking '%s' shows it in the description line (got '%s')" % [a.display_name, line.text])
+	_check_result(line.text.contains(a.description),
+		"loadout: the line carries '%s'" % a.description)
+	opt.select(0)
+	opt.item_selected.emit(0)
+	_check_result(line.text.begins_with(none),
+		"loadout: clearing the %s row returns the fallback (got '%s')" % [slot, line.text])
+
 
 ## Every attachment row must list exactly this weapon's options and select the
 ## attachment stored in `chosen`, or None.

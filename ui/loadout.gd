@@ -14,6 +14,9 @@ var _ability_checks: Array = []
 var _ability_descs: Array = []
 var _ability_hint: Label
 var _attach_options: Dictionary = {}
+## One shared line under the five rows: the attachment last hovered or edited, and
+## what it does. Five extra rows would not fit the fixed panel, so one line serves them.
+var _attach_desc: Label
 var _stats_label: Label
 var _header: Label
 var _deploy: Button
@@ -21,6 +24,15 @@ var _class_buttons: Dictionary = {}
 var _primary_tab: Button
 var _secondary_tab: Button
 var _editing_secondary: bool = false
+
+## What each empty slot means, so the description line never goes blank.
+const SLOT_FALLBACK := {
+	"optic": "no optic. The weapon keeps its default sight.",
+	"muzzle": "no muzzle device. The report is unmasked.",
+	"grip": "no grip. The weapon keeps its stock hold.",
+	"mag": "the standard magazine.",
+	"barrel": "the standard barrel.",
+}
 
 
 func _ready() -> void:
@@ -45,7 +57,9 @@ func _build() -> void:
 	center.add_child(panel)
 
 	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 12)
+	# Tighter than the 12 px it used: the description line and the stats diff need
+	# rows of their own inside the fixed 1060x600 panel.
+	root.add_theme_constant_override("separation", 10)
 	panel.add_child(root)
 
 	_header = UIStyle.make_label("LOADOUT", 24, UIStyle.ACCENT)
@@ -122,7 +136,7 @@ func _build() -> void:
 	# --- right column: weapons + attachments + stats ------------------------
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right.add_theme_constant_override("separation", 8)
+	right.add_theme_constant_override("separation", 6)
 	cols.add_child(right)
 
 	var tabs := HBoxContainer.new()
@@ -139,16 +153,26 @@ func _build() -> void:
 	_secondary_tab.pressed.connect(func() -> void: _set_editing_secondary(true))
 	tabs.add_child(_secondary_tab)
 
-	right.add_child(UIStyle.make_label("WEAPON", 13, UIStyle.DIM))
+	# The picker and its heading share one row: the heading used to be a row of its own,
+	# and the line under the attachment rows needs that height.
+	var weapon_row := HBoxContainer.new()
+	weapon_row.add_theme_constant_override("separation", 8)
+	right.add_child(weapon_row)
+	var weapon_label := UIStyle.make_label("WEAPON", 13, UIStyle.DIM)
+	weapon_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	weapon_row.add_child(weapon_label)
 	_weapon_option = OptionButton.new()
+	_weapon_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_weapon_option.item_selected.connect(_on_weapon_selected)
-	right.add_child(_weapon_option)
+	weapon_row.add_child(_weapon_option)
 
 	right.add_child(UIStyle.separator())
 	right.add_child(UIStyle.make_label("ATTACHMENTS  (to the weapon being edited)", 13, UIStyle.DIM))
 	for slot in Loadout.SLOTS:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
+		row.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.mouse_entered.connect(func() -> void: _show_attachment_desc(str(slot)))
 		right.add_child(row)
 		var label := UIStyle.make_label(slot.capitalize(), 12, UIStyle.DIM)
 		label.custom_minimum_size = Vector2(80, 0)
@@ -158,6 +182,10 @@ func _build() -> void:
 		opt.item_selected.connect(func(idx: int) -> void: _on_attachment_selected(slot, idx))
 		row.add_child(opt)
 		_attach_options[slot] = opt
+	# Description of the row last hovered or edited, directly under the five rows.
+	_attach_desc = UIStyle.make_label("", 11, UIStyle.DIM)
+	_attach_desc.clip_text = true
+	right.add_child(_attach_desc)
 
 	right.add_child(UIStyle.separator())
 	_stats_label = UIStyle.make_label("", 13, UIStyle.TEXT)
@@ -333,17 +361,40 @@ func _rebuild_attachments() -> void:
 		opt.select(selected)
 		if selected == 0:
 			dict.erase(slot)
+	# Default to the first row with something mounted, else the optic row, so the line
+	# never opens blank.
+	var first := ""
+	for slot in Loadout.SLOTS:
+		if dict.has(slot):
+			first = slot
+			break
+	_show_attachment_desc(first if first != "" else "optic")
+
+
+## One line for the row last hovered or edited: what is mounted there and what it does.
+## A slot with nothing mounted explains what nothing means instead of going blank.
+func _show_attachment_desc(slot: String) -> void:
+	if _attach_desc == null or loadout == null:
+		return
+	var current := str(_editing_dict().get(slot, ""))
+	var att: AttachmentDef = Db.attachments.get(current, null)
+	if att == null:
+		_attach_desc.text = "%s · None — %s" % [slot.to_upper(), str(SLOT_FALLBACK.get(slot, "Nothing mounted."))]
+		return
+	_attach_desc.text = "%s · %s — %s" % [slot.to_upper(), att.display_name, att.description]
 
 
 func _on_attachment_selected(slot: String, index: int) -> void:
 	var dict := _editing_dict()
 	if index <= 0:
 		dict.erase(slot)
+		_show_attachment_desc(slot)
 		_update_stats()
 		return
 	var list := Db.attachments_for(_editing_weapon_id(), slot)
 	if index - 1 < list.size():
 		dict[slot] = (list[index - 1] as AttachmentDef).id
+	_show_attachment_desc(slot)
 	_update_stats()
 	Audio.play_ui("ui_click")
 
