@@ -219,7 +219,7 @@ func ready(i: int) -> bool:
 	if g == null:
 		return false
 	# An active shield is not "ready" again: the key re-lowers it instead of recasting.
-	if (g.kind == "shield" or g.kind == "deflect") and _active_slot(g.kind) >= 0:
+	if (g.kind == "shield" or g.kind == "deflect") and has_active(g.kind):
 		return false
 	if g.kind == "medbeam":
 		return _channel_slot != i and float(charges[i]) > CHARGE_MIN
@@ -312,7 +312,7 @@ func use(index: int) -> bool:
 		return false
 	# A second press on a live shield lowers it early. The slot is not spent twice: its
 	# cooldown starts on this close, exactly as it would on a timeout or a break.
-	if (g.kind == "shield" or g.kind == "deflect") and _active_slot(g.kind) >= 0:
+	if (g.kind == "shield" or g.kind == "deflect") and has_active(g.kind):
 		close_shield(g.kind)
 		Game.request_shield_close(pawn, g.kind)
 		Events.hud_toast.emit("%s closed" % g.display_name)
@@ -634,14 +634,6 @@ func _set_active(index: int, g: GadgetDef) -> void:
 		return
 	_active_until[index] = _now() + g.duration
 	_active_kind[index] = g.kind
-
-
-## Index of the slot currently holding a live `kind` shield, or -1.
-func _active_slot(kind: String) -> int:
-	for i in _active_until.size():
-		if str(_active_kind[i]) == kind and _active_left(i) > 0.0:
-			return i
-	return -1
 
 
 ## Lowers a shield and starts the cooldown it was holding back. Safe to call when no

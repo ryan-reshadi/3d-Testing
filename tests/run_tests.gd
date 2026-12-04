@@ -2664,8 +2664,8 @@ func _test_class_abilities() -> void:
 	approx(sentinel.health.hp, sentinel_hp, 0.001, "the deflection pane stops the round")
 	check(shooter.health.hp < shooter_hp, "the deflection sends the round back at its shooter")
 	var deflect_pane := _shot_shield(sentinel, "deflect")
-	check(deflect_pane != null and not deflect_pane.breakable,
-		"the deflection pane cannot be broken by damage")
+	check(deflect_pane != null and deflect_pane.max_hp <= 0.0,
+		"the deflection pane carries no health to break")
 	if deflect_pane != null:
 		deflect_pane.take_damage(10000.0)
 		check(is_instance_valid(deflect_pane) and not deflect_pane.is_queued_for_deletion(),

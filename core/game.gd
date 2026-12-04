@@ -867,8 +867,7 @@ func _resolve_shot(shooter: Pawn, origin: Vector3, dir: Vector3, blight: bool = 
 	# A deflection pane throws the round back at whoever fired it, then the bullet is gone.
 	# Its health, like a mobile shield's, is spent by the same hit.
 	if collider != null and collider.has_method("deflect_shot"):
-		var shield_damage := shooter.stats.damage_at(origin.distance_to(pos)) * shooter.stats.shield_damage_mult
-		collider.call("deflect_shot", shooter, pos, shield_damage)
+		collider.call("deflect_shot", shooter, pos)
 		return
 	# A blighted round stains whatever it landed on, wall or body alike.
 	if blight:

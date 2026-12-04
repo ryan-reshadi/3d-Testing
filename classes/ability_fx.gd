@@ -89,7 +89,8 @@ class DroneNode extends Node3D:
 ## A pane is a shield construct with a health meter: enemy rounds eat into it, the glass
 ## cracks and reddens as it fails, and emptying it closes the shield at once. The ability
 ## that raised it starts its cooldown from that close, not from the cast. A pane built with
-## no health (the Precise Deflection mirror) is a construct enemy fire cannot break.
+## no health (the Precise Deflection mirror) is a construct enemy fire cannot break, so it
+## carries no wear to show and builds none of the meshes that would show it.
 class ShieldBody extends StaticBody3D:
 	const CRACK_COUNT := 9
 
@@ -103,10 +104,10 @@ class ShieldBody extends StaticBody3D:
 	var hide_gun: bool = false
 	## Which shield ability raised this pane ("shield" or "deflect").
 	var kind: String = "shield"
+	## Health pool of the construct. 0 means fire cannot break this pane at all, and it has
+	## no wear to show, so `_pane_mat`, `_rim_mat` and `_cracks` are never built for it.
 	var max_hp: float = 180.0
 	var hp: float = 180.0
-	## False for a construct with no health pool: damage is simply shrugged off.
-	var breakable: bool = true
 	var _pane_mat: StandardMaterial3D
 	var _rim_mat: StandardMaterial3D
 	var _base_tint: Color = Color(0.3, 0.8, 1.0)
@@ -123,7 +124,6 @@ class ShieldBody extends StaticBody3D:
 		pass_team = p_pass_team
 		speed_mult = p_speed
 		hide_gun = p_hide_gun
-		breakable = p_hp > 0.0
 		max_hp = maxf(0.0, p_hp)
 		hp = max_hp
 		collision_layer = Kit.SHIELD_LAYER
@@ -136,16 +136,14 @@ class ShieldBody extends StaticBody3D:
 
 	## 0 on a fresh pane, 1 when it is about to give way. An unbreakable pane never ages.
 	func damage_ratio() -> float:
-		if not breakable:
+		if max_hp <= 0.0:
 			return 0.0
-		return clampf(1.0 - hp / maxf(0.1, max_hp), 0.0, 1.0)
+		return clampf(1.0 - hp / max_hp, 0.0, 1.0)
 
-	## Enemy fire wears the pane down. At zero the shield closes and the ability is told. The
-	## shooter's weapon decides how much a round is worth here: `Game` has already applied
-	## the sidearm's shield-breaking multiplier to `amount`. An unbreakable pane has no health
-	## to spend, so its shots still deflect and it stays up for its whole window.
+	## Enemy fire wears the pane down. At zero the shield closes and the ability is told. An
+	## unbreakable pane has no health to spend, so this does nothing for it.
 	func take_damage(amount: float) -> void:
-		if not breakable or hp <= 0.0 or amount <= 0.0:
+		if hp <= 0.0 or amount <= 0.0:
 			return
 		hp = maxf(0.0, hp - amount)
 		_refresh_damage_look()
@@ -158,9 +156,14 @@ class ShieldBody extends StaticBody3D:
 		queue_free()
 
 	## Resolves a bullet landing on the pane: a deflection sends the round back along the
-	## line it came from, a mobile shield only soaks it. Either way the pane takes the hit.
-	func deflect_shot(shooter: Pawn, pos: Vector3, amount: float = 0.0) -> bool:
-		take_damage(amount)
+	## line it came from, a mobile shield only soaks it. Either way the pane takes the hit,
+	## and the shooter's weapon decides what that hit is worth: its shield-breaking bonus
+	## applies to the pane, never to the round it sends back.
+	func deflect_shot(shooter: Pawn, pos: Vector3) -> bool:
+		var shot := 0.0
+		if shooter != null and shooter.stats != null:
+			shot = shooter.stats.damage_at(shooter.global_position.distance_to(global_position))
+			take_damage(shot * shooter.stats.shield_damage_mult)
 		if shooter == null:
 			return false
 		if pass_team:
@@ -169,10 +172,7 @@ class ShieldBody extends StaticBody3D:
 			return true
 		if owner_pawn == null or not is_instance_valid(owner_pawn):
 			return false
-		var back := 30.0
-		if shooter.stats != null:
-			back = shooter.stats.damage_at(shooter.global_position.distance_to(global_position))
-		Game.request_damage(owner_pawn, shooter, back, false)
+		Game.request_damage(owner_pawn, shooter, shot if shot > 0.0 else 30.0, false)
 		AbilityFx.spawn_beam(owner_pawn, global_position, shooter.get_chest_position(), Color(0.9, 0.55, 1.0), 0.06)
 		Audio.play_3d("ability_pulse", global_position, -4.0)
 		if owner_pawn.is_local:
@@ -192,16 +192,12 @@ class ShieldBody extends StaticBody3D:
 	func _refresh_damage_look() -> void:
 		var stress := damage_ratio()
 		var tint := _base_tint.lerp(Color(1.0, 0.32, 0.28), stress * 0.8)
-		if _pane_mat != null:
-			_pane_mat.albedo_color = Color(tint.r, tint.g, tint.b, clampf(_base_alpha + stress * 0.22, 0.0, 1.0))
-			if _pane_mat.emission_enabled:
-				_pane_mat.emission = tint
-				_pane_mat.emission_energy_multiplier = _base_energy * (1.0 - stress * 0.45)
-		if _rim_mat != null:
-			_rim_mat.albedo_color = tint
-			if _rim_mat.emission_enabled:
-				_rim_mat.emission = tint
-				_rim_mat.emission_energy_multiplier = 2.2 * (1.0 - stress * 0.5)
+		_pane_mat.albedo_color = Color(tint.r, tint.g, tint.b, clampf(_base_alpha + stress * 0.22, 0.0, 1.0))
+		_pane_mat.emission = tint
+		_pane_mat.emission_energy_multiplier = _base_energy * (1.0 - stress * 0.45)
+		_rim_mat.albedo_color = tint
+		_rim_mat.emission = tint
+		_rim_mat.emission_energy_multiplier = 2.2 * (1.0 - stress * 0.5)
 		var level := 0
 		if stress > 0.25:
 			level = 1
@@ -209,7 +205,7 @@ class ShieldBody extends StaticBody3D:
 			level = 2
 		if stress > 0.72:
 			level = 3
-		var shown := mini(_cracks.size(), level * (CRACK_COUNT / 3))
+		var shown := level * (CRACK_COUNT / 3)
 		for i in _cracks.size():
 			var crack := _cracks[i] as Node3D
 			if crack != null:
@@ -494,9 +490,12 @@ static func _spawn_shield(pawn: Pawn, kind: String, radius: float, life: float, 
 	var body := ShieldBody.new()
 	body.name = "ShotShield"
 	body.setup(pawn, kind, radius, life, pass_team, speed_mult, hide_gun, hp)
-	# The glass family is cached by look, so a pane that dims and reddens as it breaks needs
-	# its own copy: mutating the shared material would age every shield on the map at once.
-	var pane_mat: StandardMaterial3D = Kit.glass_material(tint, alpha, energy, 1, true).duplicate()
+	# The glass family is cached by look, so a breakable pane needs its own copy: mutating
+	# the shared material would age every shield on the map at once. A pane fire cannot
+	# break never changes look, so it can share the cached one.
+	var pane_mat: StandardMaterial3D = Kit.glass_material(tint, alpha, energy, 1, true)
+	if hp > 0.0:
+		pane_mat = pane_mat.duplicate()
 	var pane := Kit.make_cylinder(radius, 0.05, pane_mat)
 	pane.rotation.x = PI * 0.5
 	body.add_child(pane)
@@ -504,22 +503,24 @@ static func _spawn_shield(pawn: Pawn, kind: String, radius: float, life: float, 
 	var rim := Kit.make_bezel(radius, 0.04, rim_mat, 24)
 	rim.rotation.x = PI * 0.5
 	body.add_child(rim)
-	body._pane_mat = pane_mat
-	body._rim_mat = rim_mat
-	body._base_tint = tint
-	body._base_alpha = alpha
-	body._base_energy = energy
-	# Hairline cracks, hidden until the pane is hurt enough to show them.
-	for i in ShieldBody.CRACK_COUNT:
-		var angle := TAU * float(i) / float(ShieldBody.CRACK_COUNT) + 0.35
-		var length := radius * (0.5 + 0.16 * float(i % 3))
-		var crack := Kit.make_box(Vector3(length, 0.022, 0.018), Kit.solid_material(Color(1.0, 0.95, 0.92), 1.8))
-		var mid := radius * (0.42 + 0.09 * float(i % 2))
-		crack.position = Vector3(cos(angle) * mid, sin(angle) * mid, -0.045)
-		crack.rotation.z = angle
-		crack.visible = false
-		body.add_child(crack)
-		body._cracks.append(crack)
+	# Wear is only ever shown on a pane that can be worn down, so only that pane pays for
+	# the materials it ages and the hairline cracks it reveals.
+	if hp > 0.0:
+		body._pane_mat = pane_mat
+		body._rim_mat = rim_mat
+		body._base_tint = tint
+		body._base_alpha = alpha
+		body._base_energy = energy
+		for i in ShieldBody.CRACK_COUNT:
+			var angle := TAU * float(i) / float(ShieldBody.CRACK_COUNT) + 0.35
+			var length := radius * (0.5 + 0.16 * float(i % 3))
+			var crack := Kit.make_box(Vector3(length, 0.022, 0.018), Kit.solid_material(Color(1.0, 0.95, 0.92), 1.8))
+			var mid := radius * (0.42 + 0.09 * float(i % 2))
+			crack.position = Vector3(cos(angle) * mid, sin(angle) * mid, -0.045)
+			crack.rotation.z = angle
+			crack.visible = false
+			body.add_child(crack)
+			body._cracks.append(crack)
 	var cs := CollisionShape3D.new()
 	var shape := ConvexPolygonShape3D.new()
 	shape.points = disc_points(radius, 0.07)
