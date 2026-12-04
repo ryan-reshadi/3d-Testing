@@ -51,8 +51,12 @@ func _ready() -> void:
 		return
 
 	if _is_server:
+		if not await _server_ping_flow():
+			return
 		await _server_pickup_flow()
 	else:
+		if not await _client_ping_flow():
+			return
 		await _client_pickup_flow()
 
 
@@ -310,6 +314,162 @@ func _client_weapon_flow(pawn: Pawn) -> bool:
 	return false
 
 
+# --- pings -------------------------------------------------------------------
+
+## A callout is team communication, and a live match is the only place the real path can
+## be checked: on the client the marker arrives through `Net._ping_applied`, so what has
+## to be asserted is what the client spawned and drew, not what the host sent. The host
+## waits for the client's own callout to cross the wire, then places one for each squad.
+func _server_ping_flow() -> bool:
+	_freeze_bots()
+	var caller := _remote_human_pawn()
+	if caller == null:
+		_fail("no remote human pawn for the ping stage")
+		return false
+	var own_team := caller.team
+	var mate := _pick_pawn(own_team, caller.slot)
+	var foe := _pick_pawn(1 - own_team)
+	if mate == null or foe == null:
+		_fail("a squad has no pawn to call from (own=%d mate=%s foe=%s)" % [own_team, str(mate), str(foe)])
+		return false
+	if not await _wait_until(func() -> bool: return _ping_of_slot(own_team, caller.slot) != null, 30.0):
+		_fail("the client's own callout never reached the host")
+		return false
+	print("SERVER_PING_CLIENT_CALLOUT team=%d slot=%d" % [own_team, caller.slot])
+	if not await _place_callout(own_team, mate):
+		_fail("the host could not place a teammate callout")
+		return false
+	if not await _place_callout(1 - own_team, foe):
+		_fail("the host could not place an enemy callout")
+		return false
+	print("SERVER_PING_PLACED own_team=%d mate=%s enemy_team=%d enemy=%s" % [
+		own_team, mate.display_name, 1 - own_team, foe.display_name])
+	# Give the client time to receive both broadcasts and run a frame of marker sync.
+	await _wait(4.0)
+	print("SERVER_PING_CHECKS_OK")
+	return true
+
+
+## Places one callout for `team` from `placer`, moving to another patch of ground if the
+## squad already has a marker there (the dedupe rule is shared, not bypassed).
+func _place_callout(team: int, placer: Pawn) -> bool:
+	var base := placer.global_position
+	for i in 10:
+		var angle := float(i) * 0.7
+		var at := base + Vector3(cos(angle), 0.0, sin(angle)) * (8.0 + float(i) * 4.0)
+		if Game.place_ping(team, placer.slot, placer.display_name, at, -1, true):
+			return true
+		await get_tree().process_frame
+	return false
+
+
+## The client's half: it asks for a callout of its own through the real request path, then
+## asserts on the markers the apply RPC actually created. A callout from its own squad is
+## on screen and announced; one from the other squad is in the store but never drawn and
+## never announced.
+func _client_ping_flow() -> bool:
+	var pawn := Game.local_pawn
+	if pawn == null or not pawn.is_alive:
+		_fail("client has no live pawn for the ping stage")
+		return false
+	var own_team := pawn.team
+	if not await _send_own_callout(pawn):
+		return false
+	print("CLIENT_PING_OWN_CALLOUT team=%d slot=%d" % [own_team, pawn.slot])
+	if not await _wait_until(func() -> bool: return _mate_ping(pawn) != null and _enemy_ping(pawn) != null, 30.0):
+		_fail("the host's callouts never arrived (mate=%s enemy=%s)" % [str(_mate_ping(pawn)), str(_enemy_ping(pawn))])
+		return false
+	# A frame of the marker sync, so the visibility read is the drawn state.
+	await _wait(0.5)
+	var own := _ping_of_slot(own_team, pawn.slot)
+	var mate := _mate_ping(pawn)
+	var foe := _enemy_ping(pawn)
+	if not _check_ping(foe != null, "the enemy callout never reached the client store"):
+		return false
+	print("CLIENT_PING_STORE own_team=%d total=%d own=%d mate=%d enemy=%d" % [
+		own_team, Pings.items.size(), int(own != null), int(mate != null), int(foe != null)])
+	if not _check_ping(own != null and own.marker != null and own.marker.visible,
+		"the client's own callout is not drawn"):
+		return false
+	if not _check_ping(mate != null and mate.marker != null and mate.marker.visible,
+		"a teammate's callout is not drawn"):
+		return false
+	print("CLIENT_PING_MATE_VISIBLE team=%d placer=%s" % [mate.team, mate.placer])
+	if not _check_ping(foe.marker != null and not foe.marker.visible,
+		"the enemy callout's world marker is visible on the client"):
+		return false
+	print("CLIENT_PING_ENEMY_HIDDEN team=%d placer=%s marker_visible=false" % [foe.team, foe.placer])
+	if not _check_ping(Pings.shown_to_local(own) and Pings.shown_to_local(mate) and not Pings.shown_to_local(foe),
+		"the viewer-team filter does not agree with the markers"):
+		return false
+	# The HUD feed: only this squad's callouts, and no announcement of the other squad's.
+	var seen := 0
+	var foreign := 0
+	for ping in Pings.visible_for(own_team):
+		seen += 1
+		if ping.team != own_team:
+			foreign += 1
+	if not _check_ping(seen > 0 and foreign == 0,
+		"the HUD feed carries %d foreign callout(s)" % foreign):
+		return false
+	var hud_script: GDScript = load("res://ui/hud.gd")
+	if not _check_ping(not hud_script.announces_ping(foe.team, foe.slot, pawn),
+		"the HUD announced the enemy squad's callout"):
+		return false
+	if not _check_ping(hud_script.announces_ping(mate.team, mate.slot, pawn),
+		"the HUD did not announce a teammate's callout"):
+		return false
+	print("CLIENT_PING_HUD feed=%d foreign=0 mate_announced=true enemy_announced=false" % seen)
+	print("CLIENT_PING_CHECKS_OK")
+	return true
+
+
+## The client places its own callout the way a player does: it asks, the host decides and
+## every peer receives the host's version. Retried on new ground while the squad's dedupe
+## rule refuses one patch or the request has not landed yet.
+func _send_own_callout(pawn: Pawn) -> bool:
+	for attempt in 30:
+		var angle := float(attempt) * 0.7
+		var at := pawn.global_position + Vector3(cos(angle), 0.0, sin(angle)) * 15.0
+		Net.send_ping(pawn.slot, at, -1)
+		if await _wait_until(func() -> bool: return _ping_of_slot(pawn.team, pawn.slot) != null, 0.5):
+			return true
+	_fail("the client's own callout never came back from the host")
+	return false
+
+
+## One assertion of the ping stage. A failure ends the process with the reason, the way
+## every other assertion in this harness does.
+func _check_ping(ok: bool, what: String) -> bool:
+	if not ok:
+		_fail(what)
+	return ok
+
+
+func _ping_of_slot(team: int, slot: int) -> Pings.Ping:
+	for i in range(Pings.items.size() - 1, -1, -1):
+		var ping: Pings.Ping = Pings.items[i]
+		if ping.team == team and ping.slot == slot:
+			return ping
+	return null
+
+
+func _mate_ping(pawn: Pawn) -> Pings.Ping:
+	for i in range(Pings.items.size() - 1, -1, -1):
+		var ping: Pings.Ping = Pings.items[i]
+		if ping.team == pawn.team and ping.slot != pawn.slot:
+			return ping
+	return null
+
+
+func _enemy_ping(pawn: Pawn) -> Pings.Ping:
+	for i in range(Pings.items.size() - 1, -1, -1):
+		var ping: Pings.Ping = Pings.items[i]
+		if ping.team != pawn.team:
+			return ping
+	return null
+
+
 # --- helpers -----------------------------------------------------------------
 
 ## Bots are server-controlled and would otherwise consume packs or kill the
@@ -327,6 +487,19 @@ func _remote_human_pawn() -> Pawn:
 		if not p.is_bot and p.peer_id != multiplayer.get_unique_id():
 			return p
 	return null
+
+
+## A live body on `team` to call from, preferring one that is alive and skipping `exclude`.
+func _pick_pawn(team: int, exclude: int = -1) -> Pawn:
+	var fallback: Pawn = null
+	for p in Game.all_pawns():
+		if p.team != team or p.slot == exclude:
+			continue
+		if p.is_alive:
+			return p
+		if fallback == null:
+			fallback = p
+	return fallback
 
 
 
