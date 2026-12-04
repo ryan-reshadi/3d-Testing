@@ -480,7 +480,10 @@ static func ping_screen_pos(screen: Vector2, view: Vector2, behind: bool) -> Vec
 	if dir.length() < 1.0:
 		dir = Vector2(0.0, 1.0)
 	dir = dir.normalized()
-	var half := centre - Vector2(52.0, 52.0)
+	# The margin carries the name and distance line under the diamond, which is why it is
+	# deeper than it is wide: a callout pinned to the bottom edge used to have that line sat
+	# behind the ability pills.
+	var half := centre - Vector2(52.0, 96.0)
 	# Scale the direction out to the first edge it meets, which keeps the marker inside the
 	# frame whatever angle it comes from.
 	var k := minf(half.x / maxf(absf(dir.x), 0.001), half.y / maxf(absf(dir.y), 0.001))
