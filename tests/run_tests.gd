@@ -2663,6 +2663,16 @@ func _test_class_abilities() -> void:
 	Game.request_shot(shooter, shooter.get_eye_position(), _aim_at(shooter, sentinel))
 	approx(sentinel.health.hp, sentinel_hp, 0.001, "the deflection pane stops the round")
 	check(shooter.health.hp < shooter_hp, "the deflection sends the round back at its shooter")
+	var deflect_pane := _shot_shield(sentinel, "deflect")
+	check(deflect_pane != null and not deflect_pane.breakable,
+		"the deflection pane cannot be broken by damage")
+	if deflect_pane != null:
+		deflect_pane.take_damage(10000.0)
+		check(is_instance_valid(deflect_pane) and not deflect_pane.is_queued_for_deletion(),
+			"a hit cannot close the deflection pane")
+		approx(deflect_pane.damage_ratio(), 0.0, 0.001, "the deflection pane never shows wear")
+		check(sentinel.abilities.deflect_active(), "the deflection stays up through enemy fire")
+		check(sentinel.abilities.cooldown_left(0) <= 0.0, "fire on the pane does not start its cooldown")
 
 	# --- Shield constructs: health, the sidearm's shield-breaking bonus, and the early close
 	var holder := _ability_pawn("vanguard", 908, 0, Vector3(22, 0.1, 0), 0.0)

@@ -124,8 +124,8 @@ cooldown = 8.0
 radius = 0.75
 duration = 3.0
 power = 1.15
-health = 110.0
-description = "Plants a mirror pane. Rounds fly back at their shooter; your gun stays stowed."
+health = 0.0
+description = "Plants a mirror pane that fire cannot break. Rounds fly back at their shooter; your gun stays stowed."
 color = Color(0.85, 0.5, 1, 1)
 
 [sub_resource type="Resource" id="g_blight"]

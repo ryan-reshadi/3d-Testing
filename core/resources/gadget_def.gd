@@ -19,7 +19,8 @@ extends Resource
 @export var duration: float = 8.0
 @export var power: float = 40.0
 ## Hit points of the shield construct a kind builds (shield, deflect). 0 for kinds that
-## build no pane; a depleted construct closes early and starts its slot's cooldown.
+## build no pane, and for a pane that cannot be broken (deflect, whose mirror shrugs off
+## fire). A depleted construct closes early and starts its slot's cooldown.
 @export var health: float = 0.0
 ## Kind-specific second magnitude: blight tick damage, blink path damage.
 @export var amount: float = 0.0

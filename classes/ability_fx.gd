@@ -88,7 +88,8 @@ class DroneNode extends Node3D:
 ##
 ## A pane is a shield construct with a health meter: enemy rounds eat into it, the glass
 ## cracks and reddens as it fails, and emptying it closes the shield at once. The ability
-## that raised it starts its cooldown from that close, not from the cast.
+## that raised it starts its cooldown from that close, not from the cast. A pane built with
+## no health (the Precise Deflection mirror) is a construct enemy fire cannot break.
 class ShieldBody extends StaticBody3D:
 	const CRACK_COUNT := 9
 
@@ -104,6 +105,8 @@ class ShieldBody extends StaticBody3D:
 	var kind: String = "shield"
 	var max_hp: float = 180.0
 	var hp: float = 180.0
+	## False for a construct with no health pool: damage is simply shrugged off.
+	var breakable: bool = true
 	var _pane_mat: StandardMaterial3D
 	var _rim_mat: StandardMaterial3D
 	var _base_tint: Color = Color(0.3, 0.8, 1.0)
@@ -120,7 +123,8 @@ class ShieldBody extends StaticBody3D:
 		pass_team = p_pass_team
 		speed_mult = p_speed
 		hide_gun = p_hide_gun
-		max_hp = maxf(1.0, p_hp)
+		breakable = p_hp > 0.0
+		max_hp = maxf(0.0, p_hp)
 		hp = max_hp
 		collision_layer = Kit.SHIELD_LAYER
 		collision_mask = 0
@@ -130,15 +134,18 @@ class ShieldBody extends StaticBody3D:
 	func passes_for(shooter: Pawn) -> bool:
 		return pass_team and shooter != null and shooter.team == team
 
-	## 0 on a fresh pane, 1 when it is about to give way.
+	## 0 on a fresh pane, 1 when it is about to give way. An unbreakable pane never ages.
 	func damage_ratio() -> float:
+		if not breakable:
+			return 0.0
 		return clampf(1.0 - hp / maxf(0.1, max_hp), 0.0, 1.0)
 
 	## Enemy fire wears the pane down. At zero the shield closes and the ability is told. The
 	## shooter's weapon decides how much a round is worth here: `Game` has already applied
-	## the sidearm's shield-breaking multiplier to `amount`.
+	## the sidearm's shield-breaking multiplier to `amount`. An unbreakable pane has no health
+	## to spend, so its shots still deflect and it stays up for its whole window.
 	func take_damage(amount: float) -> void:
-		if hp <= 0.0 or amount <= 0.0:
+		if not breakable or hp <= 0.0 or amount <= 0.0:
 			return
 		hp = maxf(0.0, hp - amount)
 		_refresh_damage_look()
@@ -415,8 +422,9 @@ static func spawn_mobile_shield(pawn: Pawn, radius: float, life: float, slow: fl
 	return _spawn_shield(pawn, "shield", radius, life, true, slow, false, Color(0.3, 0.8, 1.0), 0.3, 2.0, hp)
 
 
-## The Sentinel's Precise Deflection: nothing passes it, and the gun is holstered.
-static func spawn_deflect_shield(pawn: Pawn, radius: float, life: float, speed_mult: float, hp: float = 110.0) -> ShieldBody:
+## The Sentinel's Precise Deflection: nothing passes it, the gun is holstered, and the pane
+## cannot be broken by fire. A health of 0 or less makes it unbreakable.
+static func spawn_deflect_shield(pawn: Pawn, radius: float, life: float, speed_mult: float, hp: float = 0.0) -> ShieldBody:
 	return _spawn_shield(pawn, "deflect", radius, life, false, speed_mult, true, Color(0.85, 0.5, 1.0), 0.42, 3.2, hp)
 
 
@@ -529,7 +537,7 @@ static func spawn_kind(kind: String, pawn: Pawn, center: Vector3, radius: float,
 		"shield":
 			return spawn_mobile_shield(pawn, radius, duration, power, health if health > 0.0 else 180.0)
 		"deflect":
-			return spawn_deflect_shield(pawn, radius, duration, power, health if health > 0.0 else 110.0)
+			return spawn_deflect_shield(pawn, radius, duration, power, health)
 		"blight":
 			return spawn_blight(pawn, center, radius, duration, power)
 		"static":
