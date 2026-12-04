@@ -12,6 +12,7 @@ const OUT_DIR := "res://artifacts/render"
 var shots: int = 0
 var problems: int = 0
 var _cam: Camera3D
+var _floor: MeshInstance3D
 
 
 func _ready() -> void:
@@ -40,6 +41,12 @@ func _ready() -> void:
 	build_hero("ar")
 	await _settle(10)
 	await _shot("weapons_hero")
+
+	# Finally one AR per attachment option: every option has to change the model, so
+	# the sheet shows what each one actually builds.
+	_build_attachment_sheet()
+	await _settle(10)
+	await _shot("attachments")
 
 	print("SHOWCASE_SHOTS %d PROBLEMS %d" % [shots, problems])
 	get_tree().quit(1 if shots < 2 or problems > 0 else 0)
@@ -70,6 +77,7 @@ func _build_stage() -> void:
 	floor_mesh.material_override = floor_mat
 	floor_mesh.position = Vector3(0, -0.02, 0)
 	add_child(floor_mesh)
+	_floor = floor_mesh
 
 	var key := DirectionalLight3D.new()
 	key.light_energy = 1.6
@@ -149,10 +157,60 @@ func build_hero(id: String) -> void:
 	gun.rotation = Vector3(0, deg_to_rad(-142), deg_to_rad(-4))
 	gun.position = Vector3(0, 0.3, 0)
 	$Row.add_child(gun)
+	if _floor != null:
+		_floor.visible = true
 
 	_cam.position = Vector3(0.52, 0.5, 1.5)
 	_cam.fov = 38.0
 	_cam.look_at(Vector3(0, 0.27, 0))
+
+
+## One AR with each of the 16 attachments mounted, in a four-column grid, labelled by
+## name: the sheet proves every option has its own build.
+func _build_attachment_sheet() -> void:
+	_clear_row()
+	var ar := Db.weapons.get("ar") as WeaponDef
+	if ar == null:
+		problems += 1
+		print("ATTACH_FAIL missing weapon ar")
+		return
+	var ids: Array = Db.attachment_order
+	var cols := 4
+	for i in ids.size():
+		var att := Db.attachments.get(str(ids[i])) as AttachmentDef
+		if att == null:
+			continue
+		var stats := ComputedStats.build(ar, [att], "")
+		var gun := GunModel.build(stats, Color(0.2, 0.85, 1.0))
+		gun.rotation = Vector3(-0.08, -PI * 0.5 + 0.1, 0)
+		# Four rows of four have to sit inside the frame, so the guns are drawn smaller.
+		gun.scale = Vector3.ONE * 0.62
+		var col := i % cols
+		var row_i := i / cols
+		var x := -1.5 + float(col) * 1.0
+		var y := 0.66 - float(row_i) * 0.42
+		gun.position = Vector3(x, y, 0)
+		$Row.add_child(gun)
+
+		var label := Label3D.new()
+		label.text = att.display_name.to_upper()
+		label.font_size = 44
+		label.pixel_size = 0.0012
+		label.modulate = Color(0.75, 0.85, 0.95)
+		label.outline_size = 8
+		label.outline_modulate = Color(0, 0, 0, 0.8)
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.no_depth_test = true
+		label.position = Vector3(x, y + 0.19, 0)
+		$Row.add_child(label)
+
+	# Four rows reach below the floor slab, so the sheet is drawn against the dark
+	# background instead: a floor in front of the lower rows hides them.
+	if _floor != null:
+		_floor.visible = false
+	_cam.position = Vector3(0, 0.03, 3.7)
+	_cam.fov = 34.0
+	_cam.look_at(Vector3(0, 0.03, 0))
 
 
 func _weapon_ids() -> Array:

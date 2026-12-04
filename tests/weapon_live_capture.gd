@@ -5,6 +5,7 @@ extends Node
 ##   godot --path . res://tests/weapon_live_capture.tscn --resolution 1280x720
 ##   godot --path . res://tests/weapon_live_capture.tscn -- --only=sniper   (re-shoot one)
 ##   godot --path . res://tests/weapon_live_capture.tscn -- --part=reload  (reload beats)
+##   godot --path . res://tests/weapon_live_capture.tscn -- --part=optics  (optic options)
 ##
 ## Needs a display; do not pass --headless. Each weapon deploys with a class that can
 ## carry it, with attachments cleared, so the model comes from its own stats.
@@ -41,6 +42,7 @@ var checks: int = 0
 var failures: Array[String] = []
 var hip_only: bool = false
 var reload_only: bool = false
+var optics_only: bool = false
 
 
 func _ready() -> void:
@@ -63,8 +65,12 @@ func _ready() -> void:
 			hip_only = true
 		elif arg == "--part=reload":
 			reload_only = true
+		elif arg == "--part=optics":
+			optics_only = true
 
 	for id in Db.weapon_order:
+		if optics_only:
+			continue
 		var wid := str(id)
 		if only != "" and wid != only:
 			continue
@@ -74,6 +80,11 @@ func _ready() -> void:
 		if only == "" and not CARRIER.has(wid):
 			continue
 		await _capture(wid)
+
+	# Every optic option, on one rifle: the aimed sight line has to agree with the
+	# reticle at the zoom the option claims to have.
+	if optics_only or (only == "" and not hip_only and not reload_only):
+		await _capture_optics()
 
 	print("--- %d checks, %d failures, %d shots ---" % [checks, failures.size(), shots])
 	for f in failures:
@@ -214,6 +225,88 @@ func _capture(wid: String) -> void:
 	await _shot("w_%s_ads" % wid)
 	_mouse_button(MOUSE_BUTTON_RIGHT, false)
 	await _frames(6)
+
+
+## One AR, each optic mounted in turn. The aimed sight line has to land on the reticle
+## centre and the view has to match the optic's zoom. Iron sights also have to be the
+## aiming point themselves: a bead on the sight line and no glass in front of it, because
+## the HUD reticle is hidden while aiming.
+func _capture_optics() -> void:
+	print("[optics]")
+	var wid := "ar"
+	Game.leave_to_menu("")
+	await _frames(4)
+	for aid in Db.attachment_order:
+		var att: AttachmentDef = Db.attachments[aid] as AttachmentDef
+		if att.slot != "optic":
+			continue
+		var lo: Loadout = Db.default_loadout("ranger")
+		lo.weapon_id = wid
+		lo.attachments = { "optic": att.id }
+		lo.sanitize()
+		Game.local_loadout = lo
+		Game.start_offline("Optics")
+		Game.request_deploy(lo)
+		if not await _wait_phase(Game.Phase.LIVE, 12.0):
+			failures.append("optics %s: round never reached LIVE" % att.id)
+			return
+		var pawn: Pawn = Game.local_pawn
+		if pawn == null:
+			failures.append("optics %s: no local pawn" % att.id)
+			return
+		# Enemies stop simulating and the player cannot be shot: a death would drop the
+		# aim while the sight line is being measured.
+		for e in Game.enemies_of(pawn.team):
+			e.set_physics_process(false)
+			e.visible = false
+		pawn.health.bonus_cap = 100000.0
+		pawn.health.bonus = 100000.0
+		pawn.intent.move_dir = Vector2.ZERO
+		pawn.yaw = deg_to_rad(-38.0)
+		pawn.pitch = -0.04
+		pawn.rotation.y = pawn.yaw
+		# A back-to-back round can leave the loadout panel's block behind; the aimed
+		# frame is the capture, so hand gameplay the mouse the way a player's deploy does.
+		Game.set_ui_open(false)
+		await _frames(30)
+
+		# A round restart can drop a deploy freeze, and aiming is refused while it lasts.
+		for i in 600:
+			if pawn.can_aim():
+				break
+			await get_tree().process_frame
+		_mouse_button(MOUSE_BUTTON_RIGHT, true)
+		for i in 180:
+			if pawn.ads_frac() > 0.85:
+				break
+			await get_tree().process_frame
+		# Engagement is not the pose: the viewmodel keeps lerping for a few frames after
+		# the blend finishes.
+		await _frames(45)
+		if pawn.ads_frac() <= 0.85 or pawn.viewmodel == null:
+			_mouse_button(MOUSE_BUTTON_RIGHT, false)
+			failures.append("optics %s: ADS never completed (%.2f)" % [att.id, pawn.ads_frac()])
+			continue
+		var err := pawn.viewmodel.ads_sight_error()
+		check(err.length() < SIGHT_TOLERANCE, "optics %s: sight line sits on the reticle centre (off by %.4f)" % [att.id, err.length()])
+		var expected := clampf(Settings.fov_base / maxf(1.0, pawn.stats.zoom), 14.0, 55.0)
+		check(absf(pawn.camera.fov - expected) < 3.0,
+			"optics %s: view matches its %.1fx optic (%.1f deg, expected ~%.1f)" % [att.id, pawn.stats.zoom, pawn.camera.fov, expected])
+		var glass := _optic_glass(pawn)
+		if att.look == "irons":
+			# The bead is the aiming point, so it has to be visible and on the centre.
+			check(glass.is_empty(), "optics %s: iron sights carry no glass (%d translucent meshes)" % [att.id, glass.size()])
+			var bead := pawn.viewmodel.get_node_or_null("Gun/Optic/Bead") as MeshInstance3D
+			check(bead != null, "optics %s: the front bead exists" % att.id)
+			if bead != null:
+				var screen := get_viewport().get_visible_rect().size
+				var off := _rect_of(pawn, [bead]).get_center().distance_to(screen * 0.5)
+				check(off < 4.0, "optics %s: the bead sits on the reticle centre (%.1f px off)" % [att.id, off])
+		else:
+			check(glass.size() >= 2, "optics %s: the sight is glass plus a reticle (%d translucent meshes)" % [att.id, glass.size()])
+		await _shot("w_%s_ads" % att.id)
+		_mouse_button(MOUSE_BUTTON_RIGHT, false)
+		await _frames(6)
 
 
 ## Photographs the reload at three points and measures the one thing a still frame can

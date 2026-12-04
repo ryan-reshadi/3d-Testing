@@ -9,4 +9,7 @@ extends Resource
 @export var add: Dictionary = {}        ## stat name -> additive delta
 @export var mult: Dictionary = {}       ## stat name -> multiplicative factor
 @export var archetypes: Array = []      ## empty = every weapon
+## Model variant this option mounts (see GunModel.LOOKS). Data, not an id lookup:
+## the model builder switches on the look, so a new attachment only needs its own row.
+@export var look: String = ""
 @export var description: String = ""

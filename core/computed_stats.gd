@@ -32,6 +32,10 @@ var move_mult: float = 1.0
 var zoom: float = 1.5
 ## Hit points restored per pellet on a teammate. 0 means an ordinary damaging weapon.
 var heal: float = 0.0
+## What is mounted in each slot (slot -> look), recorded while the modifiers are
+## applied. The weapon models read this to pick the shape each option shows, so the
+## first- and third-person models stay in sync without a second lookup.
+var attachment_looks: Dictionary = {}
 
 var fire_sound: String = "shot_ar"
 var barrel_len: float = 0.55
@@ -83,6 +87,8 @@ static func build(def: WeaponDef, attachments: Array, passive: String = "") -> C
 			mults[key] = float(mults.get(key, 1.0)) * float(a.mult[key])
 		for key in a.add.keys():
 			adds[key] = float(adds.get(key, 0.0)) + float(a.add[key])
+		if a.look != "":
+			s.attachment_looks[a.slot] = a.look
 		if a.slot == "optic" and a.zoom > 0.0:
 			s.zoom = a.zoom
 

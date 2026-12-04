@@ -108,6 +108,11 @@ func _validate() -> void:
 		var a: AttachmentDef = attachments[aid]
 		if not SLOTS.has(a.slot):
 			load_errors.append("attachment '%s' has invalid slot '%s'" % [aid, a.slot])
+			continue
+		# The look names the model the option mounts. Db rejects one the builder does
+		# not know instead of silently falling back to the weapon's base shape.
+		if not GunModel.LOOKS[a.slot].has(a.look):
+			load_errors.append("attachment '%s' has invalid look '%s' for slot '%s'" % [aid, a.look, a.slot])
 	for gid in gadget_order:
 		var g: GadgetDef = gadgets[gid]
 		if g.charges < 1:

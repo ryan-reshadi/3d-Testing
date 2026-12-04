@@ -114,6 +114,12 @@ multiplicatively first, then additively, then clamp. Examples: drum + extended m
 3× capacity at 1.55× reload; a suppressor costs 5% damage but raises the minimum falloff; a
 3× scope costs hip-fire accuracy.
 
+Every option changes the weapon on the model, not just in the numbers: `AttachmentDef.look`
+selects the build (irons with a bead on the sight line, a reflex hood or the open 3x/4x
+tube; a compensator, suppressor or brake; an angled, vertical or laser grip; a 3-segment,
+4-segment, quick or drum magazine; a long, short or heavy barrel). All of it is on the same
+model for the first-person view and the third-person pawn.
+
 ### Team fire
 
 A bullet passes through the shooter's own team. `Game.trace_shot()` re-casts past every

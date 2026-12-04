@@ -13,6 +13,8 @@ extends Node3D
 ##  - sights are glass, not boxes. The optic carries a translucent lens and a
 ##    holographic dot on the bore sight line, because the HUD reticle is hidden while
 ##    aiming and the optic then *is* the aiming point;
+##  - an attachment is a look, not a stat: its data names the shape the model mounts
+##    (GunModel.LOOKS), so every option visibly changes the weapon;
 ##  - the bore line sits at BORE_Y and the origin is the grip, so poses rotate the
 ##    weapon around the hand rather than around its centre of mass.
 
@@ -26,6 +28,16 @@ const MAG_GRIP_CLEARANCE := 0.022
 ## Weapon meshes render on the default layer plus bit 5, so a viewmodel-only light rig
 ## can be aimed at them (light_cull_mask) without spilling onto the map.
 const RENDER_LAYER := 1 | (1 << 4)
+## The model variant a mounted attachment can show, per slot. The attachment carries
+## the look as data and Db rejects a look this table does not know, so a typo cannot
+## silently fall back to the weapon's base shape.
+const LOOKS := {
+	"optic": ["irons", "reflex", "scope3", "scope4"],
+	"muzzle": ["compensator", "suppressor", "brake"],
+	"grip": ["angled", "vertical", "laser"],
+	"mag": ["extended", "quick", "drum"],
+	"barrel": ["long", "short", "heavy"],
+}
 
 var muzzle: Node3D
 var optic: Node3D
@@ -145,6 +157,27 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 	var lmg: bool = arch == "lmg"
 	var sniper: bool = arch == "sniper"
 	var energy: bool = arch == "energy"
+	# What is mounted in each slot. The look is data from the attachment, so the model
+	# is built from the same numbers every caller has; "" means nothing is mounted and
+	# the weapon keeps the look it shipped with.
+	var looks := stats.attachment_looks
+	var optic_look := str(looks.get("optic", ""))
+	var muzzle_look := str(looks.get("muzzle", ""))
+	var grip_look := str(looks.get("grip", ""))
+	var mag_look := str(looks.get("mag", ""))
+	var barrel_look := str(looks.get("barrel", ""))
+	# Barrel variant: a longer or shorter tube changes the silhouette and the reach of
+	# the muzzle, and a heavy tube is thicker with a reinforcing sleeve. The length
+	# feeds overall_length, so the viewmodel scale and the flash follow it too.
+	var barrel_r: float = 0.014 if sniper else 0.011
+	if barrel_look == "long":
+		exposed_barrel += 0.09
+		barrel_r *= 0.94
+	elif barrel_look == "short":
+		exposed_barrel = maxf(0.03, exposed_barrel - 0.07)
+		barrel_r *= 1.22
+	elif barrel_look == "heavy":
+		barrel_r *= 1.35
 	# Where the magazine hangs, in weapon space. Forward is -Z, so clearing the grip means
 	# moving the magazine further negative. The rear of the magazine reaches a little past
 	# its own depth because the segments are tilted and the witness panes stand proud.
@@ -226,17 +259,39 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 		# Accent inserts on the pillars: enough to read the class colour at a glance.
 		for side in [-1.0, 1.0]:
 			_box(gun, Vector3(0.003, h * 0.1, hg_len * 0.3), Vector3(side * w * 0.45, h * 0.1, hg_z), glow)
-		# Vertical foregrip on the heavy guns.
-		if arch == "ar" or arch == "lmg":
-			var fg := _box(gun.lower, Vector3(0.03, 0.09, 0.036), Vector3(0, -h * 0.34, -l * 0.95), polymer)
-			fg.rotation.x = -0.14
-			gun.foregrip = fg
+
+	# Grip: the heavy guns keep a foregrip with nothing mounted, and every grip
+	# variant changes its shape. Pistols get a short under-barrel module so a grip
+	# option still visibly changes a sidearm.
+	if arch == "ar" or arch == "lmg" or grip_look != "":
+		var fg := _box(gun.lower, Vector3(0.03, 0.09, 0.036), Vector3(0, -h * 0.34, -l * (0.75 if pistol else 0.95)), polymer)
+		fg.name = "Foregrip"
+		match grip_look:
+			"angled":
+				# Forward-raked: the angle is what reads as an angled grip.
+				fg.rotation.x = -0.32
+			"vertical", "laser":
+				fg.rotation.x = 0.0
+			_:
+				fg.rotation.x = -0.14
+		if grip_look == "laser":
+			# The laser is the vertical grip plus a side module with a lit lens.
+			var module := _box(fg, Vector3(0.014, 0.02, 0.03), Vector3(0.022, 0, 0), polymer)
+			module.name = "LaserModule"
+			var lens := _box(fg, Vector3(0.002, 0.008, 0.012), Vector3(0.0305, 0, -0.012), glow)
+			lens.name = "LaserLens"
+		gun.foregrip = fg
 
 	# --- barrel and muzzle --------------------------------------------------
 	# Stepped barrel root: a heavier chamber section before the thin tube, which is what
 	# makes a barrel read as machined rather than as a rod stuck into a box.
 	_box(gun, Vector3(w * 0.56, h * 0.5, 0.11), Vector3(0, BORE_Y, -l * 0.58), metal)
-	_cyl(gun, 0.011 if not sniper else 0.014, exposed_barrel, Vector3(0, BORE_Y, -l * 0.62 - exposed_barrel * 0.5), steel, 14)
+	var tube := _cyl(gun, barrel_r, exposed_barrel, Vector3(0, BORE_Y, -l * 0.62 - exposed_barrel * 0.5), steel, 14)
+	tube.name = "BarrelTube"
+	if barrel_look == "heavy":
+		# A sleeve over the front of the heavier tube: the part that makes a bull barrel
+		# read as reinforced stock rather than as a fat pipe.
+		_cyl(gun, barrel_r * 1.18, exposed_barrel * 0.42, Vector3(0, BORE_Y, -l * 0.62 - exposed_barrel * 0.79), metal, 14)
 	if shotgun:
 		# Magazine tube under the barrel plus the pump around it.
 		_cyl(gun, 0.014, barrel * 0.82, Vector3(0, BORE_Y - h * 0.42, -l * 0.62 - barrel * 0.45), metal, 12)
@@ -260,15 +315,50 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 
 	# Muzzle device: a rounded brake — a ring at the face, a collar behind it and ports.
 	# A sidearm ends at the slide crown; a brake there would add rifle length to a pistol.
+	# The device sits on its own node so its reach can be measured and the flash can be
+	# placed at whatever tip the mounted option has.
 	var muzzle_z: float = -l * 0.62 - exposed_barrel
-	if pistol:
-		_cyl(gun, 0.0125, 0.016, Vector3(0, BORE_Y, muzzle_z - 0.007), steel, 14)
-	else:
-		_cyl(gun, 0.018, 0.05, Vector3(0, BORE_Y, muzzle_z - 0.025), metal, 14)
-		_bezel(gun, 0.0225, 0.0045, Vector3(0, BORE_Y, muzzle_z - 0.05), metal, 18)
+	var device := Node3D.new()
+	device.name = "MuzzleDevice"
+	device.position = Vector3(0, BORE_Y, muzzle_z)
+	gun.add_child(device)
+	var device_tip := -0.06
+	if pistol and muzzle_look == "":
+		# The slide crown, unchanged for a bare sidearm.
+		_cyl(device, 0.0125, 0.016, Vector3(0, 0, -0.007), steel, 14)
+		device_tip = -0.015
+	elif muzzle_look == "suppressor":
+		# A can half over the barrel, so it reaches 8 cm past the muzzle: the length is
+		# added to the weapon, and the flash marks the shot in front of the can.
+		_cyl(device, 0.026, 0.16, Vector3.ZERO, metal, 16)
 		for side in [-1.0, 1.0]:
-			_box(gun, Vector3(0.008, 0.01, 0.02), Vector3(side * 0.016, BORE_Y, muzzle_z - 0.03), material("rubber"))
-		_cyl(gun, 0.0195, 0.008, Vector3(0, BORE_Y, muzzle_z - 0.056), glow, 14)
+			_box(device, Vector3(0.004, 0.014, 0.06), Vector3(side * 0.026, 0, 0.02), material("rubber"))
+		_bezel(device, 0.0265, 0.005, Vector3(0, 0, 0.078), steel, 18)
+		_bezel(device, 0.0265, 0.004, Vector3(0, 0, -0.078), rim_glow, 18)
+		device_tip = -0.08
+	elif muzzle_look == "compensator":
+		# Top ports, not side vents: the compensator reads by its slots on the spine.
+		_cyl(device, 0.017, 0.044, Vector3(0, 0, -0.022), metal, 14)
+		for i in 3:
+			_box(device, Vector3(0.012, 0.006, 0.008), Vector3(0, 0.016, -0.012 - i * 0.012), material("rubber"))
+		_bezel(device, 0.021, 0.004, Vector3(0, 0, -0.046), metal, 18)
+		_cyl(device, 0.0185, 0.008, Vector3(0, 0, -0.052), glow, 14)
+		device_tip = -0.056
+	elif muzzle_look == "brake":
+		# Explicit side ports on a longer body: the brake reads by its vents.
+		_cyl(device, 0.018, 0.06, Vector3(0, 0, -0.03), metal, 14)
+		_bezel(device, 0.024, 0.0045, Vector3(0, 0, -0.06), metal, 18)
+		for side in [-1.0, 1.0]:
+			_box(device, Vector3(0.01, 0.012, 0.024), Vector3(side * 0.017, 0, -0.036), material("rubber"))
+		_cyl(device, 0.0205, 0.008, Vector3(0, 0, -0.066), glow, 14)
+		device_tip = -0.07
+	else:
+		# The generic brake, also the base look of an armed weapon with nothing there.
+		_cyl(device, 0.018, 0.05, Vector3(0, 0, -0.025), metal, 14)
+		_bezel(device, 0.0225, 0.0045, Vector3(0, 0, -0.05), metal, 18)
+		for side in [-1.0, 1.0]:
+			_box(device, Vector3(0.008, 0.01, 0.02), Vector3(side * 0.016, 0, -0.03), material("rubber"))
+		_cyl(device, 0.0195, 0.008, Vector3(0, 0, -0.056), glow, 14)
 
 	# --- sights and optic ---------------------------------------------------
 	var rail_y: float = h * 0.63
@@ -283,31 +373,53 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 	# pose below uses the same height.
 	o.position = Vector3(0, rail_y, 0)
 	gun.add_child(o)
-	if stats.zoom > 1.7:
+	# Optic look: irons sit low with a bead on the sight line, the reflex hood keeps
+	# today's window, and the tubes are the same open scope at 3x and 4x. A weapon with
+	# no optic mounted keeps the zoom-driven fallback it always had.
+	var optic_kind := optic_look
+	if optic_kind == "":
+		optic_kind = "scope" if stats.zoom > 1.7 else "reflex"
+	if optic_kind == "irons":
+		# Iron sights: a low rear notch and a front post whose bead sits exactly on the
+		# sight line. The HUD reticle is hidden while aiming, so the bead is the aiming
+		# point; at 26 mm above the rail it is low enough to read as irons.
+		_box(o, Vector3(0.044, 0.008, 0.016), Vector3(0, 0.004, 0.06), metal)
+		for side in [-1.0, 1.0]:
+			_box(o, Vector3(0.012, 0.02, 0.014), Vector3(side * 0.014, 0.01, 0.06), metal)
+		_box(o, Vector3(0.02, 0.008, 0.02), Vector3(0, 0.004, -l * 0.34), metal)
+		_box(o, Vector3(0.006, 0.026, 0.01), Vector3(0, 0.013, -l * 0.34), metal)
+		var bead := _dot(o, Vector3(0, 0.026, -l * 0.34), accent_material(glow_tint, 1.5), 0.0032)
+		bead.name = "Bead"
+		gun.sight_height = rail_y + 0.026
+	elif optic_kind == "scope" or optic_kind == "scope3" or optic_kind == "scope4":
 		gun.has_scope = true
+		# The 4x gets the longer tube and the larger ocular; the 3x is today's tube.
+		var ocular := 0.025 if optic_kind == "scope4" else 0.023
 		var tube_len: float = 0.1 + (stats.zoom - 1.5) * 0.04
-		var axis: float = 0.042
+		var axis: float = 0.048 if optic_kind == "scope4" else 0.042
 		# Open tube plus a dark liner. The old capped cylinder put a metal disc on the
 		# sight line; looking down an open, double-sided tube shows the target through it.
 		_cyl(o, 0.023, tube_len, Vector3(0, axis, 0), _shell(metal), 20, Vector3(PI * 0.5, 0, 0), false)
 		_cyl(o, 0.0195, tube_len * 0.96, Vector3(0, axis, 0), _shell(material("rubber")), 16, Vector3(PI * 0.5, 0, 0), false)
 		# Rounded bezels at both ends and rings that clamp the tube to the rail.
 		for z in [-tube_len * 0.5, tube_len * 0.5]:
-			_bezel(o, 0.0235, 0.004, Vector3(0, axis, z), metal, 20)
+			_bezel(o, ocular + 0.0005, 0.004, Vector3(0, axis, z), metal, 20)
 		for z in [-tube_len * 0.3, tube_len * 0.3]:
 			_rounded(o, Vector3(0.05, 0.022, 0.016), Vector3(0, axis - 0.021, z), metal, 0.008, 4)
 		# Glass front and rear, and a holographic reticle on the optical axis.
-		_lens(o, 0.019, Vector3(0, axis, -tube_len * 0.5 + 0.001), lens_glass, 24)
-		_lens(o, 0.019, Vector3(0, axis, tube_len * 0.5 - 0.001), lens_glass, 24)
+		_lens(o, 0.019 * (ocular / 0.023), Vector3(0, axis, -tube_len * 0.5 + 0.001), lens_glass, 24)
+		_lens(o, 0.019 * (ocular / 0.023), Vector3(0, axis, tube_len * 0.5 - 0.001), lens_glass, 24)
 		_bezel(o, 0.0115, 0.0014, Vector3(0, axis, tube_len * 0.5 - 0.0005), rim_glow, 20)
 		_reticle(o, Vector3(0, axis, tube_len * 0.5 - 0.0005), ink, holo, 0.0195 * 0.62)
 		gun.sight_height = rail_y + axis
 	else:
 		# Reflex sight: rounded posts, a torus hood and a translucent lens with a
 		# holographic dot. The window is the sight picture, so the receiver below it
-		# never covers the aim point.
-		var base_top: float = 0.018
-		var hood_r: float = 0.018
+		# never covers the aim point. A mounted holo sits on a small riser, so it reads
+		# as a different sight from the low-profile hood the bare weapon ships with.
+		var mounted_reflex: bool = optic_look == "reflex"
+		var base_top: float = 0.020 if mounted_reflex else 0.018
+		var hood_r: float = 0.022 if mounted_reflex else 0.018
 		var axis: float = base_top + hood_r
 		_rounded(o, Vector3(0.046, 0.012, 0.052), Vector3(0, base_top - 0.006, 0), metal, 0.005, 4)
 		for side in [-1.0, 1.0]:
@@ -331,15 +443,26 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 		gun.magazine = mag
 		gun.mag_home = mag.position
 		gun.mag_pull = Vector3(0, -0.5, -0.06)
-		if lmg:
+		# Magazine variant: every shape still hangs from the same mouth, is pulled out
+		# and dropped by the reload, and clears the pistol grip.
+		if mag_look == "drum" or (lmg and mag_look == ""):
 			# Box magazine slung under the receiver, rounded like a stamped drum.
-			mag.position = Vector3(0, -h * 0.55, mag_z)
+			mag.position = Vector3(0, -h * (0.55 if lmg else 0.42), mag_z)
 			gun.mag_home = mag.position
 			gun.mag_pull = Vector3(0, -0.42, 0.05)
 			_rounded(mag, Vector3(w * 1.25, 0.11, 0.13), Vector3.ZERO, polymer, 0.02, 5)
 			gun.mag_glow = _glow_strip(mag, Vector3(w * 1.28, 0.008, 0.132), Vector3(0, -0.058, 0), glow)
+		elif mag_look == "quick":
+			# One short block: the fastest reload should also look the shortest.
+			_rounded(mag, Vector3(w * 0.66, mag_len, w * 1.5), Vector3(0, -mag_len * 0.5, 0), polymer, 0.008, 4)
+			gun.mag_glow = _glow_strip(mag, Vector3(w * 0.68, 0.008, w * 1.55), Vector3(0, -mag_len - 0.005, 0), glow)
+			for side in [-1.0, 1.0]:
+				var pane := _box(mag, Vector3(0.002, mag_len * 0.5, w * 0.62),
+					Vector3(side * w * 0.335, -mag_len * 0.5, 0.005), glass)
+				pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				pane.name = "MagWindow"
 		else:
-			var seg := 3
+			var seg := 4 if mag_look == "extended" else 3
 			var seg_h: float = mag_len / float(seg)
 			for i in seg:
 				var t: float = float(i) / float(seg - 1)
@@ -435,10 +558,12 @@ static func build(stats: ComputedStats, accent: Color = Color(0.2, 0.9, 1.0)) ->
 		sleeve.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		sleeve.name = "CoilSleeve"
 
-	gun.overall_length = l + exposed_barrel
+	# The suppressor reaches past the muzzle, so it lengthens the weapon (and with it the
+	# viewmodel scale and the flash); the brake sits inside the barrel's own reach.
+	gun.overall_length = l + exposed_barrel + (0.08 if muzzle_look == "suppressor" else 0.0)
 	gun.muzzle = Node3D.new()
 	gun.muzzle.name = "Muzzle"
-	gun.muzzle.position = Vector3(0, BORE_Y, muzzle_z - 0.07)
+	gun.muzzle.position = Vector3(0, BORE_Y, muzzle_z + device_tip - 0.01)
 	gun.add_child(gun.muzzle)
 	return gun
 

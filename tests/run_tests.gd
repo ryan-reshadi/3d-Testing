@@ -53,6 +53,7 @@ func _ready() -> void:
 	_test_ui()
 	_test_ability_pick()
 	await _test_model_arms()
+	await _test_attachment_models()
 	await _test_weapon_gaps()
 	await _test_physics_robustness()
 	_test_reload_anim()
@@ -459,6 +460,94 @@ func _test_ability_pick() -> void:
 # --- movement ---------------------------------------------------------------
 
 # --- weapon part spacing ----------------------------------------------------
+
+## Every attachment must change the model it is mounted on: the look is recorded in
+## the stats, and a weapon built with that one option differs from the same weapon with
+## nothing mounted. Measured on an AR, where every option fits, so an option that
+## quietly builds the base shape fails instead of shipping.
+func _test_attachment_models() -> void:
+	print("[attachment models]")
+	var holder := Node3D.new()
+	add_child(holder)
+	var ar: WeaponDef = Db.weapons["ar"]
+
+	var bare := _mounted_gun(holder, ar, null)
+	await get_tree().process_frame
+	check(bare.magazine != null and bare.foregrip != null, "the AR has a magazine and a foregrip to measure")
+	var base_len := bare.overall_length
+	var base_sight := bare.sight_height
+	var base_mag := _node_aabb(bare.magazine).size
+	var base_device := _node_aabb(bare.find_child("MuzzleDevice", true, false)).size
+	var base_tube := _node_aabb(bare.find_child("BarrelTube", true, false)).size
+	var base_tilt := bare.foregrip.rotation.x if bare.foregrip != null else 0.0
+	bare.queue_free()
+	await get_tree().process_frame
+
+	var measured := 0
+	for aid in Db.attachment_order:
+		var att: AttachmentDef = Db.attachments[aid]
+		check(not att.look.is_empty(), "attachment %s declares a look" % aid)
+		var stats := ComputedStats.build(ar, [att], "")
+		check(str(stats.attachment_looks.get(att.slot, "")) == att.look,
+			"attachment %s records its look in the stats" % aid)
+		var gun := _mounted_gun(holder, ar, att)
+		await get_tree().process_frame
+		measured += 1
+		match att.slot:
+			"barrel":
+				var tube := _node_aabb(gun.find_child("BarrelTube", true, false)).size
+				check(absf(gun.overall_length - base_len) > 0.01 or (tube - base_tube).length() > 0.003,
+					"barrel %s changes the model (%s)" % [aid, att.look])
+			"muzzle":
+				var dev := _node_aabb(gun.find_child("MuzzleDevice", true, false)).size
+				check((dev - base_device).length() > 0.003,
+					"muzzle %s changes the model (%s)" % [aid, att.look])
+			"optic":
+				check(absf(gun.sight_height - base_sight) > 0.004,
+					"optic %s changes the model (%s)" % [aid, att.look])
+			"grip":
+				check(gun.foregrip != null and absf(gun.foregrip.rotation.x - base_tilt) > 0.05,
+					"grip %s changes the model (%s)" % [aid, att.look])
+				var gap := _aabb_gap(_node_aabb(gun.magazine), _node_aabb(gun.foregrip))
+				check(gap > 0.02, "grip %s leaves the magazine clear (%.3f m)" % [aid, gap])
+			"mag":
+				var mag := _node_aabb(gun.magazine).size
+				check((mag - base_mag).length() > 0.004,
+					"mag %s changes the model (%s)" % [aid, att.look])
+		gun.queue_free()
+		await get_tree().process_frame
+	check(measured >= 16, "every attachment was built on a weapon (%d)" % measured)
+
+	# Grip options also change a sidearm, where a bare pistol has no foregrip at all.
+	var pistol: WeaponDef = Db.weapons["pistol"]
+	var sidearm := _mounted_gun(holder, pistol, null)
+	await get_tree().process_frame
+	check(sidearm.foregrip == null, "a bare pistol has no foregrip")
+	sidearm.queue_free()
+	await get_tree().process_frame
+	for aid in Db.attachment_order:
+		var grip: AttachmentDef = Db.attachments[aid]
+		if grip.slot != "grip":
+			continue
+		var gun := _mounted_gun(holder, pistol, grip)
+		await get_tree().process_frame
+		check(gun.foregrip != null, "grip %s fits a pistol" % aid)
+		var gap := _aabb_gap(_node_aabb(gun.magazine), _node_aabb(gun.foregrip))
+		check(gap > 0.005, "pistol grip %s clears the magazine (%.3f m)" % [aid, gap])
+		gun.queue_free()
+		await get_tree().process_frame
+
+	holder.queue_free()
+	await get_tree().process_frame
+
+
+## One weapon built with (at most) one attachment mounted, added under `holder`.
+func _mounted_gun(holder: Node3D, def: WeaponDef, att: AttachmentDef) -> GunModel:
+	var list: Array = [] if att == null else [att]
+	var gun := GunModel.build(ComputedStats.build(def, list, ""), Color(0.2, 0.85, 1.0))
+	holder.add_child(gun)
+	return gun
+
 
 ## World-space box around a node and everything under it.
 func _node_aabb(node: Node3D) -> AABB:
