@@ -10,7 +10,7 @@ const ENTRIES := [
 		"size": Vector2(64, 64),
 		"lanes": 3,
 		"status": "shipped",
-		"brief": "Industrial three-lane arena over a central pit with a catwalk.",
+		"brief": "Industrial three-lane arena over a centre deck, catwalk above and underpass below.",
 	},
 	{
 		"id": "relay_station",

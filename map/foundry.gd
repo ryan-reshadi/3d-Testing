@@ -1,13 +1,23 @@
 class_name Foundry
 extends Node3D
-## "Foundry" — the shipped arena. 64x64 m, three lanes over a central pit with a
-## catwalk, a west tunnel and an east loading bay. Geometry is generated from a
-## brush list, merged per material, then baked into a NavigationRegion3D at runtime.
+## "Foundry" — the shipped arena. 64x64 m, three lanes around a centre deck with a
+## catwalk over it, an underpass beneath it, a west tunnel and an east loading bay.
+## Geometry is generated from a brush list, merged per material, then baked into a
+## NavigationRegion3D at runtime.
 ##
 ## The same builder is the template for the planned maps (docs/maps.md).
 
 const HALF := 32.0
 const BRIDGE_Y := 2.4
+## The underpass: a covered corridor under the centre deck, its floor top here and the
+## deck's own underside as the ceiling, so the interior is 3 m tall. Reached by a
+## stairwell at each end (|x| 5-11, |z| < 3).
+const UNDER_Y := -4.0
+const UNDER_HALF_X := 11.5
+const UNDER_HALF_Z := 4.0
+const WELL_X := 5.0
+const WELL_OUTER := 11.0
+const WELL_HALF_Z := 3.0
 ## Z at the middle of the blast wall that closes each spawn bay's mouth. The bay
 ## doors are the corner strip between that wall and the side pillars behind it.
 const SPAWN_WALL_Z := 21.5
@@ -40,11 +50,51 @@ func build() -> void:
 
 func _brushes() -> Array:
 	var b: Array = []
-	# --- floor, with the central pit left open -------------------------------
+	# --- floor ---------------------------------------------------------------
 	b.append({"pos": Vector3(0, -0.5, 20), "size": Vector3(64, 1, 24), "mat": "floor"})
 	b.append({"pos": Vector3(0, -0.5, -20), "size": Vector3(64, 1, 24), "mat": "floor"})
 	b.append({"pos": Vector3(-22, -0.5, 0), "size": Vector3(20, 1, 16), "mat": "catwalk"})
 	b.append({"pos": Vector3(22, -0.5, 0), "size": Vector3(20, 1, 16), "mat": "catwalk"})
+
+	# --- centre deck ---------------------------------------------------------
+	# The middle used to be a pit open to the void, so every rotation had to take the
+	# bridge or give the centre away. It is walkable deck now, closed around the two
+	# stairwells that drop into the underpass: the hole is gone and the crossing gained a
+	# second level instead of a hazard.
+	b.append({"pos": Vector3(0, -0.5, 0), "size": Vector3(10, 1, 16), "mat": "floor"})
+	for s in [1.0, -1.0]:
+		b.append({"pos": Vector3(11.5 * s, -0.5, 0), "size": Vector3(1, 1, 16), "mat": "floor"})
+		for zs in [1.0, -1.0]:
+			b.append({"pos": Vector3(8.0 * s, -0.5, 5.5 * zs), "size": Vector3(6, 1, 5), "mat": "floor"})
+
+	# --- underpass -----------------------------------------------------------
+	# A covered corridor under the deck: floor at UNDER_Y, the deck as its ceiling. Eight
+	# metres of interior with cover in the middle, which is the map's close-quarters route
+	# — an SMG or shotgun can cross the centre without stepping onto the bridge or a lane.
+	b.append({"pos": Vector3(0, UNDER_Y - 0.5, 0), "size": Vector3(UNDER_HALF_X * 2.0, 1, UNDER_HALF_Z * 2.0 + 1.0), "mat": "floor"})
+	# "wall", not "panel": the metallic panel family needs a reflection probe or sky light
+	# to read, and underground it renders as a black slab. The matte wall family is what
+	# keeps the corridor legible on omni light alone.
+	for zs in [1.0, -1.0]:
+		b.append({"pos": Vector3(0, UNDER_Y + 1.5, (UNDER_HALF_Z + 0.5) * zs), "size": Vector3(UNDER_HALF_X * 2.0, 3, 1), "mat": "wall"})
+	for s in [1.0, -1.0]:
+		b.append({"pos": Vector3((UNDER_HALF_X + 0.5) * s, UNDER_Y + 1.5, 0), "size": Vector3(1, 3, UNDER_HALF_Z * 2.0), "mat": "wall"})
+	# One flight per stairwell: 0.5 m risers, 0.75 m treads, 4 m of drop over the 6 m
+	# opening. The flights descend from the deck's outer edge inward, so both landings open
+	# into the corridor between them instead of into a pocket behind a wall of treads.
+	# Treads are blocks from the corridor floor to their own top, the same rule the bridge
+	# stairs follow, so nothing can crawl in underneath.
+	for s in [1.0, -1.0]:
+		for i in 7:
+			var top: float = -0.5 * float(i + 1)
+			var h: float = top - UNDER_Y
+			b.append({"pos": Vector3((WELL_OUTER - 0.375 - 0.75 * float(i)) * s, UNDER_Y + h * 0.5, 0), "size": Vector3(0.75, h, WELL_HALF_Z * 2.0), "mat": "catwalk"})
+	# Corridor cover: a crate island with pillars staggered around it, so the 22 m lane is
+	# broken into rooms a close-quarters class can close through instead of a shooting alley.
+	b.append({"pos": Vector3(0, UNDER_Y + 0.8, 0), "size": Vector3(2.2, 1.6, 2.2), "mat": "crate"})
+	for s in [1.0, -1.0]:
+		for zs in [1.0, -1.0]:
+			b.append({"pos": Vector3(2.6 * s, UNDER_Y + 1.5, 2.4 * zs), "size": Vector3(1, 3, 1), "mat": "wall"})
 
 	# --- central catwalk and stairs -----------------------------------------
 	b.append({"pos": Vector3(0, BRIDGE_Y - 0.2, 0), "size": Vector3(7, 0.4, 16), "mat": "catwalk"})
@@ -85,7 +135,7 @@ func _brushes() -> Array:
 	b.append({"pos": Vector3(26, 4.2, -6), "size": Vector3(4, 2.4, 6), "mat": "crate"})
 	b.append({"pos": Vector3(28, 1.2, 13), "size": Vector3(5, 2.4, 4), "mat": "panel"})
 
-	# --- cover around the pit and along the lanes ---------------------------
+	# --- cover around the centre and along the lanes ------------------------
 	var cover := [
 		Vector3(-9, 0.6, 6), Vector3(9, 0.6, 6),
 		Vector3(-9, 0.6, -6), Vector3(9, 0.6, -6),
@@ -103,7 +153,7 @@ func _brushes() -> Array:
 	b.append({"pos": Vector3(10, 1.0, -18), "size": Vector3(2, 2, 2), "mat": "crate"})
 
 	# --- spawn bays ---------------------------------------------------------
-	# Each bay is closed toward the pit by a blast wall across its mouth, with the two
+	# Each bay is closed toward the centre by a blast wall across its mouth, with the two
 	# doors pushed out to the front corners behind the side pillars. Nothing that can be
 	# shot from inside a bay reaches the enemy bay, so the long lane cannot drop a pawn
 	# in its spawn in the first seconds after the deploy freeze lifts.
@@ -123,6 +173,18 @@ func _build_arena() -> void:
 
 	# Emissive trim strips: cheap wayfinding without a single texture.
 	var trim: Array = []
+	# One lit lip per stairwell: the openings are how a player finds the underpass, and a
+	# bright frame around a hole reads before the stairs themselves do.
+	for s in [1.0, -1.0]:
+		for xe in [WELL_X + 0.05, WELL_OUTER - 0.05]:
+			trim.append({"pos": Vector3(xe * s, 0.02, 0), "size": Vector3(0.16, 0.04, WELL_HALF_Z * 2.0), "mat": "trim", "collide": false})
+		for zs in [1.0, -1.0]:
+			trim.append({"pos": Vector3((WELL_X + WELL_OUTER) * 0.5 * s, 0.02, (WELL_HALF_Z - 0.05) * zs), "size": Vector3(WELL_OUTER - WELL_X, 0.04, 0.16), "mat": "trim", "collide": false})
+			# Corridor guides: two dull lines down the underpass floor and a lit line under each
+		# ceiling edge, so the route reads underground without lighting the whole room.
+		for zs in [1.0, -1.0]:
+			trim.append({"pos": Vector3(0, UNDER_Y + 0.02, (UNDER_HALF_Z - 0.5) * zs), "size": Vector3(WELL_X * 2.0 - 0.8, 0.04, 0.16), "mat": "guide", "collide": false})
+			trim.append({"pos": Vector3(0, -1.06, (UNDER_HALF_Z - 0.1) * zs), "size": Vector3(WELL_OUTER * 2.0 - 2.0, 0.1, 0.1), "mat": "guide", "collide": false})
 	for z in [12.0, -12.0]:
 		trim.append({"pos": Vector3(0, 0.02, z), "size": Vector3(56, 0.04, 0.25), "mat": "trim", "collide": false})
 	trim.append({"pos": Vector3(-12.2, 2.6, 0), "size": Vector3(0.12, 0.12, 15), "mat": "trim", "collide": false})
@@ -144,7 +206,6 @@ func _build_arena() -> void:
 			trim.append({"pos": Vector3(side * 11.0, 0.02, (SPAWN_WALL_Z + 1.6) * s), "size": Vector3(0.16, 0.04, 2.6), "mat": "guide", "collide": false})
 	Kit.build_brushes(geo_root, trim)
 
-
 func _build_spawns() -> void:
 	var south := [Vector3(-5, 0, 27), Vector3(-1.6, 0, 28), Vector3(1.6, 0, 28), Vector3(5, 0, 27)]
 	var north := [Vector3(-5, 0, -27), Vector3(-1.6, 0, -28), Vector3(1.6, 0, -28), Vector3(5, 0, -27)]
@@ -164,7 +225,7 @@ func _build_spawns() -> void:
 
 
 func _build_decor() -> void:
-	# Hanging hazard lamps over the pit: readable silhouette, no textures.
+	# Hanging hazard lamps over the centre deck: readable silhouette, no textures.
 	for x in [-8.0, 8.0]:
 		for z in [-8.0, 8.0]:
 			var post := Kit.make_cylinder(0.08, 3.2, Kit.solid_material(Color(0.1, 0.11, 0.13)))
@@ -284,6 +345,11 @@ func _lights() -> void:
 		{"pos": Vector3(0, 3.0, -24), "color": Color(1.0, 0.45, 0.35), "energy": 2.2, "range": 16.0},
 		# Spawn-bay work lights: close enough to the blast wall and both doors to read the
 		# exit, dim enough to keep the bay darker than the arena.
+		# Underpass work lights, dimmer than the deck's: the corridor should read as a
+		# commitment, not a shortcut through the light.
+		{"pos": Vector3(-4.0, UNDER_Y + 2.6, 0), "color": Color(0.2, 0.85, 1.0), "energy": 2.4, "range": 11.0},
+		{"pos": Vector3(0.0, UNDER_Y + 2.6, 0), "color": Color(0.55, 0.85, 1.0), "energy": 2.8, "range": 12.0},
+		{"pos": Vector3(4.0, UNDER_Y + 2.6, 0), "color": Color(1.0, 0.55, 0.2), "energy": 2.4, "range": 11.0},
 		{"pos": Vector3(-6.5, 2.4, 22.8), "color": Color(0.4, 0.72, 1.0), "energy": 1.8, "range": 8.0},
 		{"pos": Vector3(6.5, 2.4, 22.8), "color": Color(0.4, 0.72, 1.0), "energy": 1.8, "range": 8.0},
 		{"pos": Vector3(-6.5, 2.4, -22.8), "color": Color(1.0, 0.58, 0.4), "energy": 1.8, "range": 8.0},
