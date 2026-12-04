@@ -451,6 +451,13 @@ static func announces_ping(team: int, placer_slot: int, me: Pawn) -> bool:
 	return team == me.team and placer_slot != me.slot
 
 
+## The callouts this HUD may draw: the same viewer-team rule the world markers obey. The
+## frame feed and the radar both read it, so a player who is down loses every trace of the
+## squad's callouts at once instead of keeping them on the overlay alone.
+static func visible_pings(pawn: Pawn) -> Array:
+	return Pings.visible_for(Pings.viewer_team(pawn))
+
+
 ## Squad callouts, drawn over the world and through walls: a diamond on the point, the name
 ## of the pawn who placed it and how far away it is. A callout behind the player or off the
 ## edge is pinned to the frame in the direction it lies, so a call across the map still says
@@ -460,7 +467,7 @@ func _draw_pings(pawn: Pawn) -> void:
 		return
 	var cam := pawn.camera
 	var frame := Rect2(Vector2(26.0, 126.0), size - Vector2(52.0, 152.0))
-	for ping in Pings.visible_for(pawn.team):
+	for ping in visible_pings(pawn):
 		var point: Vector3 = ping.position_of() + Vector3.UP * 1.9
 		var behind := cam.is_position_behind(point)
 		var screen := cam.unproject_position(point)
@@ -552,7 +559,7 @@ func _draw_radar(pawn: Pawn) -> void:
 
 	# Callouts sit on the radar as a ring around their point: something the squad was told
 	# about is worth finding on the map, not only in the view.
-	for ping in Pings.visible_for(my_team):
+	for ping in visible_pings(pawn):
 		var col: Color = UIStyle.WARN if ping.is_enemy() else UIStyle.TEAM[my_team]
 		_draw_radar_ping(center, radius, scale_px, pawn, ping.position_of(), col)
 
