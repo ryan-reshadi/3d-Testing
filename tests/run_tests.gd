@@ -3126,6 +3126,23 @@ func _test_support_rear() -> void:
 	check(brain.waypoint.distance_to(wounded.global_position) > 4.0,
 		"the support stands off behind the patient, not on top of it (%.1f m)" % brain.waypoint.distance_to(wounded.global_position))
 	check(healer.aim_debug == wounded, "the support aims at the patient it is mending")
+	# The station is behind the entry's shoulder, measured along the squad's own advance.
+	var to_enemy := foe.global_position - healer.global_position
+	to_enemy.y = 0.0
+	to_enemy = to_enemy.normalized()
+	var behind_entry: float = (entry.global_position - brain.waypoint).dot(to_enemy)
+	check(behind_entry > 1.0,
+		"the support stations behind the entry, not level with it (%.1f m back)" % behind_entry)
+	check(out.wish_weapon != IntentSource.WEAPON_SECONDARY,
+		"the support keeps its heal weapon in hand instead of swapping to the sidearm")
+
+	# A patient that walks into the fight must not drag the healer in front of the entry.
+	wounded.global_position = Vector3(0, 0.2, -10)
+	for i in 3:
+		brain.think(0.05, out)
+	var still_behind: float = (entry.global_position - brain.waypoint).dot(to_enemy)
+	check(still_behind > 0.0,
+		"a patient ahead of the line does not pull the support in front of the entry (%.1f m back)" % still_behind)
 
 	# Nothing to mend: it still holds the rear and does not shoot a weapon that cannot hurt.
 	wounded.health.hp = wounded.health.max_hp

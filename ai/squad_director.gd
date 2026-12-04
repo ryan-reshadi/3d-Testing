@@ -333,7 +333,12 @@ func _clock_favours_hold() -> bool:
 		return false
 	if enemy_alive > team_alive:
 		return false
-	return _team_health_ratio() >= _enemy_health_ratio()
+	# Protecting a lead means actually having one. Once both squads heal back to full, level
+	# health is not a lead: holding on it put both sides in cover for the last half minute
+	# and the round died on the clock with nobody to score it.
+	if team_alive > enemy_alive:
+		return true
+	return _team_health_ratio() > _enemy_health_ratio() + 0.1
 
 
 func _team_health_ratio() -> float:
@@ -470,7 +475,9 @@ func _update_claims(living: Array, stamp: float) -> void:
 				fwd = 11.0
 				side = 9.0
 			ROLE_SUPPORT:
-				fwd = 12.0
+				# Deeper than the cover bot: the healer works behind the whole squad, not beside
+				# the firebase, and its weapon reaches the entry from there.
+				fwd = 20.0
 				side = -3.0
 			ROLE_COVER:
 				fwd = 15.0
@@ -514,6 +521,12 @@ func _stage_point() -> Vector3:
 			return Game.spawn_position_for(1 - team)
 		if _objective != Vector3.ZERO:
 			return _objective
+	# Last call: with the clock running down and the squad not behind, go and finish it.
+	# A healed squad sitting at full health has nothing to protect, and two of those squads
+	# held each other until the clock decided the round.
+	if Game.has_match() and Game.phase == Game.Phase.LIVE and Game.time_left() < CLOCK_HOLD \
+			and team_alive >= enemy_alive:
+		return Game.spawn_position_for(1 - team)
 	var goal := Vector3.ZERO
 	if lanes.size() > 1:
 		goal = lanes[1]

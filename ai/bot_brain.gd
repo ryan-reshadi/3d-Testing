@@ -43,7 +43,7 @@ const PEEK_HOLD := 0.8
 const PEEK_TIME := 1.2
 ## The support works from the back of the squad: it stations this far behind the most
 ## forward teammate, and this far behind the ally it is mending.
-const SUPPORT_TRAIL := 8.0
+const SUPPORT_TRAIL := 12.0
 const HEAL_STANDOFF := 12.0
 ## A healer further than this from its patient is out of position and walks back to the
 ## rear station instead of pressing on with the assault.
@@ -83,6 +83,10 @@ var _tick: float = 0.0
 var _repathed: bool = false
 var _cover_point := Vector3.ZERO
 var _cover_valid_until := -1.0
+## The support's rear station. It holds its ground and only steps up when the entry has
+## pulled clear of it: a station that follows the entry's live position makes the healer
+## walk a chase it never wins, which reads as jitter and costs it the heals it is there for.
+var _station := Vector3.ZERO
 var _peek_timer: float = 0.0
 var _peeking: bool = false
 
@@ -568,31 +572,58 @@ func _sharp_turn(dir: Vector3) -> bool:
 
 
 ## Where the support works from. Every other role holds the claim the director gave it; the
-## support stations behind the squad's front line, and behind the ally it is mending, so it
-## heals the push instead of joining it.
+## support stands twelve metres behind the entry's shoulder and mends from there, so the
+## squad's healer is never the body that meets the enemy first.
 func _hold_station() -> Vector3:
 	var claim := director.claim_for(pawn.slot)
 	if director.role_for(pawn.slot) != SquadDirector.ROLE_SUPPORT:
 		return claim if claim != Vector3.ZERO else pawn.global_position
-	var front := _front_teammate()
-	if front == Vector3.ZERO:
+	var axis := _advance_axis()
+	var line := _entry_line()
+	if line == Vector3.ZERO:
 		return claim if claim != Vector3.ZERO else pawn.global_position
-	var threat := _threat_point()
-	var axis := threat - front
+	# Leash: hold the ground already taken, and step up only once the entry has pulled a
+	# good distance clear of it.
+	if _station == Vector3.ZERO or _behind(_station, line, axis) < 2.0:
+		_station = line - axis * SUPPORT_TRAIL
+	elif (line - _station).dot(axis) > SUPPORT_TRAIL + 2.0:
+		_station = line - axis * SUPPORT_TRAIL
+	if patient != null and is_instance_valid(patient) and patient.is_alive:
+		# Follow the patient when it has walked out of reach, but only to a spot that is
+		# still behind the entry: the healer comes back for the wounded, never forward.
+		var heel := patient.global_position - axis * HEAL_STANDOFF
+		if _behind(heel, line, axis) >= 2.0 \
+				and _station.distance_to(patient.global_position) > HEAL_REACH - 3.0 \
+				and heel.distance_to(_station) > 2.0:
+			_station = heel
+	return _station
+
+
+## How far a point sits behind a reference body along the advance axis (positive is behind).
+func _behind(point: Vector3, reference: Vector3, axis: Vector3) -> float:
+	return (reference - point).dot(axis)
+
+
+## The entry's shoulder: the line the support works behind. Falls back to the body nearest
+## the threat when the entry is down, so the healer still has a line to stand behind.
+func _entry_line() -> Vector3:
+	for raw_mate in Game.pawns_of(pawn.team):
+		var mate := raw_mate as Pawn
+		if mate == null or mate == pawn or not mate.is_alive:
+			continue
+		if director.role_for(mate.slot) == SquadDirector.ROLE_ENTRY:
+			return mate.global_position
+	return _front_teammate()
+
+
+## The axis the squad advances along, home -> enemy spawn: "behind" means "toward home".
+func _advance_axis() -> Vector3:
+	var axis := Game.spawn_position_for(1 - pawn.team) - Game.spawn_position_for(pawn.team)
 	axis.y = 0.0
 	if axis.length() < 0.5:
-		axis = front - pawn.global_position
+		axis = _threat_point() - pawn.global_position
 		axis.y = 0.0
-	if axis.length() < 0.5:
-		return claim if claim != Vector3.ZERO else pawn.global_position
-	axis = axis.normalized()
-	var station := front - axis * SUPPORT_TRAIL
-	if patient != null and is_instance_valid(patient) and patient.is_alive:
-		var behind := patient.global_position - axis * HEAL_STANDOFF
-		# Stand off behind the patient, but never give up the rear line to do it.
-		if (front - behind).dot(axis) >= SUPPORT_TRAIL:
-			station = behind
-	return station
+	return axis.normalized() if axis.length() > 0.1 else Vector3(0.0, 0.0, -1.0)
 
 
 ## The living teammate closest to the threat: the line the support stays behind.
@@ -667,6 +698,11 @@ func _goal_point() -> Vector3:
 			var anchor := director.anchor()
 			return anchor if anchor != Vector3.ZERO else _nearest_teammate_point()
 		_:
+			# The support advances with the squad's own line, never to a station of its own
+			# out in front of it: a claim measured off the objective ran the healer past a
+			# slow entry and into the fight during a sweep.
+			if director.role_for(pawn.slot) == SquadDirector.ROLE_SUPPORT:
+				return _hold_station()
 			var lane := director.claim_for(pawn.slot)
 			if lane == Vector3.ZERO and not director.lanes.is_empty():
 				lane = director.lanes[pawn.slot % director.lanes.size()]
