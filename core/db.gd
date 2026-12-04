@@ -115,8 +115,8 @@ func _validate() -> void:
 			load_errors.append("attachment '%s' has invalid look '%s' for slot '%s'" % [aid, a.look, a.slot])
 	for gid in gadget_order:
 		var g: GadgetDef = gadgets[gid]
-		if g.charges < 1:
-			load_errors.append("gadget '%s' has no charges" % gid)
+		if g.cooldown <= 0.0:
+			load_errors.append("gadget '%s' has no cooldown" % gid)
 	for uid in ultimate_order:
 		var u: UltimateDef = ultimates[uid]
 		if u.charge_time <= 0.0 or u.charge_per_damage < 0.0:

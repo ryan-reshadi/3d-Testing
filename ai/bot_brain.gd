@@ -575,7 +575,7 @@ func _maybe_use_ability(out: IntentSource) -> void:
 
 	for i in 2:
 		var g: GadgetDef = pawn.abilities.slot(i)
-		if g == null or pawn.abilities.charges_left(i) <= 0:
+		if g == null or not pawn.abilities.ready(i):
 			continue
 		match g.kind:
 			"adrenaline":

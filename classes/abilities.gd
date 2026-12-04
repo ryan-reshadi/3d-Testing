@@ -1,14 +1,16 @@
 class_name Abilities
 extends Node
-## Per-round class abilities. Charges reset each round (one-life rules make
-## cooldowns meaningless). Effects that damage or reveal route through Game so
-## the server stays the only authority in a networked match.
+## Class abilities on per-slot cooldowns. A cast starts that slot's own timer and only time
+## clears it, so a long round gets several uses out of an ability and a short one gets few.
+## Effects that damage or reveal route through Game so the server stays the only authority
+## in a networked match.
 ##
 ## Geometry comes from AbilityFx, shared with ultimates.
 
 var pawn: Pawn
 var slots: Array = []              ## GadgetDef, size 2
-var charges: Array = [0, 0]
+## Seconds left before each slot may be cast again, index-aligned with `slots`.
+var cooldowns: Array = [0.0, 0.0]
 var _stance_until: float = 0.0
 var _drone: Node3D = null
 
@@ -23,15 +25,24 @@ func setup(p_pawn: Pawn) -> void:
 	reset_round()
 
 
+## A fresh round starts with every slot ready and any lingering state cleared.
 func reset_round() -> void:
-	charges = [0, 0]
-	for i in slots.size():
-		var g: GadgetDef = slots[i]
-		charges[i] = g.charges if g != null else 0
+	cooldowns = [0.0, 0.0]
 	_stance_until = 0.0
 	if _drone != null and is_instance_valid(_drone):
 		_drone.queue_free()
 	_drone = null
+
+
+func _process(delta: float) -> void:
+	tick(delta)
+
+
+## Runs the slot timers down. Split out of _process so a test can advance a cooldown
+## without waiting out twenty seconds of real time.
+func tick(delta: float) -> void:
+	for i in cooldowns.size():
+		cooldowns[i] = maxf(0.0, float(cooldowns[i]) - delta)
 
 
 func slot(i: int) -> GadgetDef:
@@ -40,10 +51,14 @@ func slot(i: int) -> GadgetDef:
 	return slots[i]
 
 
-func charges_left(i: int) -> int:
-	if i < 0 or i >= charges.size():
-		return 0
-	return charges[i]
+func cooldown_left(i: int) -> float:
+	if i < 0 or i >= cooldowns.size():
+		return 0.0
+	return float(cooldowns[i])
+
+
+func ready(i: int) -> bool:
+	return slot(i) != null and cooldown_left(i) <= 0.0
 
 
 func stance_active() -> bool:
@@ -56,11 +71,11 @@ func use(index: int) -> bool:
 	if index < 0 or index >= slots.size():
 		return false
 	var g: GadgetDef = slots[index]
-	if g == null or charges[index] <= 0:
+	if g == null or not ready(index):
 		return false
 	if not _execute(g):
 		return false
-	charges[index] -= 1
+	cooldowns[index] = g.cooldown
 	Events.ability_used.emit(pawn, g.display_name)
 	Events.hud_toast.emit("%s deployed" % g.display_name)
 	return true
