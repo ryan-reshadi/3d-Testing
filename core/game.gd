@@ -30,6 +30,10 @@ var scores: Array = [0, 0]
 var last_round_winner: int = -1
 var last_round_reason: String = ""
 var match_winner: int = -1
+## Per-slot totals for the whole match. A round rebuilds every pawn, so a pawn's own
+## kills, deaths and damage only describe the round in progress; each round is banked here
+## when its pawns are freed, and the tab scoreboard shows banked plus live.
+var match_stats: Dictionary = {}
 
 var ui_blocks_gameplay: bool = true
 var debug_enabled: bool = false
@@ -145,6 +149,7 @@ func _begin_match() -> void:
 	last_round_reason = ""
 	match_winner = -1
 	_feed_log.clear()
+	match_stats.clear()
 	_build_roster()
 	_ensure_directors()
 	phase = Phase.LOADOUT
@@ -162,6 +167,7 @@ func leave_to_menu(reason: String = "") -> void:
 	phase = Phase.MENU
 	phase_time = 0.0
 	roster.clear()
+	match_stats.clear()
 	scores = [0, 0]
 	round_index = 0
 	match_winner = -1
@@ -406,6 +412,7 @@ func _instantiate_payload(payload: Array) -> void:
 func _despawn_all() -> void:
 	for p in pawns:
 		if is_instance_valid(p):
+			_bank_stats(p)
 			p.queue_free()
 	pawns.clear()
 	local_pawn = null
@@ -418,6 +425,35 @@ func _despawn_all() -> void:
 	spectate_target = null
 	for d in directors.values():
 		d.contacts.clear()
+
+
+## Folds one pawn's round into its slot's match totals. Called as the round's pawns are
+## freed, so the totals survive the respawn and the scoreboard never snaps back to zero.
+func _bank_stats(p: Pawn) -> void:
+	if p == null or not is_instance_valid(p):
+		return
+	var s: Dictionary = match_stats.get(p.slot, {"kills": 0, "deaths": 0, "damage": 0.0})
+	s["kills"] = int(s["kills"]) + p.kills
+	s["deaths"] = int(s["deaths"]) + p.deaths
+	s["damage"] = float(s["damage"]) + p.damage_dealt
+	match_stats[p.slot] = s
+
+
+## Match totals for a roster slot: the banked rounds plus the round in progress, so the tab
+## scoreboard counts the whole match while a pawn's own counters stay per round.
+func slot_stats(slot: int) -> Dictionary:
+	var banked: Dictionary = match_stats.get(slot, {"kills": 0, "deaths": 0, "damage": 0.0})
+	var total := {
+		"kills": int(banked["kills"]),
+		"deaths": int(banked["deaths"]),
+		"damage": float(banked["damage"]),
+	}
+	var p := pawn_by_slot(slot)
+	if p != null and is_instance_valid(p):
+		total["kills"] = int(total["kills"]) + p.kills
+		total["deaths"] = int(total["deaths"]) + p.deaths
+		total["damage"] = float(total["damage"]) + p.damage_dealt
+	return total
 
 
 func _set_phase(next: int, time: float) -> void:
