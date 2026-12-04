@@ -547,12 +547,22 @@ func _draw_damage_vignette() -> void:
 func _draw_scoreboard() -> void:
 	# Sized to the roster: a four-a-side match gets a tight panel instead of a mostly
 	# empty slab, and eight-a-side still fits.
+	# Column edges inside one 340 px team column. The name is clipped to its own width so a
+	# long operator tag cannot run into the class, and the numbers are right-aligned under
+	# right-aligned labels so digits stack instead of drifting with their length.
+	const NAME_W := 100.0
+	const COL_CLASS := 104.0
+	const COL_K := 188.0
+	const COL_D := 216.0
+	const COL_DMG := 264.0
+	const COL_STATE := 280.0
 	var per_team := [0, 0]
 	for entry in Game.roster:
 		var t: int = clampi(int(entry.get("team", 0)), 0, 1)
 		per_team[t] += 1
 	var rows: int = maxi(4, maxi(int(per_team[0]), int(per_team[1])))
-	var panel_h := 150.0 + float(rows) * 24.0
+	# One extra line per team names the stat columns in place of a legend.
+	var panel_h := 162.0 + float(rows) * 24.0
 	var panel := Rect2(size * 0.5 - Vector2(380, panel_h * 0.5), Vector2(760, panel_h))
 	# Opaque: world nameplates ghosting through the rows read as smudged text.
 	draw_rect(panel, Color(0.04, 0.05, 0.07, 1.0), true)
@@ -564,7 +574,14 @@ func _draw_scoreboard() -> void:
 		var y := panel.position.y + 70
 		draw_rect(Rect2(x, y - 22, 340, 2), col, true)
 		_text(Vector2(x, y - 6), "%s  —  %d ROUNDS" % [Game.team_name(team), int(Game.scores[team])], 15, col)
-		y += 26
+		var labels_y := y + 16
+		_text(Vector2(x, labels_y), "OPERATOR", 10, UIStyle.DIM)
+		_text(Vector2(x + COL_CLASS, labels_y), "CLASS", 10, UIStyle.DIM)
+		_text_right(Vector2(x + COL_K, labels_y), "K", 10, UIStyle.DIM)
+		_text_right(Vector2(x + COL_D, labels_y), "D", 10, UIStyle.DIM)
+		_text_right(Vector2(x + COL_DMG, labels_y), "DMG", 10, UIStyle.DIM)
+		_text(Vector2(x + COL_STATE, labels_y), "STATE", 10, UIStyle.DIM)
+		y += 38
 		for entry in Game.roster:
 			if int(entry.get("team", 0)) != team:
 				continue
@@ -573,9 +590,15 @@ func _draw_scoreboard() -> void:
 			var name := str(entry.get("name", "?"))
 			var state := "ALIVE" if alive else "DOWN"
 			var state_color := col if alive else Color(0.45, 0.48, 0.52)
-			_text(Vector2(x, y), name, 13, UIStyle.TEXT)
-			_text(Vector2(x + 170, y), str(entry.get("class_id", "")).to_upper(), 11, UIStyle.DIM)
-			_text(Vector2(x + 260, y), state, 11, state_color)
+			# Match totals, not the round's: the panel counts a match's damage across the
+			# seven rounds a one-life mode rebuilds its pawns for.
+			var stats := Game.slot_stats(int(entry["slot"]))
+			draw_string(UIStyle.font(), Vector2(x, y), name, HORIZONTAL_ALIGNMENT_LEFT, NAME_W, 13, UIStyle.TEXT)
+			_text(Vector2(x + COL_CLASS, y), str(entry.get("class_id", "")).to_upper(), 10, UIStyle.DIM)
+			_text_right(Vector2(x + COL_K, y), str(int(stats["kills"])), 12, UIStyle.TEXT)
+			_text_right(Vector2(x + COL_D, y), str(int(stats["deaths"])), 12, UIStyle.TEXT)
+			_text_right(Vector2(x + COL_DMG, y), str(int(stats["damage"])), 12, UIStyle.TEXT)
+			_text(Vector2(x + COL_STATE, y), state, 11, state_color)
 			y += 24
 	_text(panel.position + Vector2(20, panel.size.y - 16), "ONE LIFE PER ROUND · NO RESPAWNS", 11, UIStyle.DIM)
 
