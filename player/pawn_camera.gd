@@ -7,9 +7,16 @@ extends Camera3D
 ## the stairwells sit in shadow with nothing to read them by. A head lamp aimed down the eye
 ## line lights whatever the player looks at. It casts shadows, because a light that reads
 ## through a wall would show enemies in the next room.
-const FLASHLIGHT_RANGE := 24.0
-const FLASHLIGHT_ANGLE := 32.0
-const FLASHLIGHT_ENERGY := 2.2
+##
+## The cone is a little wider than the view so the pool covers the frame, and the falloff is
+## deliberately slower than physical (attenuation 0.5 rather than 1.0): at 1.0 the lamp lit
+## the crate in the underpass but vanished by the far side of a spawn bay, five metres away,
+## while the deck it was already lit by the sun never needed help. Range covers the longest
+## sightline under the deck, so the lamp reaches the end of the corridor it is lighting.
+const FLASHLIGHT_RANGE := 28.0
+const FLASHLIGHT_ANGLE := 38.0
+const FLASHLIGHT_ENERGY := 3.0
+const FLASHLIGHT_ATTENUATION := 0.5
 
 var pawn: Pawn
 ## Local only, and only while this camera is the active view.
@@ -45,7 +52,7 @@ func _build_flashlight() -> void:
 	flashlight.spot_range = FLASHLIGHT_RANGE
 	flashlight.spot_angle = FLASHLIGHT_ANGLE
 	flashlight.spot_angle_attenuation = 1.1
-	flashlight.spot_attenuation = 1.0
+	flashlight.spot_attenuation = FLASHLIGHT_ATTENUATION
 	flashlight.shadow_enabled = true
 	flashlight.shadow_bias = 0.04
 	flashlight.position = Vector3(0.16, -0.12, 0.0)
