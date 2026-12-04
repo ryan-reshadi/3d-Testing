@@ -471,7 +471,8 @@ func _test_underpass() -> void:
 ## A riser is a wall to CharacterBody3D, so the pawn used to stop dead at the first tread and
 ## every step had to be jumped. Both flights have to carry a body that only holds forward:
 ## the bridge stairs (0.6 m rises) and the stairwell (0.5 m), and waist-high cover must keep
-## stopping it so the step rule is a stair rule and not a ramp.
+## stopping it so the step rule is a stair rule and not a ramp. The view is checked too: the
+## body snaps up a tread, the camera has to arrive behind it.
 func _test_stairs() -> void:
 	print("[stairs]")
 	var host := Node3D.new()
@@ -484,14 +485,26 @@ func _test_stairs() -> void:
 
 	var walked: Array = []
 
+	# The step rule and the nav bake have to agree: the mesh is what routes the bots, and a
+	# pawn that steps a different height follows paths it cannot walk (or ignores ones it can).
+	var climb: float = map.nav_region.navigation_mesh.agent_max_climb
+	approx(Pawn.STEP_HEIGHT, climb, 0.001, "the pawn steps the height the nav bake allows")
+
 	# Bridge flight, south side: the deck floor at z 12.5 up four treads to the catwalk.
 	var bridge := _make_pawn("ranger")
 	bridge.global_position = Vector3(0, 0.1, 12.5)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	bridge.intent.move_dir = Vector2(0, -1)
+	var lowest_view := 0.0
 	for i in 100:
 		await get_tree().physics_frame
+		lowest_view = minf(lowest_view, bridge.camera.position.y)
+	bridge.intent.move_dir = Vector2.ZERO
+	for i in 40:
+		await get_tree().physics_frame
+	check(lowest_view < -0.15, "the view trails the body over each step (lowest eye %.2f m)" % lowest_view)
+	check(absf(bridge.camera.position.y) < 0.05, "the view catches up once the climb is done (%.2f m)" % bridge.camera.position.y)
 	if bridge.global_position.y < Foundry.BRIDGE_Y - 0.15:
 		walked.append("bridge flight: ended %s" % str(bridge.global_position.snapped(Vector3(0.01, 0.01, 0.01))))
 	bridge.queue_free()

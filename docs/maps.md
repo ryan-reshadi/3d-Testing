@@ -50,9 +50,12 @@ Lane waypoints handed to the AI director: `(−20, 0, 0)`, `(0, 2.4, 0)`, `(20, 
 - Stairwell flights descend from the deck's outer edge inward, so both landings open into the
   corridor. Treads are blocks from the corridor floor to their top, the same rule as the
   bridge stairs, so there is no space to crawl under one.
-- Both flights are walked, not jumped: `Pawn.STEP_HEIGHT` (0.62 m) carries a body up each
-  0.5 m and 0.6 m riser while it holds forward, and `tests/run_tests.gd` (`_test_stairs`)
-  walks both flights and checks that a 1.2 m cover panel still stops the body.
+- Both flights are walked, not jumped: `Pawn.STEP_HEIGHT` (0.75 m, the same height the nav
+  bake lets a bot climb) carries a body up each 0.5 m and 0.6 m riser while it holds
+  forward. The collision body snaps to each tread and the camera trails it for a few frames
+  (`Pawn.step_view_offset()`), so a flight reads as a rise instead of a stutter.
+  `tests/run_tests.gd` (`_test_stairs`) walks both flights, checks that a 1.2 m cover panel
+  still stops the body, and that the step height matches the baked `agent_max_climb`.
 - The staircase treads are solid blocks from the floor to their top, not slabs hanging over
   it. With 0.6 m slabs the upper treads left a crouch-height crawlspace underneath, and that
   was the one spot in the arena where a sliding body could share space with level geometry

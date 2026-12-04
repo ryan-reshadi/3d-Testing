@@ -17,9 +17,14 @@ const JUMP_VELOCITY := 5.2
 const GRAVITY := 22.0
 ## Height a walking body steps onto without leaving the floor: one riser of the arena's
 ## stairs. The bridge flights rise 0.6 m per tread and the stairwells 0.5 m, and a
-## CharacterBody3D treats a riser as a wall, so every step had to be jumped. This is the
-## tallest step the pawn will take on its own, and it is why walking up a flight works.
-const STEP_HEIGHT := 0.62
+## CharacterBody3D treats a riser as a wall, so every step had to be jumped. It is also the
+## nav bake's climb (`agent_max_climb` in `map/foundry.gd`) and has to stay equal to it:
+## the bots are routed up ledges the mesh says are walkable, so a pawn that cannot take
+## that height follows a path it has no way to walk.
+const STEP_HEIGHT := 0.75
+## How fast the eye catches up with the body after a step, in 1/s. The collider snaps to
+## the tread; the view does not, or every riser would read as a 0.6 m stutter.
+const STEP_SMOOTH := 14.0
 const ACCEL_GROUND := 58.0
 const ACCEL_AIR := 14.0
 const STAND_HEIGHT := 1.8
@@ -88,6 +93,8 @@ var _step_accum: float = 0.0
 var _was_on_floor: bool = true
 var _fall_speed: float = 0.0
 var _current_speed: float = 0.0
+## How far the eye still trails the body after a step, in metres.
+var _step_view: float = 0.0
 
 ## Debug/overlay hook set by the bot brain.
 var aim_debug: Pawn = null
@@ -396,6 +403,8 @@ func _step_up(before: Vector3, asked: Vector3) -> void:
 		return
 	global_position = Vector3(spot.x, start.origin.y + rise + 0.02, spot.z)
 	velocity.y = 0.0
+	# The body takes the whole step at once; the eye is left behind for the camera to follow.
+	_step_view = clampf(_step_view + rise, 0.0, STEP_HEIGHT)
 
 
 func _start_slide() -> void:
@@ -446,6 +455,9 @@ func _update_pose(delta: float) -> void:
 			_collider.position.y = height * 0.5
 	if head != null:
 		head.position.y = lerpf(EYE_STAND, EYE_CROUCH, crouch_frac)
+	# The view catches up with a step the collision body has already taken. The head node is
+	# untouched, so the eye line, the aim ray and the headshot band stay on the body.
+	_step_view = lerpf(_step_view, 0.0, 1.0 - exp(-STEP_SMOOTH * delta))
 	if model != null:
 		model.set_crouch(crouch_frac)
 		model.set_aim_pitch(pitch)
@@ -533,6 +545,11 @@ func is_sprinting() -> bool:
 
 func is_crouching() -> bool:
 	return crouch_frac > 0.5
+
+
+## How far the camera should sit below the eye line while it catches up with a step.
+func step_view_offset() -> float:
+	return _step_view
 
 
 func lateral_input() -> float:

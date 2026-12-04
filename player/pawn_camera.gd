@@ -74,5 +74,7 @@ func _process(delta: float) -> void:
 		0.0
 	) * shake
 
-	position = _offset + shake_off + Vector3(0, 0, _kick * 0.03)
+	# The eye trails the body through a step (Pawn.step_view_offset) so a flight of stairs is
+	# a rise rather than a series of 0.6 m jumps; the body itself snapped on the physics side.
+	position = _offset + shake_off + Vector3(0, 0, _kick * 0.03) - Vector3.UP * pawn.step_view_offset()
 	rotation.z = _roll + _noise.get_noise_2d(_t * 30.0, 5.0) * shake * 0.05
