@@ -15,6 +15,11 @@ const SLIDE_DURATION := 0.55
 const SLIDE_COOLDOWN := 0.8
 const JUMP_VELOCITY := 5.2
 const GRAVITY := 22.0
+## Height a walking body steps onto without leaving the floor: one riser of the arena's
+## stairs. The bridge flights rise 0.6 m per tread and the stairwells 0.5 m, and a
+## CharacterBody3D treats a riser as a wall, so every step had to be jumped. This is the
+## tallest step the pawn will take on its own, and it is why walking up a flight works.
+const STEP_HEIGHT := 0.62
 const ACCEL_GROUND := 58.0
 const ACCEL_AIR := 14.0
 const STAND_HEIGHT := 1.8
@@ -329,7 +334,13 @@ func _apply_movement(delta: float) -> void:
 		velocity.y -= GRAVITY * delta
 		_fall_speed = maxf(_fall_speed, -velocity.y)
 
+	# The run the body asked for, read before the slide: a step is only worth trying when
+	# the solver cut that run short.
+	var asked := Vector3(velocity.x, 0.0, velocity.z) * delta
+	var before := global_position
 	move_and_slide()
+	if is_on_floor():
+		_step_up(before, asked)
 
 	if is_on_floor() and not _was_on_floor:
 		if _fall_speed > 5.0 and camera != null:
@@ -346,6 +357,45 @@ func _apply_movement(delta: float) -> void:
 		if _step_accum >= stride:
 			_step_accum = 0.0
 			_play_footstep()
+
+
+## Walks up a riser instead of stopping dead against it, which is what lets a body climb a
+## flight of stairs without jumping. The run is only worth re-trying when the solver cut it
+## short; the body then rises clear of the riser, steps forward far enough that its centre
+## is over the tread (a per-frame run of a few centimetres would put it straight back down
+## where it came from), and settles onto the surface found under that spot. The stride has
+## to be clear at step height, which is what keeps a chest-high wall a wall.
+func _step_up(before: Vector3, asked: Vector3) -> void:
+	var flat := Vector3(asked.x, 0.0, asked.z)
+	var run := flat.length()
+	if run < 0.0005:
+		return
+	var moved := global_position - before
+	var progress := Vector2(moved.x, moved.z).dot(Vector2(flat.x, flat.z) / run)
+	if progress > run * 0.5:
+		return
+	var start := global_transform
+	# No room overhead means there is no step to take, only a ceiling to walk under.
+	if test_move(start, Vector3.UP * STEP_HEIGHT):
+		return
+	var lifted := Transform3D(start.basis, start.origin + Vector3.UP * STEP_HEIGHT)
+	# Half a body length past the riser: the arena's treads are 0.75-1.0 m deep, so this
+	# cannot stride over one and land on the step behind it.
+	var stride := flat / run * maxf(run, 0.5)
+	if test_move(lifted, stride):
+		return
+	var spot := lifted.origin + stride
+	var query := PhysicsRayQueryParameters3D.create(spot + Vector3.UP * 0.02, spot - Vector3.UP * (STEP_HEIGHT + 0.02), Kit.WORLD_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return
+	# The surface under the new spot is the step: a millimetre of it is the floor we came
+	# from, and anything above STEP_HEIGHT is a wall the body has no business climbing.
+	var rise: float = (hit["position"] as Vector3).y - start.origin.y
+	if rise <= 0.01 or rise > STEP_HEIGHT:
+		return
+	global_position = Vector3(spot.x, start.origin.y + rise + 0.02, spot.z)
+	velocity.y = 0.0
 
 
 func _start_slide() -> void:

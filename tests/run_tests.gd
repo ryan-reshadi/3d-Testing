@@ -54,6 +54,7 @@ func _ready() -> void:
 	_test_score_pips()
 	_test_scoreboard_stats()
 	await _test_underpass()
+	await _test_stairs()
 	_test_ability_pick()
 	await _test_model_arms()
 	await _test_attachment_models()
@@ -461,6 +462,68 @@ func _test_underpass() -> void:
 		check(path.size() >= 2, "the stairs connect the deck to the underpass (%d path points)" % path.size())
 		check(lowest < Foundry.UNDER_Y + 0.6, "that path actually descends into the corridor (lowest y=%.2f)" % lowest)
 
+	host.queue_free()
+	await get_tree().physics_frame
+
+
+# --- map: walking up the stairs ---------------------------------------------
+
+## A riser is a wall to CharacterBody3D, so the pawn used to stop dead at the first tread and
+## every step had to be jumped. Both flights have to carry a body that only holds forward:
+## the bridge stairs (0.6 m rises) and the stairwell (0.5 m), and waist-high cover must keep
+## stopping it so the step rule is a stair rule and not a ramp.
+func _test_stairs() -> void:
+	print("[stairs]")
+	var host := Node3D.new()
+	add_child(host)
+	var map := Foundry.new()
+	host.add_child(map)
+	map.build()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	var walked: Array = []
+
+	# Bridge flight, south side: the deck floor at z 12.5 up four treads to the catwalk.
+	var bridge := _make_pawn("ranger")
+	bridge.global_position = Vector3(0, 0.1, 12.5)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	bridge.intent.move_dir = Vector2(0, -1)
+	for i in 100:
+		await get_tree().physics_frame
+	if bridge.global_position.y < Foundry.BRIDGE_Y - 0.15:
+		walked.append("bridge flight: ended %s" % str(bridge.global_position.snapped(Vector3(0.01, 0.01, 0.01))))
+	bridge.queue_free()
+	await get_tree().physics_frame
+
+	# Stairwell, east side: from the corridor floor at y -4 up the flight to the deck at y 0.
+	var well := _make_pawn("ranger")
+	well.global_position = Vector3(4.0, Foundry.UNDER_Y + 0.1, 0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	well.intent.move_dir = Vector2(1, 0)
+	for i in 120:
+		await get_tree().physics_frame
+	if well.global_position.y < -0.3:
+		walked.append("stairwell: ended %s" % str(well.global_position.snapped(Vector3(0.01, 0.01, 0.01))))
+	well.queue_free()
+	await get_tree().physics_frame
+
+	check(walked.is_empty(), "the stairs are walked up, not jumped (%d: %s)"
+		% [walked.size(), str(walked.slice(0, 2))])
+
+	var cover := _make_pawn("ranger")
+	cover.global_position = Vector3(9, 0.1, 9)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	cover.intent.move_dir = Vector2(0, -1)
+	for i in 45:
+		await get_tree().physics_frame
+	var stopped := cover.global_position
+	check(stopped.y < 0.3 and stopped.z > 6.4,
+		"a 1.2 m cover panel still stops a walking body (ended %s)" % str(stopped.snapped(Vector3(0.01, 0.01, 0.01))))
+	cover.queue_free()
 	host.queue_free()
 	await get_tree().physics_frame
 
