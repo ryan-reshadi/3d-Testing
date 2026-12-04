@@ -4689,6 +4689,9 @@ func _test_pings() -> void:
 	brain.state = BotBrain.State.ADVANCE
 	brain.target = null
 	brain._tick = 120.0
+	# A squad that is resetting after a loss holds instead of answering, so this one is
+	# staged and formed up before the callout is put in front of it.
+	director.plan = SquadDirector.PLAN_STAGE
 	check(brain.answers_ping(), "an unengaged bot in good shape answers a callout")
 	var goal := brain._goal_point()
 	var standoff := goal.distance_to(director.ping_point)
