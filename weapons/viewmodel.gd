@@ -18,6 +18,22 @@ var _sight := 0.075
 ## arm's length, close enough that the receiver and the optic read at full size in the
 ## sight picture instead of floating at the far end of the frame.
 const ADS_DIST := 0.47
+
+## The hold each archetype gets while aiming. 0.47 m is the base, and the bulky guns are
+## a little further out: a shotgun's receiver is 90 mm wide against the AR's 70 and its
+## stock reaches 0.26 m back, so at arm's length its own body walled off the lower half
+## of the frame the moment the aim settled. They still read as held close - a 0.55 m
+## shotgun under the aim magnification is 40% larger on screen than a 0.59 m one at the
+## hip zoom used to be - they just stop covering the target they are aimed at.
+const ADS_HOLDS := {
+	"smg": 0.47,
+	"ar": 0.47,
+	"arc": 0.47,
+	"dmr": 0.47,
+	"sniper": 0.47,
+	"lmg": 0.52,
+	"shotgun": 0.55,
+}
 ## The sight every weapon ships with. The hold is only pushed out by what a mounted optic
 ## magnifies above this, so the standard sight's pose is the same on every weapon.
 const STANDARD_ZOOM := 1.5
@@ -284,7 +300,8 @@ func _process(delta: float) -> void:
 	# rather than the 2 m a full zoom-for-zoom correction would ask for, past which a wall
 	# could swallow the weapon. The sight line is on the camera axis at any distance, so
 	# the reticle stays on centre.
-	var ads_dist: float = ADS_DIST * clampf(stats.zoom / STANDARD_ZOOM, 1.0, 2.2)
+	var ads_base: float = float(ADS_HOLDS.get(stats.archetype, ADS_DIST))
+	var ads_dist: float = ads_base * clampf(stats.zoom / STANDARD_ZOOM, 1.0, 2.2)
 	var ads_pos := Vector3(0.0, -_sight * _base_scale, -ads_dist)
 	var pos := _hip_pos.lerp(ads_pos, ads)
 	var rot := _hip_rot.lerp(Vector3(0, 0, 0), ads)
@@ -384,8 +401,15 @@ func _apply_parts() -> void:
 		_gun.shell.visible = bool(_reload_pose["shell_visible"])
 
 
+## Capture hook: draw the room without the weapon in it. The pawn re-asserts the
+## viewmodel's own `visible` every frame from the ability and first-person state, so a
+## capture that toggled only the root was silently undone one frame later and every
+## "with/without the weapon" frame pair it took was two copies of the same frame. The
+## gun's node is not touched by that sync, so gating it here survives.
 func set_visible_weapon(value: bool) -> void:
 	visible = value
+	if _gun != null:
+		_gun.visible = value
 
 
 ## QA hook: where the optic's sight line sits relative to the camera's centre line.

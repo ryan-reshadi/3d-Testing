@@ -15,6 +15,18 @@ extends Node
 const OUT_DIR := "res://artifacts/render"
 const MAIN_SCENE := "res://scenes/main.tscn"
 const SIGHT_TOLERANCE := 0.012
+## How much of the view under the reticle the weapon itself may block, read from real
+## frames (the aimed weapon against the same frame with it hidden). Measured in a band
+## 40% of the frame tall and 30% wide centred under the aim point: the region a shooter
+## needs to see the target they just aimed at. Both numbers are shares of the frame, so
+## they do not depend on the window size.
+## The widest bound is set by the sight itself, not the body: a 4x ocular plus the bloom
+## around it is the broadest thing that legitimately sits under the reticle, and the mask
+## also catches the ambient occlusion the weapon throws on the map behind it. Every long
+## gun measures 6-11% today, and the shotgun at arm's length measured 14% before it was
+## pulled back.
+const MAX_BODY_SHARE := 0.125
+const MAX_BAND_BLOCKED := 0.34
 ## The muzzle flash is fitted to this share of the frame height, and the capture asserts
 ## it lands there. The band is deliberately tight: the flash used to be a fixed world
 ## size, so the roster spread from 6% to 18%, and a loose ceiling would let that return.
@@ -620,6 +632,16 @@ func _prove_see_through(pawn: Pawn, wid: String, glass_rect: Rect2) -> void:
 
 	var k := Vector2(a.get_width(), a.get_height()) / screen
 	var c := centre * k
+	# How much of the view under the reticle the gun itself takes: the aimed frame minus
+	# the same frame with the weapon hidden leaves only the weapon, so the map and the
+	# backdrop marker cancel out. Measured below the aim point, which is where a receiver
+	# or a stock walls off the target.
+	# The weapon shown against the same frame with it hidden: every pixel that differs is
+	# the gun, so the map, the door light and the backdrop marker all cancel out.
+	var footprint := _weapon_below_reticle(glass_open, world, c, k)
+	print("OPEN_VIEW %s widest=%.1f%% band=%.1f%%" % [wid, footprint.x * 100.0, footprint.y * 100.0])
+	check(footprint.x <= MAX_BODY_SHARE, "%s: the weapon stays out of the view under the reticle (widest %.1f%% of the frame)" % [wid, footprint.x * 100.0])
+	check(footprint.y <= MAX_BAND_BLOCKED, "%s: the sight picture under the reticle stays open (%.0f%% blocked)" % [wid, footprint.y * 100.0])
 	var ri := r_in * k.x
 	var ro := r_out * k.x
 	var swing := maxf(0.02, _disc_mean(backdrop, c, ri, ro) - _disc_mean(world, c, ri, ro))
@@ -738,6 +760,34 @@ func _gun_patch(lit_with: Image, lit_without: Image, k: Vector2, centre: Vector2
 func _grab() -> Image:
 	await RenderingServer.frame_post_draw
 	return get_viewport().get_texture().get_image()
+
+
+## The weapon's own footprint under the aim point, read from two frames that differ only by
+## the viewmodel: every pixel whose luminance changed is the gun. Returns the widest row of
+## weapon pixels below the reticle and the share of the band under the reticle it blocks,
+## both as shares of the frame.
+func _weapon_below_reticle(shown: Image, hidden: Image, centre: Vector2, k: Vector2) -> Vector2:
+	var size := Vector2(shown.get_width(), shown.get_height()) / k
+	var half_w: float = 0.15 * size.x
+	var band_h: float = 0.40 * size.y
+	var x0 := int(maxf(0.0, centre.x - half_w * k.x))
+	var x1 := int(minf(shown.get_width() - 1.0, centre.x + half_w * k.x))
+	var y0 := int(clampf(centre.y - 2.0, 0.0, shown.get_height() - 1.0))
+	var y1 := int(minf(shown.get_height() - 1.0, centre.y + band_h * k.y))
+	var widest := 0.0
+	var blocked := 0
+	var total := 0
+	# Every second pixel: the gun is tens of pixels wide, so a half-rate sample cannot
+	# mistake its edge for its middle, and a full sweep costs more than the capture does.
+	for y in range(y0, y1 + 1, 2):
+		var row := 0
+		for x in range(x0, x1 + 1, 2):
+			total += 2
+			if absf(shown.get_pixel(x, y).get_luminance() - hidden.get_pixel(x, y).get_luminance()) > 0.015:
+				blocked += 2
+				row += 1
+		widest = maxf(widest, float(row) * 2.0 / (size.x * k.x))
+	return Vector2(widest, float(blocked) / maxf(1.0, float(total)))
 
 
 ## Mean absolute luminance difference over an annulus: the sight window, minus the dot.

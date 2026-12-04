@@ -50,8 +50,9 @@ LOADOUT (choose kit) → FREEZE (3 s, frozen) → LIVE (2:30) → ROUND_END (4 s
 - ADS blends over the weapon's `ads_time` (0.15 s pistol → 0.55 s sniper).
 - FOV: 70° hip → `min(70 / (optic_zoom × 1.3), 55)`; the standard 1.5× sight lands at
   36°, the 4× marksman at the 14° floor.
-- The viewmodel holds 0.47 m from the eye at the standard sight and backs off with the
-  optic's magnification above it, so a 4× stock does not fill the frame; recoil only
+- The viewmodel holds 0.47 m from the eye at the standard sight (0.52 for the LMG and
+  0.55 for the shotgun, whose receivers are wider than a rifle's) and backs off with the
+  optic's magnification above it, so a 4× stock does not fill the frame. Recoil only
   takes a third of its backward throw while aiming, and an aimed shot draws no muzzle
   flash at all, because at that range the muzzle sits inside the sight picture.
 - Scope windows are wide glass behind a 3 mm wall, with the accent ring on the ocular's
