@@ -223,3 +223,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if Game.local_pawn != null and not Game.local_pawn.is_alive and Game.spectator != null:
 			Game.cycle_spectate()
 			get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("ping"):
+		# A dead player is still on comms: the call comes off the spectate camera, since
+		# the crosshair it used to come off died with the body.
+		if Game.local_pawn != null and not Game.local_pawn.is_alive and Pings.request_ping(Game.local_pawn):
+			get_viewport().set_input_as_handled()

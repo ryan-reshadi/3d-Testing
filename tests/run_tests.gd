@@ -4788,6 +4788,44 @@ func _test_pings() -> void:
 	check(Pings.visible_for(0).size() == 1, "a bot does not call the same enemy again")
 	Pings.clear()
 
+	# A dead player still calls out what the spectate camera is looking at: with no crosshair
+	# of their own, the call comes off the camera riding a living teammate.
+	# The foe has to be standing where the camera looks in the physics world, and a body moved
+	# this frame is only there after the next one.
+	foe.global_position = Vector3(20, 0.2, 0)
+	await get_tree().physics_frame
+	var spectate_cam := Camera3D.new()
+	host.add_child(spectate_cam)
+	spectate_cam.global_position = Vector3(0, 2.0, 0)
+	spectate_cam.look_at(foe.get_chest_position(), Vector3.UP)
+	Game.spectator = spectate_cam
+	me.is_alive = false
+	check(Pings.aim_point(me).is_empty(), "a dead player has no crosshair to call with")
+	var dead_aim := Pings.spectate_aim_point(me)
+	check(not dead_aim.is_empty() and int(dead_aim["enemy_slot"]) == foe.slot,
+		"the spectate camera calls out the enemy it is watching")
+	var dead_pos: Vector3 = dead_aim.get("pos", Vector3.ZERO)
+	check(not dead_aim.is_empty() and dead_pos.distance_to(foe.get_chest_position()) < 0.5,
+		"the call hangs on the body the camera is looking at")
+	Game.spectator = null
+	check(Pings.spectate_aim_point(me).is_empty(), "with nothing to spectate there is no call to make")
+	# The authority measures a dead player's call from the squad's nearest living body — the
+	# camera it came through — and still refuses a point out of that reach.
+	var mate := _make_pawn("ranger")
+	mate.slot = 902
+	mate.global_position = Vector3(100, 0.2, 0)
+	Game.pawns.append(mate)
+	check(Game.ping_origin_for(me, Vector3(150, 1.4, 0)).distance_to(mate.get_eye_position()) < 0.5,
+		"a dead player's reach is measured from a living teammate")
+	Game.resolve_remote_ping(1, me.slot, Vector3(240, 1.4, 0), -1)
+	check(Pings.visible_for(0).is_empty(), "a dead player cannot call the far side of the map")
+	Game.resolve_remote_ping(1, me.slot, Vector3(150, 1.4, 0), -1)
+	check(Pings.visible_for(0).size() == 1, "a dead player's call inside that reach is taken")
+	Pings.clear()
+	Game.pawns.erase(mate)
+	mate.queue_free()
+	me.is_alive = true
+
 	# The nudge: only a bot with the attention to spare answers, and from a standoff.
 	director.note_ping(Vector3(30, 0, 0), -1, 902)
 	check(director.has_ping(), "a callout reaches the squad's blackboard")

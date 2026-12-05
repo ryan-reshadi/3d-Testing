@@ -30,7 +30,7 @@ to the 80 m Dune Vault; the choice is saved and travels to LAN clients in the ma
 | Sprint / Crouch / Slide | `Shift` / `Ctrl` / `C` |
 | Jump | `Space` |
 | Fire / Aim down sights | `LMB` / `RMB` |
-| Ping a spot or an enemy | `MMB` |
+| Ping a spot or an enemy | `MMB` (also while spectating) |
 | Reload | `R` |
 | Abilities | `Q`, `E` |
 | Ultimate | `G` |
@@ -57,9 +57,10 @@ weapon, each with its own attachment set and its own reserve of ammo. Every aren
 health packs built into its layout, at least one per named segment: walking over one restores
 50 HP, and it returns after 25 seconds. Health still does not regenerate.
 
-Death puts you in a spectator camera on your squad until the round ends. Joining mid-round
-spectates until the next round; disconnecting hands your pawn to a bot instantly, keeping
-your health and position.
+Death puts you in a spectator camera on your squad until the round ends, and you stay on
+comms while you are there: a ping goes out from the camera, wherever the teammate you are
+riding is looking. Joining mid-round spectates until the next round; disconnecting hands
+your pawn to a bot instantly, keeping your health and position.
 
 ## Verify it
 

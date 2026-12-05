@@ -127,17 +127,43 @@ func _trim_team(team: int) -> void:
 static func aim_point(pawn: Pawn) -> Dictionary:
 	if pawn == null or not pawn.is_alive or Game.world == null or not is_instance_valid(Game.world):
 		return {}
-	var eye := pawn.get_eye_position()
-	var dir := pawn.get_aim_direction()
+	# The body itself is never what it calls: the ray starts inside its own capsule.
+	var ignore: Array[RID] = [pawn.get_rid()]
+	return _trace_aim(pawn.get_eye_position(), pawn.get_aim_direction(), pawn.team, ignore)
+
+
+## What a dead player is pointing at through the spectator camera: riding a living teammate
+## is the only aim a body in the ground has. The body being ridden is left out of the ray —
+## the camera sits just behind its head, so without that every call would land on the back
+## of its helmet. Same rule as `aim_point`, so a call means the same thing however it was
+## made.
+static func spectate_aim_point(pawn: Pawn) -> Dictionary:
+	if pawn == null or Game.world == null or not is_instance_valid(Game.world):
+		return {}
+	var cam: Camera3D = Game.spectator
+	if cam == null or not is_instance_valid(cam) or not cam.is_inside_tree():
+		return {}
+	var ignore: Array[RID] = []
+	if pawn.is_inside_tree():
+		ignore.append(pawn.get_rid())
+	var ridden := Game.spectate_target
+	if ridden != null and is_instance_valid(ridden) and ridden.is_inside_tree():
+		ignore.append(ridden.get_rid())
+	return _trace_aim(cam.global_position, -cam.global_transform.basis.z.normalized(), pawn.team, ignore)
+
+
+## One ray along an aim, resolved to the point a callout hangs on and the enemy it names
+## (-1 for a piece of ground). Shared by the living crosshair and the spectate camera.
+static func _trace_aim(eye: Vector3, dir: Vector3, team: int, ignore: Array[RID]) -> Dictionary:
 	if dir.length() < 0.01:
 		return {}
 	var end := eye + dir.normalized() * MAX_RANGE
-	var q := PhysicsRayQueryParameters3D.create(eye, end, Kit.AIM_MASK, [pawn.get_rid()])
+	var q := PhysicsRayQueryParameters3D.create(eye, end, Kit.AIM_MASK, ignore)
 	var hit := Game.world.get_world_3d().direct_space_state.intersect_ray(q)
 	if hit.is_empty():
 		return { "pos": end, "enemy_slot": -1 }
 	var collider: Variant = hit.get("collider")
-	if collider is Pawn and (collider as Pawn).team != pawn.team:
+	if collider is Pawn and (collider as Pawn).team != team:
 		return { "pos": (collider as Pawn).get_chest_position(), "enemy_slot": (collider as Pawn).slot }
 	return { "pos": hit.get("position", end), "enemy_slot": -1 }
 
@@ -145,8 +171,16 @@ static func aim_point(pawn: Pawn) -> Dictionary:
 ## The local player's ping key. Offline and hosting place it at once; a client asks the
 ## authority, which places it once and mirrors that one callout to everyone. Not static:
 ## the network decision needs this node's `multiplayer`.
+##
+## A dead player still calls in what the squad's spectator camera is watching: losing the
+## body costs the crosshair, not the squad's eyes. That player has no body of their own to
+## aim from, so the call goes through the camera instead (`spectate_aim_point`).
 func request_ping(pawn: Pawn) -> bool:
+	if pawn == null:
+		return false
 	var aim := aim_point(pawn)
+	if aim.is_empty():
+		aim = spectate_aim_point(pawn)
 	if aim.is_empty():
 		return false
 	var enemy_slot := int(aim["enemy_slot"])
