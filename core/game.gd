@@ -1114,35 +1114,28 @@ func place_ping(team: int, slot: int, placer: String, pos: Vector3, enemy_slot: 
 	return true
 
 
-## The eye a callout made by `p` is measured from. A living player's own. A dead one has no
-## eyes and calls through the spectate camera riding a living teammate, so the nearest such
-## body stands in for it; with nobody left standing, the corpse is all there is.
-func ping_origin_for(p: Pawn, at: Vector3) -> Vector3:
-	var origin := p.get_eye_position()
+## Whether a callout points somewhere its placer could reach. A living player calls from
+## their own eyes. A dead one has none, so any living teammate's view counts — the spectate
+## camera rides one of them — and a squad with nobody standing has no view to call from.
+func ping_in_reach(p: Pawn, pos: Vector3) -> bool:
 	if p.is_alive:
-		return origin
-	var best := INF
-	for mate in all_pawns():
-		if mate.team != p.team or not mate.is_alive:
-			continue
-		var d: float = mate.global_position.distance_to(at)
-		if d < best:
-			best = d
-			origin = mate.get_eye_position()
-	return origin
+		return pos.distance_to(p.get_eye_position()) <= Pings.MAX_RANGE
+	for mate in pawns_of(p.team):
+		if mate.is_alive and pos.distance_to(mate.get_eye_position()) <= Pings.MAX_RANGE:
+			return true
+	return false
 
 
 ## A callout a client sent. The authority checks that the ping is the sender's own pawn's,
-## that it points within reach of the body the call came through, and that an enemy callout
-## names an enemy. A dead player is still on comms, so their call is taken too — measured
-## from the teammate their camera rides (`ping_origin_for`).
+## that it points within reach, and that an enemy callout names an enemy. A dead player is
+## still on comms, so their call is taken too (`ping_in_reach`).
 func resolve_remote_ping(sender_peer: int, slot: int, pos: Vector3, enemy_slot: int) -> void:
 	var p := pawn_by_slot(slot)
 	if p == null:
 		return
 	if sender_peer != 1 and p.peer_id != sender_peer:
 		return
-	if pos.distance_to(ping_origin_for(p, pos)) > Pings.MAX_RANGE:
+	if not ping_in_reach(p, pos):
 		return
 	if enemy_slot >= 0:
 		var target := pawn_by_slot(enemy_slot)

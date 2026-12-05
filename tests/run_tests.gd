@@ -4793,36 +4793,41 @@ func _test_pings() -> void:
 	# The foe has to be standing where the camera looks in the physics world, and a body moved
 	# this frame is only there after the next one.
 	foe.global_position = Vector3(20, 0.2, 0)
+	var mate := _make_pawn("ranger")
+	mate.slot = 902
+	# Square on the line from the camera to the foe, so the call only reaches the foe if the
+	# body the camera rides is left out of the ray.
+	mate.global_position = Vector3(10, 0.2, 0)
+	Game.pawns.append(mate)
 	await get_tree().physics_frame
 	var spectate_cam := Camera3D.new()
 	host.add_child(spectate_cam)
 	spectate_cam.global_position = Vector3(0, 2.0, 0)
 	spectate_cam.look_at(foe.get_chest_position(), Vector3.UP)
 	Game.spectator = spectate_cam
+	Game.spectate_target = mate
 	me.is_alive = false
-	check(Pings.aim_point(me).is_empty(), "a dead player has no crosshair to call with")
-	var dead_aim := Pings.spectate_aim_point(me)
+	var dead_aim := Pings.aim_point(me)
 	check(not dead_aim.is_empty() and int(dead_aim["enemy_slot"]) == foe.slot,
-		"the spectate camera calls out the enemy it is watching")
+		"the body the camera rides does not stop the call")
 	var dead_pos: Vector3 = dead_aim.get("pos", Vector3.ZERO)
-	check(not dead_aim.is_empty() and dead_pos.distance_to(foe.get_chest_position()) < 0.5,
+	check(dead_pos.distance_to(foe.get_chest_position()) < 0.5,
 		"the call hangs on the body the camera is looking at")
+	Game.spectate_target = null
 	Game.spectator = null
-	check(Pings.spectate_aim_point(me).is_empty(), "with nothing to spectate there is no call to make")
-	# The authority measures a dead player's call from the squad's nearest living body — the
-	# camera it came through — and still refuses a point out of that reach.
-	var mate := _make_pawn("ranger")
-	mate.slot = 902
+	check(Pings.aim_point(me).is_empty(), "with nothing to spectate there is no call to make")
+	# The authority takes a dead player's call from any living teammate — the camera rides one
+	# of them — and still refuses a point out of that reach.
 	mate.global_position = Vector3(100, 0.2, 0)
-	Game.pawns.append(mate)
-	check(Game.ping_origin_for(me, Vector3(150, 1.4, 0)).distance_to(mate.get_eye_position()) < 0.5,
-		"a dead player's reach is measured from a living teammate")
+	check(Game.ping_in_reach(me, Vector3(150, 1.4, 0)), "a dead player's reach comes from a living teammate")
+	check(not Game.ping_in_reach(me, Vector3(240, 1.4, 0)), "and a point out of that reach is refused")
 	Game.resolve_remote_ping(1, me.slot, Vector3(240, 1.4, 0), -1)
 	check(Pings.visible_for(0).is_empty(), "a dead player cannot call the far side of the map")
 	Game.resolve_remote_ping(1, me.slot, Vector3(150, 1.4, 0), -1)
 	check(Pings.visible_for(0).size() == 1, "a dead player's call inside that reach is taken")
 	Pings.clear()
 	Game.pawns.erase(mate)
+	check(not Game.ping_in_reach(me, Vector3(150, 1.4, 0)), "a squad with nobody standing has no view to call from")
 	mate.queue_free()
 	me.is_alive = true
 
