@@ -444,19 +444,34 @@ func _on_ping_placed(team: int, _pos: Vector3, placer_slot: int, placer_name: St
 
 
 ## Whether a callout should be announced to `me`: only a teammate's, and only while `me` can
-## see the squad's callouts at all. The enemy squad's callouts are never announced, the
-## player's own is not echoed back at them, and a dead player is not told about markers that
-## are off their screen.
+## see the squad's callouts at all. The enemy squad's callouts are never announced and the
+## player's own is not echoed back at them; a dead player hears them, because they watch the
+## same markers from the spectate camera.
 static func announces_ping(team: int, placer_slot: int, me: Pawn) -> bool:
 	var own := Pings.viewer_team(me)
 	return own >= 0 and team == own and placer_slot != me.slot
 
 
 ## The callouts this HUD may draw: the same viewer-team rule the world markers obey. The
-## frame feed and the radar both read it, so a player who is down loses every trace of the
-## squad's callouts at once instead of keeping them on the overlay alone.
+## frame feed and the radar both read it, so a callout the world shows is always on the
+## overlay too, and a player who is down keeps their squad's callouts.
 static func visible_pings(pawn: Pawn) -> Array:
 	return Pings.visible_for(Pings.viewer_team(pawn))
+
+
+## The eye those callouts are projected through: the pawn's own camera while alive, the
+## squad's spectate camera while dead. One view for the frame feed and the radar, so a
+## downed player's markers land where they are actually looking instead of on top of the
+## body they left behind.
+static func viewer_camera(pawn: Pawn) -> Camera3D:
+	if pawn == null or not is_instance_valid(pawn):
+		return null
+	if pawn.is_alive:
+		return pawn.camera
+	var cam: Camera3D = Game.spectator
+	if cam == null or not is_instance_valid(cam):
+		return null
+	return cam
 
 
 ## Squad callouts, drawn over the world and through walls: a diamond on the point, the name
@@ -464,9 +479,9 @@ static func visible_pings(pawn: Pawn) -> Array:
 ## callout behind the player or off the edge is pinned to the frame in the direction it lies,
 ## so a call across the map still says which way to turn.
 func _draw_pings(pawn: Pawn) -> void:
-	if pawn == null or pawn.camera == null:
+	var cam := viewer_camera(pawn)
+	if cam == null:
 		return
-	var cam := pawn.camera
 	var frame := Rect2(Vector2(26.0, 126.0), size - Vector2(52.0, 152.0))
 	for ping in visible_pings(pawn):
 		var point: Vector3 = ping.position_of() + Vector3.UP * 1.9
@@ -479,7 +494,7 @@ func _draw_pings(pawn: Pawn) -> void:
 		var col: Color = UIStyle.TEAM[ping.team]
 		col.a = alpha * (0.95 if in_view else 0.65)
 		_draw_ping_mark(screen, col, in_view)
-		var dist := int(pawn.global_position.distance_to(ping.position_of()))
+		var dist := int(cam.global_position.distance_to(ping.position_of()))
 		var kind := "ENEMY" if ping.is_enemy() else "RALLY"
 		_text_centered(screen + Vector2(0.0, 24.0), "%s  ·  %s  ·  %dm" % [ping.placer.to_upper(), kind, dist], 10, col)
 
@@ -535,7 +550,8 @@ func _draw_kill_feed() -> void:
 ## Minimap: teammates always, enemies only while revealed or marked.
 ## Drawn procedurally from world positions, no texture involved.
 func _draw_radar(pawn: Pawn) -> void:
-	if pawn == null:
+	var cam := viewer_camera(pawn)
+	if cam == null:
 		return
 	var center := Vector2(size.x - 116, 196)
 	var radius := 74.0
@@ -546,39 +562,43 @@ func _draw_radar(pawn: Pawn) -> void:
 
 	var scale_px := radius / 34.0
 	var my_team := pawn.team
+	# A dead player reads the map from the camera they watch through, not from the body
+	# they left behind.
+	var origin := cam.global_position if not pawn.is_alive else pawn.global_position
+	var yaw := cam.global_rotation.y if not pawn.is_alive else pawn.yaw
 	draw_circle(center, 3.0, UIStyle.ACCENT)
 	for mate in Game.pawns_of(my_team):
 		if mate == pawn or not mate.is_alive:
 			continue
-		_draw_radar_dot(center, radius, scale_px, pawn, mate.global_position, UIStyle.TEAM[my_team], 2.6)
+		_draw_radar_dot(center, radius, scale_px, origin, yaw, mate.global_position, UIStyle.TEAM[my_team], 2.6)
 	for enemy in Game.enemies_of(my_team):
 		if not enemy.is_alive:
 			continue
 		if enemy.is_revealed_to(my_team) or enemy.is_marked():
 			var col: Color = UIStyle.WARN if enemy.is_marked() else (UIStyle.TEAM[enemy.team] as Color)
-			_draw_radar_dot(center, radius, scale_px, pawn, enemy.global_position, col, 3.2)
+			_draw_radar_dot(center, radius, scale_px, origin, yaw, enemy.global_position, col, 3.2)
 
 	# Callouts sit on the radar as a ring around their point: something the squad was told
 	# about is worth finding on the map, not only in the view.
 	for ping in visible_pings(pawn):
 		var col: Color = UIStyle.TEAM[ping.team]
-		_draw_radar_ping(center, radius, scale_px, pawn, ping.position_of(), col)
+		_draw_radar_ping(center, radius, scale_px, origin, yaw, ping.position_of(), col)
 
 	draw_string(UIStyle.font(), center + Vector2(-radius, radius + 16), "RADAR", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UIStyle.DIM)
 
 
-func _draw_radar_dot(center: Vector2, radius: float, scale_px: float, pawn: Pawn, world_pos: Vector3, color: Color, dot: float) -> void:
-	var flat := world_pos - pawn.global_position
-	var local := flat.rotated(Vector3.UP, -pawn.yaw)
+func _draw_radar_dot(center: Vector2, radius: float, scale_px: float, origin: Vector3, yaw: float, world_pos: Vector3, color: Color, dot: float) -> void:
+	var flat := world_pos - origin
+	var local := flat.rotated(Vector3.UP, -yaw)
 	var offset := Vector2(local.x, local.z) * scale_px
 	if offset.length() > radius - dot:
 		offset = offset.normalized() * (radius - dot)
 	draw_circle(center + offset, dot, color)
 
 
-func _draw_radar_ping(center: Vector2, radius: float, scale_px: float, pawn: Pawn, world_pos: Vector3, color: Color) -> void:
-	var flat := world_pos - pawn.global_position
-	var local := flat.rotated(Vector3.UP, -pawn.yaw)
+func _draw_radar_ping(center: Vector2, radius: float, scale_px: float, origin: Vector3, yaw: float, world_pos: Vector3, color: Color) -> void:
+	var flat := world_pos - origin
+	var local := flat.rotated(Vector3.UP, -yaw)
 	var offset := Vector2(local.x, local.z) * scale_px
 	if offset.length() > radius - 5.0:
 		offset = offset.normalized() * (radius - 5.0)

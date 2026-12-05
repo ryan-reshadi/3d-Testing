@@ -59,7 +59,7 @@ health packs built into its layout, at least one per named segment: walking over
 
 Death puts you in a spectator camera on your squad until the round ends, and you stay on
 comms while you are there: a ping goes out from the camera, wherever the teammate you are
-riding is looking. Joining mid-round spectates until the next round; disconnecting hands
+riding is looking, and the squad's callouts stay on your screen. Joining mid-round spectates until the next round; disconnecting hands
 your pawn to a bot instantly, keeping your health and position.
 
 ## Verify it

@@ -4734,12 +4734,15 @@ func _test_pings() -> void:
 	check(not hud_gd.announces_ping(0, me.slot, me), "the player's own callout is not echoed back")
 	check(hud_gd.announces_ping(0, 902, me), "a teammate's callout is announced")
 	# The HUD feed and the radar read the same rule as the world markers, so a player who is
-	# down loses the squad's callouts everywhere, not just in the world behind the death cam.
+	# down keeps the squad's callouts everywhere: death costs the body, not the comms.
 	check(hud_gd.visible_pings(me).size() == 1, "a live player's HUD feed carries their callout")
 	me.is_alive = false
-	check(Pings.viewer_team(me) < 0, "a dead player has no team to draw callouts for")
-	check(hud_gd.visible_pings(me).is_empty(), "a dead player's HUD feed drops the callouts too")
-	check(not hud_gd.announces_ping(0, 902, me), "a dead player is not told about callouts off their screen")
+	check(Pings.viewer_team(me) == 0, "a dead player still watches their squad's callouts")
+	check(hud_gd.visible_pings(me).size() == 1, "a dead player's HUD feed keeps the callouts too")
+	check(hud_gd.announces_ping(0, 902, me), "a dead player is told when a teammate calls")
+	check(not hud_gd.announces_ping(1, 901, me), "and never about the other squad's callout")
+	check(not hud_gd.announces_ping(0, me.slot, me), "a dead player's own call is not echoed back")
+	check(not hud_gd.announces_ping(0, 902, null), "with no local pawn there is nobody to tell")
 	me.is_alive = true
 	check(hud_gd.visible_pings(me).size() == 1, "alive again, the feed draws it once more")
 	check(not Pings.place(0, 900, "Vanta", Vector3(5, 0, 1), -1), "the same ground is not called twice")
@@ -4807,6 +4810,10 @@ func _test_pings() -> void:
 	Game.spectator = spectate_cam
 	Game.spectate_target = mate
 	me.is_alive = false
+	# A downed viewer's markers are projected through the camera they are watching through,
+	# not through the camera still sitting on the body they left behind.
+	check(hud_gd.viewer_camera(me) == spectate_cam,
+		"a dead player's callouts project through the spectate camera")
 	var dead_aim := Pings.aim_point(me)
 	check(not dead_aim.is_empty() and int(dead_aim["enemy_slot"]) == foe.slot,
 		"the body the camera rides does not stop the call")
@@ -4816,6 +4823,7 @@ func _test_pings() -> void:
 	Game.spectate_target = null
 	Game.spectator = null
 	check(Pings.aim_point(me).is_empty(), "with nothing to spectate there is no call to make")
+	check(hud_gd.viewer_camera(me) == null, "and no camera to project callouts through")
 	# The authority takes a dead player's call from any living teammate — the camera rides one
 	# of them — and still refuses a point out of that reach.
 	mate.global_position = Vector3(100, 0.2, 0)

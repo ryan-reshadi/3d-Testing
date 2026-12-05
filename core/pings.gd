@@ -186,11 +186,13 @@ func apply(team: int, slot: int, placer: String, pos: Vector3, enemy_slot: int) 
 
 # --- queries -----------------------------------------------------------------
 
-## Whose callouts a viewer is allowed to see: a living local pawn's team, or a team no
-## callout can have (-99) when there is nobody to draw for. Every path that draws callouts
-## filters through this, which is what keeps the enemy squad's markers off the screen.
+## Whose callouts a viewer is allowed to see: the local pawn's team, alive or dead. A dead
+## player is still on comms — they call out from the spectate camera, so they also watch the
+## squad's callouts land. A missing pawn gets a team no callout can have (-99). Every path
+## that draws callouts filters through this, which is what keeps the enemy squad's markers
+## off the screen.
 static func viewer_team(pawn: Pawn) -> int:
-	if pawn == null or not is_instance_valid(pawn) or not pawn.is_alive:
+	if pawn == null or not is_instance_valid(pawn):
 		return -99
 	return pawn.team
 
