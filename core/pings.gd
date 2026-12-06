@@ -192,7 +192,7 @@ func apply(team: int, slot: int, placer: String, pos: Vector3, enemy_slot: int) 
 ## that draws callouts filters through this, which is what keeps the enemy squad's markers
 ## off the screen.
 static func viewer_team(pawn: Pawn) -> int:
-	if pawn == null or not is_instance_valid(pawn):
+	if not is_instance_valid(pawn):
 		return -99
 	return pawn.team
 

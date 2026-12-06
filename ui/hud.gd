@@ -464,14 +464,12 @@ static func visible_pings(pawn: Pawn) -> Array:
 ## downed player's markers land where they are actually looking instead of on top of the
 ## body they left behind.
 static func viewer_camera(pawn: Pawn) -> Camera3D:
-	if pawn == null or not is_instance_valid(pawn):
+	if not is_instance_valid(pawn):
 		return null
 	if pawn.is_alive:
 		return pawn.camera
 	var cam: Camera3D = Game.spectator
-	if cam == null or not is_instance_valid(cam):
-		return null
-	return cam
+	return cam if is_instance_valid(cam) else null
 
 
 ## Squad callouts, drawn over the world and through walls: a diamond on the point, the name
@@ -587,22 +585,24 @@ func _draw_radar(pawn: Pawn) -> void:
 	draw_string(UIStyle.font(), center + Vector2(-radius, radius + 16), "RADAR", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UIStyle.DIM)
 
 
-func _draw_radar_dot(center: Vector2, radius: float, scale_px: float, origin: Vector3, yaw: float, world_pos: Vector3, color: Color, dot: float) -> void:
-	var flat := world_pos - origin
-	var local := flat.rotated(Vector3.UP, -yaw)
+## Where a world point lands on the radar: measured from the viewer's origin, turned by their
+## yaw, then pulled inside the ring so an off-map point still shows its bearing. Shared by the
+## dots and the callout rings so they cannot drift apart as the radar's frame changes.
+static func radar_offset(origin: Vector3, yaw: float, world_pos: Vector3, scale_px: float, radius: float, margin: float) -> Vector2:
+	var local := (world_pos - origin).rotated(Vector3.UP, -yaw)
 	var offset := Vector2(local.x, local.z) * scale_px
-	if offset.length() > radius - dot:
-		offset = offset.normalized() * (radius - dot)
-	draw_circle(center + offset, dot, color)
+	var limit := radius - margin
+	if offset.length() > limit:
+		offset = offset.normalized() * limit
+	return offset
+
+
+func _draw_radar_dot(center: Vector2, radius: float, scale_px: float, origin: Vector3, yaw: float, world_pos: Vector3, color: Color, dot: float) -> void:
+	draw_circle(center + radar_offset(origin, yaw, world_pos, scale_px, radius, dot), dot, color)
 
 
 func _draw_radar_ping(center: Vector2, radius: float, scale_px: float, origin: Vector3, yaw: float, world_pos: Vector3, color: Color) -> void:
-	var flat := world_pos - origin
-	var local := flat.rotated(Vector3.UP, -yaw)
-	var offset := Vector2(local.x, local.z) * scale_px
-	if offset.length() > radius - 5.0:
-		offset = offset.normalized() * (radius - 5.0)
-	draw_arc(center + offset, 4.0, 0.0, TAU, 12, color, 1.4)
+	draw_arc(center + radar_offset(origin, yaw, world_pos, scale_px, radius, 5.0), 4.0, 0.0, TAU, 12, color, 1.4)
 
 
 func _draw_abilities(pawn: Pawn) -> void:
