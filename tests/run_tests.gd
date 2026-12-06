@@ -2651,16 +2651,20 @@ func _test_class_abilities() -> void:
 	check(barrier_nodes.size() == barrier_walls_before + 1, "the barrier raises one wall")
 	var panel := barrier_nodes.back() as AbilityFx.BarrierBody
 	if panel != null:
-		approx(panel.max_hp, barrier_def.power, 0.01, "the barrier starts at its full health")
+		approx(panel.hp, barrier_def.power, 0.01, "the barrier starts at its full health")
 		var full_cd := vanguard.abilities.cooldown_left(1)
 		approx(full_cd, barrier_def.cooldown, 0.05, "the barrier starts its full cooldown")
-		panel.take_damage(panel.max_hp * 0.5)
+		panel.take_damage(barrier_def.power * 0.5)
 		approx(full_cd - vanguard.abilities.cooldown_left(1), barrier_def.cooldown * 0.25, 0.05,
 			"stopping half the wall's health earns a quarter of its cooldown")
-		panel.take_damage(panel.max_hp)
+		panel.take_damage(barrier_def.power)
 		approx(full_cd - vanguard.abilities.cooldown_left(1), barrier_def.cooldown * 0.5, 0.05,
 			"a barrier shot until broken earns half its cooldown back")
 		check(panel.is_queued_for_deletion(), "the broken barrier is gone")
+		var earned := full_cd - vanguard.abilities.cooldown_left(1)
+		panel.take_damage(barrier_def.power)
+		approx(full_cd - vanguard.abilities.cooldown_left(1), earned, 0.001,
+			"a wall already broken earns nothing more")
 
 	# --- Sentinel: Precise Deflection
 	var sentinel := _ability_pawn("sentinel", 904, 0, Vector3(14, 0.1, 0), 0.0)

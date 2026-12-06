@@ -690,13 +690,14 @@ func _now() -> float:
 
 ## Every round the wall stops shortens its slot's cooldown, in proportion to the health
 ## that round cost: a wall shot until it breaks has given back half the timer, and one
-## left to expire keeps only what it actually soaked.
-func _on_barrier_soaked(share: float, index: int) -> void:
+## left to expire keeps only what it actually soaked. The wall carries the gadget's own
+## power as its health, so that is what a full soak is measured against.
+func _on_barrier_soaked(absorbed: float, index: int) -> void:
 	var g: GadgetDef = slot(index)
 	if g == null:
 		return
-	var cut := g.cooldown * BARRIER_BREAK_DISCOUNT * clampf(share, 0.0, 1.0)
-	cooldowns[index] = maxf(0.0, float(cooldowns[index]) - cut)
+	var share := clampf(absorbed / maxf(1.0, g.power), 0.0, 1.0)
+	cooldowns[index] = maxf(0.0, float(cooldowns[index]) - g.cooldown * BARRIER_BREAK_DISCOUNT * share)
 
 
 ## The original local cast path. Still owns its own props and visuals on the caster.

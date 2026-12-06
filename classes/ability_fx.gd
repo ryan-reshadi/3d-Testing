@@ -5,45 +5,35 @@ extends RefCounted
 ## geometry here means a gadget and an ultimate cannot drift into two styles.
 
 class BarrierBody extends StaticBody3D:
-	## Emitted for each hit the wall stops, with the share of its health that round took.
-	## The barrier's cooldown reads this: fire it soaked is fire it earned back, so the
-	## timer runs faster the more of its health the wall spends.
-	signal soaked(share: float)
+	## Emitted for each hit the wall stops, with the damage it absorbed. The barrier's
+	## cooldown reads this: fire it soaked is fire it earned back, so the timer runs faster
+	## the more of the wall the enemy spends.
+	signal soaked(absorbed: float)
 
 	var hp: float = 400.0
-	var max_hp: float = 400.0
 	var life: float = 12.0
-	var _gone := false
 
 	func setup(p_hp: float, p_life: float) -> void:
 		hp = p_hp
-		max_hp = p_hp
 		life = p_life
 		collision_layer = Kit.BARRIER_LAYER
 		collision_mask = 0
 		add_to_group("barrier")
 
+	## Only what the wall had left counts: an overkilling round says nothing about how much
+	## it stopped, and a wall already given way absorbs nothing more.
 	func take_damage(amount: float) -> void:
-		if _gone:
-			return
-		# Only what the wall had left counts: an overkilling round says nothing about how
-		# much it stopped, and the shares never add up to more than the whole wall.
-		var stopped := clampf(amount, 0.0, maxf(0.0, hp))
-		hp -= amount
-		soaked.emit(stopped / maxf(1.0, max_hp))
 		if hp <= 0.0:
-			_finish()
+			return
+		soaked.emit(minf(amount, hp))
+		hp -= amount
+		if hp <= 0.0:
+			queue_free()
 
 	func _process(delta: float) -> void:
 		life -= delta
 		if life <= 0.0:
-			_finish()
-
-	func _finish() -> void:
-		if _gone:
-			return
-		_gone = true
-		queue_free()
+			queue_free()
 
 
 class PodNode extends Node3D:
