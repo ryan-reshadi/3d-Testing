@@ -12,7 +12,7 @@ cooldown = 22.0
 radius = 2.4
 duration = 12.0
 power = 400.0
-description = "Deploys a hard-light wall. Blocks sightlines and bullets."
+description = "Deploys a hard-light wall. Blocks sightlines and bullets; damage it soaks shortens its cooldown, up to half."
 
 [sub_resource type="Resource" id="g_slam"]
 script = ExtResource("2_gd")

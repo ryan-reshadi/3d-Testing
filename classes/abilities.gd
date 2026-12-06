@@ -24,6 +24,9 @@ const MED_SELF_HEAL := 8.0
 const MED_BEAM_COLOR := Color(0.35, 1.0, 0.7)
 ## How long one tick of the med beam covers, in seconds.
 const MED_TICK := 0.25
+## Most of the Contact Barrier's cooldown that the fire it stopped can give back, as a
+## share of the full timer. Reached only by shooting the wall until it breaks.
+const BARRIER_BREAK_DISCOUNT := 0.5
 ## Thickness of the blink corridor an enemy has to stand in to be caught.
 const BLINK_CORRIDOR := 1.1
 ## The one slot every loadout carries, outside the class pool: a med kit for every
@@ -323,7 +326,7 @@ func use(index: int) -> bool:
 		return _use_routed(index, g)
 	# Legacy kinds keep their old local path: their visual and their damage request both
 	# come from the caster, which is what every peer already expects.
-	if not _execute(g):
+	if not _execute(index, g):
 		return false
 	cooldowns[index] = g.cooldown
 	Events.ability_used.emit(pawn, g.display_name)
@@ -685,11 +688,24 @@ func _now() -> float:
 
 # --- legacy kinds ------------------------------------------------------------
 
+## Every round the wall stops shortens its slot's cooldown, in proportion to the health
+## that round cost: a wall shot until it breaks has given back half the timer, and one
+## left to expire keeps only what it actually soaked.
+func _on_barrier_soaked(share: float, index: int) -> void:
+	var g: GadgetDef = slot(index)
+	if g == null:
+		return
+	var cut := g.cooldown * BARRIER_BREAK_DISCOUNT * clampf(share, 0.0, 1.0)
+	cooldowns[index] = maxf(0.0, float(cooldowns[index]) - cut)
+
+
 ## The original local cast path. Still owns its own props and visuals on the caster.
-func _execute(g: GadgetDef) -> bool:
+func _execute(index: int, g: GadgetDef) -> bool:
 	match g.kind:
 		"barrier":
-			AbilityFx.spawn_wall(pawn, 0.0, 2.0, g.radius * 2.0, 2.2, g.power, g.duration)
+			var wall := AbilityFx.spawn_wall(pawn, 0.0, 2.0, g.radius * 2.0, 2.2, g.power, g.duration)
+			if wall != null:
+				wall.soaked.connect(_on_barrier_soaked.bind(index))
 			return true
 		"slam":
 			if not pawn.is_on_floor():
