@@ -3,17 +3,17 @@ extends Node
 ## Class abilities on per-slot timers. A cast starts that slot's own timer and only time
 ## clears it, so a long round gets several uses out of an ability and a short one gets few.
 ##
-## Two families live here. The older kinds (barrier, slam, pod, ...) build their props and
-## visuals locally, exactly as they always have. The newer kinds (shield, deflect, blight,
-## medbeam, blink) are routed through Game: the caster predicts the slot spend and the
-## state that belongs to its own pawn, while the world props are spawned by the authority
-## and mirrored to every peer so an enemy's shield really stops an enemy's bullets.
+## Two families live here. The older kinds (slam, pod, ...) build their props and visuals
+## locally, exactly as they always have. The routed kinds (shield, deflect, barrier, blight,
+## medbeam, blink) go through Game: the caster predicts the slot spend and the state that
+## belongs to its own pawn, while the world props are spawned by the authority and mirrored
+## to every peer so an enemy's shield or wall really stops an enemy's bullets.
 ## Damage and healing always resolve on the server.
 ##
 ## Geometry comes from AbilityFx, shared with ultimates.
 
 ## Kinds that own world props which must exist on every peer.
-const ROUTED_KINDS := ["shield", "deflect", "blight", "medbeam", "blink"]
+const ROUTED_KINDS := ["shield", "deflect", "barrier", "blight", "medbeam", "blink"]
 ## How full a charge ability's bar must be before it may start.
 const CHARGE_MIN := 0.05
 ## How long an armed Blighted Rounds buff waits for its five rounds.
@@ -326,7 +326,7 @@ func use(index: int) -> bool:
 		return _use_routed(index, g)
 	# Legacy kinds keep their old local path: their visual and their damage request both
 	# come from the caster, which is what every peer already expects.
-	if not _execute(index, g):
+	if not _execute(g):
 		return false
 	cooldowns[index] = g.cooldown
 	Events.ability_used.emit(pawn, g.display_name)
@@ -414,6 +414,13 @@ func execute(index: int, server: bool, owner: bool, dest: Vector3 = Vector3.ZERO
 			if server:
 				Game.spawn_ability_fx(pawn, "deflect", pawn.global_position, g.radius, g.duration, g.power, g.health, true)
 				Audio.play_3d("ability_pulse", pawn.global_position, -3.0)
+		"barrier":
+			# The wall has to stop an enemy's bullets, so the authority raises it and every peer
+			# that shoots at it shares one copy. What it soaks is credited where it was spent.
+			if server:
+				var wall := AbilityFx.spawn_barrier(pawn, g.radius * 2.0, g.power, g.duration)
+				if wall != null:
+					wall.soaked.connect(credit_barrier.bind(index))
 		"blight":
 			# Arming happens in _spend; nothing exists until a blighted round lands.
 			Audio.play_3d("ability_buff", pawn.global_position, -5.0)
@@ -430,6 +437,22 @@ func execute(index: int, server: bool, owner: bool, dest: Vector3 = Vector3.ZERO
 				Game.spawn_ability_fx(pawn, "static", center, zone_radius, g.duration, 0.0, 0.0, true)
 			_pending_zone = false
 			Audio.play_3d("ability_dash", pawn.global_position, -3.0)
+
+
+## Every round the wall stops shortens its slot's cooldown, in proportion to the health
+## that round cost: a wall shot until it breaks has given back half the timer, and one
+## left to expire keeps only what it actually soaked. The wall carries the gadget's own
+## power as its health, so that is what a full soak is measured against.
+##
+## The wall stands on the authority, but a joining player counts down the timer it
+## predicted itself, so Game sends this hit home to that timer.
+func credit_barrier(absorbed: float, index: int) -> void:
+	var g: GadgetDef = slot(index)
+	if g == null:
+		return
+	var share := clampf(absorbed / maxf(1.0, g.power), 0.0, 1.0)
+	cooldowns[index] = maxf(0.0, float(cooldowns[index]) - g.cooldown * BARRIER_BREAK_DISCOUNT * share)
+	Game.barrier_soaked(pawn, index, absorbed)
 
 
 ## Mirrors a cast's props on a peer that was not the caster.
@@ -688,26 +711,9 @@ func _now() -> float:
 
 # --- legacy kinds ------------------------------------------------------------
 
-## Every round the wall stops shortens its slot's cooldown, in proportion to the health
-## that round cost: a wall shot until it breaks has given back half the timer, and one
-## left to expire keeps only what it actually soaked. The wall carries the gadget's own
-## power as its health, so that is what a full soak is measured against.
-func _on_barrier_soaked(absorbed: float, index: int) -> void:
-	var g: GadgetDef = slot(index)
-	if g == null:
-		return
-	var share := clampf(absorbed / maxf(1.0, g.power), 0.0, 1.0)
-	cooldowns[index] = maxf(0.0, float(cooldowns[index]) - g.cooldown * BARRIER_BREAK_DISCOUNT * share)
-
-
 ## The original local cast path. Still owns its own props and visuals on the caster.
-func _execute(index: int, g: GadgetDef) -> bool:
+func _execute(g: GadgetDef) -> bool:
 	match g.kind:
-		"barrier":
-			var wall := AbilityFx.spawn_wall(pawn, 0.0, 2.0, g.radius * 2.0, 2.2, g.power, g.duration)
-			if wall != null:
-				wall.soaked.connect(_on_barrier_soaked.bind(index))
-			return true
 		"slam":
 			if not pawn.is_on_floor():
 				return false

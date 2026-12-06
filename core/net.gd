@@ -259,6 +259,19 @@ func _shield_closed(slot: int, kind: String) -> void:
 	Game.apply_remote_shield_closed(slot, kind)
 
 
+## A Contact Barrier absorbed a round. The wall is the authority's, but the timer it pays back
+## is the one the caster predicted for itself.
+@rpc("authority", "call_remote", "reliable")
+func _barrier_soaked(slot: int, index: int, absorbed: float) -> void:
+	Game.apply_remote_barrier_soaked(slot, index, absorbed)
+
+
+## A Contact Barrier's wall broke: every peer drops its mirror of it.
+@rpc("authority", "call_remote", "reliable")
+func _barrier_gone(slot: int) -> void:
+	Game.apply_remote_barrier_gone(slot)
+
+
 ## A deflected round's return leg, drawn on every peer. Infrequent and brief, but the
 ## shooter has to see what hit them, so it is reliable rather than a lost beam.
 @rpc("authority", "call_remote", "reliable")
@@ -382,6 +395,17 @@ func send_shield_close(slot: int, kind: String) -> void:
 func send_shield_closed(slot: int, kind: String) -> void:
 	if online and multiplayer.is_server():
 		_shield_closed.rpc(slot, kind)
+
+
+## The cooldown a Contact Barrier earned back, on its way to the player who cast it.
+func send_barrier_soaked(slot: int, index: int, absorbed: float) -> void:
+	if online and multiplayer.is_server():
+		_barrier_soaked.rpc(slot, index, absorbed)
+
+
+func send_barrier_gone(slot: int) -> void:
+	if online and multiplayer.is_server():
+		_barrier_gone.rpc(slot)
 
 
 func send_deflect_fx(slot: int, from: Vector3, to: Vector3) -> void:

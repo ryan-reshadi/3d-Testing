@@ -2665,6 +2665,21 @@ func _test_class_abilities() -> void:
 		panel.take_damage(barrier_def.power)
 		approx(full_cd - vanguard.abilities.cooldown_left(1), earned, 0.001,
 			"a wall already broken earns nothing more")
+		# A joining player owns only the mirror of the wall, so the authority's credit and
+		# close reach its timer and its prop through these two entry points.
+		var cd_before_credit := vanguard.abilities.cooldown_left(1)
+		Game.apply_remote_barrier_soaked(vanguard.slot, 1, barrier_def.power * 0.25)
+		approx(cd_before_credit - vanguard.abilities.cooldown_left(1), barrier_def.cooldown * 0.125, 0.05,
+			"a remote hit still shortens the caster's own timer")
+		var mirror := AbilityFx.spawn_barrier(vanguard, 4.8, barrier_def.power, barrier_def.duration)
+		var ult_panel := AbilityFx.spawn_wall(vanguard, 3.0, 2.4, 3.0, 2.6, 100.0, 12.0)
+		Game.apply_remote_barrier_gone(vanguard.slot)
+		check(mirror != null and mirror.is_queued_for_deletion(),
+			"the authority's close drops the barrier mirror")
+		check(ult_panel != null and not ult_panel.is_queued_for_deletion(),
+			"an ultimate's panels are not the barrier's to clear")
+		if ult_panel != null:
+			ult_panel.queue_free()
 
 	# --- Sentinel: Precise Deflection
 	var sentinel := _ability_pawn("sentinel", 904, 0, Vector3(14, 0.1, 0), 0.0)

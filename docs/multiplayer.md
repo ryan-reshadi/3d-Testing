@@ -17,8 +17,9 @@ introduce by accident.
 | Match phase, round timer, scores | Server only |
 | Damage, kills, ability AoE, marks | Server only |
 | Pawn movement | Client simulates its own pawn; server sanity-checks |
-| Ability *effects* (barrier, drone, pod) | Local; their damage goes through the server |
+| Ability *effects* (slam, drone, pod) | Local; their damage goes through the server |
 | Carried ability props (shields, blight pools, static fields) | Server spawns and broadcasts; the caster predicts only its own body state |
+| Contact Barrier wall | Server spawns and broadcasts; it takes the hits there and sends the cooldown it earns back to the caster |
 | Med beam healing | Server resolves the heal; beam segments are relayed to every peer |
 | Squad pings | Client asks; the server checks the sender owns the pawn and that the point is within reach of it, then broadcasts the callout. Each peer draws only its own team's |
 | Bot AI | Server only |

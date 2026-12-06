@@ -1414,6 +1414,54 @@ func _free_shield_props(pawn: Pawn, kind: String) -> void:
 			body.close()
 
 
+# --- contact barrier ---------------------------------------------------------
+
+## A Contact Barrier stopped a round. The wall stands on the authority, but a joining player's
+## HUD counts down the timer it predicted, so the credit is sent home to that copy. The host is
+## the authority and has already taken its own cut where the wall was hit.
+func barrier_soaked(pawn: Pawn, index: int, absorbed: float) -> void:
+	if pawn == null or not is_instance_valid(pawn) or absorbed <= 0.0:
+		return
+	if not Net.online or not multiplayer.is_server() or pawn.is_controlled_here():
+		return
+	Net.send_barrier_soaked(pawn.slot, index, absorbed)
+
+
+## A Contact Barrier's wall broke under fire. Every peer drops its mirror, so nobody keeps
+## walking into a wall the authority has already taken down.
+func barrier_broken(pawn: Pawn) -> void:
+	if pawn == null or not is_instance_valid(pawn):
+		return
+	_free_barrier_props(pawn)
+	if Net.online and multiplayer.is_server():
+		Net.send_barrier_gone(pawn.slot)
+
+
+func apply_remote_barrier_gone(slot: int) -> void:
+	var p := pawn_by_slot(slot)
+	if p != null:
+		_free_barrier_props(p)
+
+
+func apply_remote_barrier_soaked(slot: int, index: int, absorbed: float) -> void:
+	var p := pawn_by_slot(slot)
+	if p != null and p.abilities != null:
+		p.abilities.credit_barrier(absorbed, index)
+
+
+## Frees the Contact Barrier walls one pawn raised. Every peer owns a mirror of the same wall,
+## so each peer clears its own; an ultimate's panels carry no owner and stay untouched.
+func _free_barrier_props(pawn: Pawn) -> void:
+	if pawn == null or not is_instance_valid(pawn):
+		return
+	for raw in get_tree().get_nodes_in_group("barrier"):
+		var body := raw as AbilityFx.BarrierBody
+		if body == null or not is_instance_valid(body) or body.is_queued_for_deletion():
+			continue
+		if body.owner_pawn == pawn:
+			body.queue_free()
+
+
 ## Static Blink's corridor: every enemy whose chest lies close to the travelled line takes
 ## the hit, once, in the order they stood in it.
 func _resolve_blink(attacker: Pawn, from: Vector3, to: Vector3, damage: float) -> void:

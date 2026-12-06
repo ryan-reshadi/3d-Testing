@@ -12,6 +12,9 @@ class BarrierBody extends StaticBody3D:
 
 	var hp: float = 400.0
 	var life: float = 12.0
+	## The ability cast that raised this wall, or null for an ultimate's panels. An owned wall
+	## reports its own break, and every peer clears the mirror when it falls.
+	var owner_pawn: Pawn
 
 	func setup(p_hp: float, p_life: float) -> void:
 		hp = p_hp
@@ -27,8 +30,11 @@ class BarrierBody extends StaticBody3D:
 			return
 		soaked.emit(minf(amount, hp))
 		hp -= amount
-		if hp <= 0.0:
-			queue_free()
+		if hp > 0.0:
+			return
+		queue_free()
+		if owner_pawn != null and is_instance_valid(owner_pawn):
+			Game.barrier_broken(owner_pawn)
 
 	func _process(delta: float) -> void:
 		life -= delta
@@ -347,6 +353,15 @@ static func spawn_ring(pawn: Pawn, center: Vector3, radius: float, color: Color)
 	tw.chain().tween_callback(ring.queue_free)
 
 
+## The Vanguard's Contact Barrier. It stops everyone's fire, its caster's included, and is
+## the one wall an ability owns: `owner_pawn` is what lets every peer clear the mirror.
+static func spawn_barrier(pawn: Pawn, width: float, hp: float, life: float) -> BarrierBody:
+	var body := spawn_wall(pawn, 0.0, 2.0, width, 2.2, hp, life)
+	if body != null:
+		body.owner_pawn = pawn
+	return body
+
+
 ## A hard-light wall, placed relative to the caster's facing.
 static func spawn_wall(pawn: Pawn, side_offset: float, forward: float, width: float, height: float, hp: float, life: float) -> BarrierBody:
 	var root := effect_root(pawn)
@@ -552,6 +567,8 @@ static func spawn_kind(kind: String, pawn: Pawn, center: Vector3, radius: float,
 			return spawn_mobile_shield(pawn, radius, duration, power, health if health > 0.0 else 180.0)
 		"deflect":
 			return spawn_deflect_shield(pawn, radius, duration, power, health)
+		"barrier":
+			return spawn_barrier(pawn, maxf(2.0, radius), power, duration)
 		"blight":
 			return spawn_blight(pawn, center, radius, duration, power)
 		"static":
