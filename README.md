@@ -62,6 +62,10 @@ comms while you are there: a ping goes out from the camera, wherever the teammat
 riding is looking, and the squad's callouts stay on your screen. Joining mid-round spectates until the next round; disconnecting hands
 your pawn to a bot instantly, keeping your health and position.
 
+Every match ends on an after-action report: the scoreline, one chip per round played, the
+match MVP and both squads' kills, deaths and damage. An online guest reads the host's totals,
+so every screen tells the same story.
+
 ## Verify it
 
 ```bash

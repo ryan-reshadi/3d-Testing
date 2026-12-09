@@ -35,10 +35,17 @@ var scores: Array = [0, 0]
 var last_round_winner: int = -1
 var last_round_reason: String = ""
 var match_winner: int = -1
+## One entry per finished round: which team took it (-1 for a draw) and why. The match
+## report's round strip reads it, and the host sends it so a client tells the same story.
+var round_history: Array = []
 ## Per-slot totals for the whole match. A round rebuilds every pawn, so a pawn's own
 ## kills, deaths and damage only describe the round in progress; each round is banked here
 ## when its pawns are freed, and the tab scoreboard shows banked plus live.
 var match_stats: Dictionary = {}
+## Per-slot totals received from the host. A guest resolves no damage itself, so its own
+## totals only describe the band its shots landed through; these take over `slot_stats`
+## while online, which is what the report and the scoreboard read.
+var _synced_stats: Dictionary = {}
 
 var ui_blocks_gameplay: bool = true
 var debug_enabled: bool = false
@@ -167,8 +174,10 @@ func _begin_match() -> void:
 	last_round_winner = -1
 	last_round_reason = ""
 	match_winner = -1
+	round_history.clear()
 	_feed_log.clear()
 	match_stats.clear()
+	_synced_stats.clear()
 	_build_roster()
 	_ensure_directors()
 	phase = Phase.LOADOUT
@@ -187,6 +196,8 @@ func leave_to_menu(reason: String = "") -> void:
 	phase_time = 0.0
 	roster.clear()
 	match_stats.clear()
+	_synced_stats.clear()
+	round_history.clear()
 	scores = [0, 0]
 	round_index = 0
 	match_winner = -1
@@ -506,6 +517,9 @@ func _bank_stats(p: Pawn) -> void:
 ## Match totals for a roster slot: the banked rounds plus the round in progress, so the tab
 ## scoreboard counts the whole match while a pawn's own counters stay per round.
 func slot_stats(slot: int) -> Dictionary:
+	# A guest's own pawn only counts what it saw itself; the host's totals are the match.
+	if Net.online and not multiplayer.is_server() and _synced_stats.has(slot):
+		return (_synced_stats[slot] as Dictionary).duplicate()
 	var banked: Dictionary = match_stats.get(slot, {"kills": 0, "deaths": 0, "damage": 0.0})
 	var total := {
 		"kills": int(banked["kills"]),
@@ -518,6 +532,46 @@ func slot_stats(slot: int) -> Dictionary:
 		total["deaths"] = int(total["deaths"]) + p.deaths
 		total["damage"] = float(total["damage"]) + p.damage_dealt
 	return total
+
+
+## The best line of the match report: most kills, then most damage, then fewest deaths,
+## with a tie settled by roster order. A slot with no kills and no damage never wins it:
+## a death alone is not impact, and a match with no fighting reports no MVP at all.
+func match_mvp() -> Dictionary:
+	var best: Dictionary = {}
+	var best_stats: Dictionary = {}
+	for entry in roster:
+		var slot := int(entry.get("slot", -1))
+		var stats := slot_stats(slot)
+		var kills := int(stats["kills"])
+		var deaths := int(stats["deaths"])
+		var damage := float(stats["damage"])
+		if kills == 0 and damage <= 0.0:
+			continue
+		if not best.is_empty() and not _mvp_better(stats, best_stats):
+			continue
+		best = {
+			"slot": slot,
+			"name": str(entry.get("name", "?")),
+			"class_id": str(entry.get("class_id", "ranger")),
+			"kills": kills,
+			"deaths": deaths,
+			"damage": damage,
+		}
+		best_stats = stats
+	return best
+
+
+## Kill-first comparison: a clean duel record outranks a support line with the same
+## kills, and fewer deaths breaks a tie on both kills and damage.
+static func _mvp_better(a: Dictionary, b: Dictionary) -> bool:
+	if int(a["kills"]) != int(b["kills"]):
+		return int(a["kills"]) > int(b["kills"])
+	if not is_equal_approx(float(a["damage"]), float(b["damage"])):
+		return float(a["damage"]) > float(b["damage"])
+	if int(a["deaths"]) != int(b["deaths"]):
+		return int(a["deaths"]) < int(b["deaths"])
+	return false
 
 
 func _set_phase(next: int, time: float) -> void:
@@ -584,6 +638,7 @@ func _resolve_timeout() -> void:
 func _end_round(winner: int, reason: String) -> void:
 	last_round_winner = winner
 	last_round_reason = reason
+	_record_round(winner, reason)
 	if winner >= 0:
 		scores[winner] = int(scores[winner]) + 1
 	Events.round_ended.emit(round_index, winner, reason)
@@ -594,6 +649,12 @@ func _end_round(winner: int, reason: String) -> void:
 		Events.hud_toast.emit("Round drawn — %s" % reason)
 	_set_phase(Phase.ROUND_END, mode.round_end_time)
 	Audio.play_local("round_end", -5.0)
+
+
+## Writes the round's result into the history the report reads. Split from `_end_round`
+## so the record can be checked without a phase change and its sound.
+func _record_round(winner: int, reason: String) -> void:
+	round_history.append({"round": round_index, "winner": winner, "reason": reason})
 
 
 func _after_round() -> void:
@@ -628,7 +689,10 @@ func _end_match(winner: int) -> void:
 	var winner_next := winner
 	Events.hud_toast.emit("%s wins the match" % team_name(winner_next) if winner >= 0 else "Match drawn")
 	if local_pawn != null:
-		Profile.add_match_result(local_pawn.kills, local_pawn.deaths, local_pawn.team == winner)
+		# The award reads the same match totals as the report: a round rebuilds every
+		# pawn, so the body left in the final round holds only that round's counters.
+		var mine := slot_stats(local_pawn.slot)
+		Profile.add_match_result(int(mine["kills"]), int(mine["deaths"]), local_pawn.team == winner)
 	push_match_state()
 
 
@@ -1683,6 +1747,7 @@ func _public_roster() -> Array:
 	var out: Array = []
 	for entry in roster:
 		var p := pawn_by_slot(int(entry["slot"]))
+		var stats := slot_stats(int(entry["slot"]))
 		out.append({
 			"ult": p.ultimate.charge_ratio() if p != null and p.ultimate != null else 0.0,
 			"slot": int(entry["slot"]),
@@ -1691,8 +1756,9 @@ func _public_roster() -> Array:
 			"is_bot": bool(entry["is_bot"]) and int(entry.get("pending_peer", 0)) == 0,
 			"name": str(entry["name"]),
 			"class_id": str(entry.get("class_id", "ranger")),
-			"kills": 0,
-			"deaths": 0,
+			"kills": int(stats["kills"]),
+			"deaths": int(stats["deaths"]),
+			"damage": float(stats["damage"]),
 		})
 	return out
 
@@ -1709,6 +1775,7 @@ func push_match_state() -> void:
 		"winner": last_round_winner,
 		"reason": last_round_reason,
 		"match_winner": match_winner,
+		"history": round_history.duplicate(true),
 		"roster": _public_roster(),
 		"pickups": _public_pickups(),
 	})
@@ -1722,8 +1789,10 @@ func apply_remote_state(state: Dictionary) -> void:
 	last_round_winner = int(state.get("winner", -1))
 	last_round_reason = str(state.get("reason", ""))
 	match_winner = int(state.get("match_winner", -1))
+	round_history = (state.get("history", []) as Array).duplicate(true)
 	var remote_map := str(state.get("map", map_id))
 	roster.clear()
+	_synced_stats.clear()
 	for r in state.get("roster", []):
 		roster.append({
 			"slot": int(r.get("slot", 0)),
@@ -1736,6 +1805,11 @@ func apply_remote_state(state: Dictionary) -> void:
 			"loadout": Db.default_loadout(str(r.get("class_id", "ranger"))),
 			"pending_loadout": null,
 		})
+		_synced_stats[int(r.get("slot", 0))] = {
+			"kills": int(r.get("kills", 0)),
+			"deaths": int(r.get("deaths", 0)),
+			"damage": float(r.get("damage", 0.0)),
+		}
 		var synced := pawn_by_slot(int(r.get("slot", 0)))
 		if synced != null and synced.ultimate != null:
 			synced.ultimate.sync_charge(float(r.get("ult", 0.0)), round_index)

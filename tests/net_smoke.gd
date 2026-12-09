@@ -19,6 +19,8 @@ var _spawn_index: Dictionary = {}
 func _ready() -> void:
 	await get_tree().process_frame
 	var args := OS.get_cmdline_user_args()
+	# The report stage ends a match and awards XP, so a smoke run gets a scratch profile.
+	Profile.use_scratch("user://profile_net_smoke.json")
 	_is_server = "--server" in args
 	var host := Node3D.new()
 	add_child(host)
@@ -177,6 +179,8 @@ func _server_pickup_flow() -> void:
 		return
 	print("SERVER_PICKUP_REJECTED pack=1 hp=%.1f available=true" % victim.health.hp)
 	print("SERVER_PICKUP_CHECKS_OK")
+	if not await _server_report_flow():
+		return
 	# Stay up until the client has run its matching range check. The client sees the match
 	# torn down the moment the host leaves and frees every pawn, so quitting first made the
 	# client read a freed pawn from inside its own assertions (a load-dependent script error).
@@ -254,9 +258,69 @@ func _client_pickup_flow() -> void:
 		return
 	print("CLIENT_PICKUP_REJECTED pack=1 hp=%.1f available=true" % pawn.health.hp)
 	print("CLIENT_PICKUP_CHECKS_OK")
+	if not await _client_report_flow():
+		return
 	# Stay connected until the server has run its matching range assertion.
 	await _wait(2.0)
 	_finish(true)
+
+
+# --- match report ------------------------------------------------------------
+
+## The guest's report can only come from the host. This stage banks one round, ends the
+## match, and leaves both processes to assert the same totals: the host on its own
+## `slot_stats`, the client on what `apply_remote_state` stored.
+func _server_report_flow() -> bool:
+	var remote := _remote_human_pawn()
+	if remote == null:
+		_fail("no remote human pawn for the match report stage")
+		return false
+	# One banked round plus the round in progress, so the totals prove both halves.
+	Game.match_stats[remote.slot] = {"kills": 1, "deaths": 0, "damage": 100.0}
+	remote.kills = 2
+	remote.deaths = 1
+	remote.damage_dealt = 200.0
+	Game.scores = [4, 1]
+	Game.round_history = [{"round": 1, "winner": 0, "reason": "team eliminated"}]
+	Game._end_match(0)
+	var stats := Game.slot_stats(remote.slot)
+	if int(stats["kills"]) != 3 or not is_equal_approx(float(stats["damage"]), 300.0):
+		_fail("the host's match totals do not add the banked round (%s)" % str(stats))
+		return false
+	print("SERVER_REPORT_ENDED scores=%s history=%d remote_kills=%d remote_damage=%d" % [
+		str(Game.scores), Game.round_history.size(), int(stats["kills"]), int(stats["damage"]),
+	])
+	await _wait(6.0)
+	return true
+
+
+func _client_report_flow() -> bool:
+	if not await _wait_until(func() -> bool: return Game.phase == Game.Phase.MATCH_END, 12.0):
+		_fail("the client never saw MATCH_END (phase=%s)" % Game.phase_name())
+		return false
+	if Game.scores.size() != 2 or int(Game.scores[0]) != 4 or int(Game.scores[1]) != 1:
+		_fail("the scoreline did not cross the wire (%s)" % str(Game.scores))
+		return false
+	if Game.round_history.size() != 1:
+		_fail("the round history did not cross the wire (%s)" % str(Game.round_history))
+		return false
+	var first: Dictionary = Game.round_history[0]
+	if int(first.get("winner", -1)) != 0 or str(first.get("reason", "")) == "":
+		_fail("the round history lost its winner or reason (%s)" % str(first))
+		return false
+	var pawn := Game.local_pawn
+	if pawn == null:
+		_fail("the client has no pawn for its report line")
+		return false
+	var mine := Game.slot_stats(pawn.slot)
+	if int(mine["kills"]) != 3 or int(mine["deaths"]) != 1 or not is_equal_approx(float(mine["damage"]), 300.0):
+		_fail("the client's match total is not the host's (%s)" % str(mine))
+		return false
+	print("CLIENT_REPORT_STATS slot=%d kills=%d deaths=%d damage=%d history=%d" % [
+		pawn.slot, int(mine["kills"]), int(mine["deaths"]), int(mine["damage"]), Game.round_history.size(),
+	])
+	print("CLIENT_REPORT_CHECKS_OK")
+	return true
 
 
 # --- weapon swap -------------------------------------------------------------

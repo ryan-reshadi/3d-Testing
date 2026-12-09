@@ -69,6 +69,7 @@ func _ready() -> void:
 	await _test_settings()
 	_test_score_pips()
 	_test_scoreboard_stats()
+	await _test_match_report()
 	await _test_underpass()
 	await _test_stairs()
 	await _test_ramps()
@@ -726,6 +727,190 @@ func _test_scoreboard_stats() -> void:
 	var fresh := Game.slot_stats(p.slot)
 	check(int(fresh["kills"]) == 0 and int(fresh["deaths"]) == 0 and int(fresh["damage"]) == 0, "a new match starts every total at zero (%s)" % str(fresh))
 	p.queue_free()
+
+
+# --- match report: MVP, round strip and the panel ----------------------------
+
+## The end-of-match report is the only screen that tells the squad's story, so its two
+## rules are pinned here: the MVP comparison and the round strip's paint decision. The
+## panel is then built over a synthetic 4v4 roster and its labels are read back.
+func _test_match_report() -> void:
+	print("[match report]")
+	var prev_roster := Game.roster
+	var prev_stats := Game.match_stats.duplicate(true)
+	var prev_scores := Game.scores.duplicate()
+	var prev_history := Game.round_history.duplicate(true)
+	var prev_round := Game.round_index
+	var prev_winner := Game.match_winner
+	var prev_phase := Game.phase
+	var prev_time := Game.phase_time
+	var prev_mode := Game.mode
+	var prev_local := Game.local_pawn
+	var prev_pawns := Game.pawns
+	Game.pawns = []
+	Game.local_pawn = null
+
+	# MVP: kills first, then damage, then survival.
+	Game.roster = [
+		{"slot": 0, "team": 0, "name": "Rook", "class_id": "vanguard"},
+		{"slot": 1, "team": 0, "name": "Kestrel", "class_id": "ranger"},
+		{"slot": 2, "team": 1, "name": "Sable", "class_id": "sentinel"},
+	]
+	Game.match_stats = {
+		0: {"kills": 3, "deaths": 2, "damage": 400.0},
+		1: {"kills": 3, "deaths": 1, "damage": 400.0},
+		2: {"kills": 1, "deaths": 3, "damage": 900.0},
+	}
+	var mvp := Game.match_mvp()
+	check(int(mvp.get("slot", -1)) == 1, "the MVP breaks a kill tie on fewer deaths (%s)" % str(mvp))
+	var row_one: Dictionary = Game.match_stats[1]
+	row_one["damage"] = 100.0
+	mvp = Game.match_mvp()
+	check(int(mvp.get("slot", -1)) == 0, "the MVP breaks a kill tie on damage (%s)" % str(mvp))
+	var row_two: Dictionary = Game.match_stats[2]
+	row_two["kills"] = 5
+	mvp = Game.match_mvp()
+	check(int(mvp.get("slot", -1)) == 2, "the MVP goes to the most kills (%s)" % str(mvp))
+	Game.match_stats = {0: {"kills": 0, "deaths": 1, "damage": 0.0}}
+	check(Game.match_mvp().is_empty(), "a death alone does not win the MVP")
+	Game.match_stats = {}
+	check(Game.match_mvp().is_empty(), "a match with no recorded fighting has no MVP")
+
+	# Round-strip paint decision, without a display.
+	var overlays_script: GDScript = load("res://ui/overlays.gd")
+	check(overlays_script != null, "the report panel script loads")
+	if overlays_script == null:
+		Game.roster = prev_roster
+		Game.match_stats = prev_stats
+		Game.pawns = prev_pawns
+		Game.local_pawn = prev_local
+		return
+	var history := [
+		{"round": 1, "winner": 0, "reason": "team eliminated"},
+		{"round": 2, "winner": 1, "reason": "team eliminated"},
+		{"round": 3, "winner": -1, "reason": "time — draw"},
+	]
+	var colors: Array = overlays_script.round_chip_colors(5, history)
+	var empty: Array = overlays_script.round_chip_colors(1, [])
+	check(colors.size() == 5, "the round strip has one chip per slot (%d)" % colors.size())
+	check(colors[0] == UIStyle.TEAM[0] and colors[1] == UIStyle.TEAM[1], "a decided round wears its winner's colour")
+	check(colors[2] != UIStyle.TEAM[0] and colors[2] != UIStyle.TEAM[1] and colors[2] != empty[0],
+		"a drawn round is neither team's colour")
+	check(colors[3] == empty[0] and colors[4] == empty[0], "an unplayed round keeps the empty track")
+
+	# A recorded round lands in the history the report reads. `_record_round` is the
+	# split-out write, so this check costs no phase change and no gameplay sound.
+	Game.round_index = 1
+	var before := Game.round_history.size()
+	Game._record_round(0, "team eliminated")
+	var landed: Dictionary = Game.round_history.back()
+	check(Game.round_history.size() == before + 1 and int(landed.get("winner", -2)) == 0
+		and int(landed.get("round", 0)) == 1, "a recorded round lands in the history (%s)" % str(landed))
+
+	# The panel over a full 4v4 roster: MVP, match totals and both teams.
+	Game.phase = Game.Phase.MATCH_END
+	Game.phase_time = 0.0
+	Game.scores = [4, 2]
+	Game.match_winner = 0
+	Game.round_history = history
+	Game.roster = [
+		{"slot": 0, "team": 0, "name": "Rook", "class_id": "vanguard", "peer_id": 1, "is_bot": false},
+		{"slot": 1, "team": 0, "name": "Kestrel", "class_id": "ranger", "peer_id": 1, "is_bot": false},
+		{"slot": 2, "team": 0, "name": "Anvil", "class_id": "warden", "peer_id": 1, "is_bot": false},
+		{"slot": 3, "team": 0, "name": "Moth", "class_id": "support", "peer_id": 1, "is_bot": false},
+		{"slot": 100, "team": 1, "name": "Vulture", "class_id": "ranger", "peer_id": 1, "is_bot": false},
+		{"slot": 101, "team": 1, "name": "Sable", "class_id": "sentinel", "peer_id": 1, "is_bot": false},
+		{"slot": 102, "team": 1, "name": "Cinder", "class_id": "warden", "peer_id": 1, "is_bot": false},
+		{"slot": 103, "team": 1, "name": "Drift", "class_id": "support", "peer_id": 1, "is_bot": false},
+	]
+	Game.match_stats = {
+		0: {"kills": 2, "deaths": 3, "damage": 310.0},
+		1: {"kills": 9, "deaths": 1, "damage": 1540.0},
+		2: {"kills": 4, "deaths": 3, "damage": 800.0},
+		3: {"kills": 0, "deaths": 4, "damage": 120.0},
+		100: {"kills": 6, "deaths": 3, "damage": 1100.0},
+		101: {"kills": 5, "deaths": 2, "damage": 990.0},
+		102: {"kills": 2, "deaths": 4, "damage": 600.0},
+		103: {"kills": 1, "deaths": 4, "damage": 200.0},
+	}
+	# The local player is Kestrel, the MVP. The line under the table has to read the
+	# 9-kill match total even though the final round's pawn only holds that round.
+	var me := _make_pawn("ranger")
+	me.slot = 1
+	Game.pawns = [me]
+	Game.local_pawn = me
+	# The match state is the guest's only source: pin the wire values the report reads.
+	var wire: Array = Game._public_roster()
+	var wire_mine: Dictionary = {}
+	for entry in wire:
+		if int(entry.get("slot", -1)) == 1:
+			wire_mine = entry
+	check(int(wire_mine.get("kills", -1)) == 9
+		and int(wire_mine.get("deaths", -1)) == 1
+		and is_equal_approx(float(wire_mine.get("damage", 0.0)), 1540.0),
+		"the match state carries the real per-slot totals (%s)" % str(wire_mine))
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var ui := _instantiate_ui("res://ui/overlays.gd", layer)
+	if ui != null:
+		ui.fill_result()
+		# Sizing is the one part of the look a headless run can still measure: the panel
+		# has to fit the 1280x720 capture box, not only the default window.
+		ui.show_result(true)
+		await get_tree().process_frame
+		var panel: Control = ui.get("_result_panel")
+		var needed := panel.get_combined_minimum_size()
+		check(needed.x <= 1280.0 and needed.y <= 720.0, "the report fits a 1280x720 capture (%s)" % str(needed))
+		check(panel.size.x <= 1280.0 and panel.size.y <= 720.0, "the laid-out report fits (%s)" % str(panel.size))
+		var mvp_line: Label = ui.get("_mvp_line")
+		check(mvp_line != null and "Kestrel" in mvp_line.text,
+			"the report names the MVP (%s)" % (mvp_line.text if mvp_line != null else "no label"))
+		var rows: Array = ui.get("_team_rows")
+		check(rows.size() == 2 and rows[0].size() >= 4 and rows[1].size() >= 4,
+			"the report has four rows a side")
+		if rows.size() == 2 and rows[0].size() >= 4 and rows[1].size() >= 4:
+			var mvp_cells: Dictionary = rows[0][1]
+			var mvp_name: Label = mvp_cells["name"]
+			var mvp_kills: Label = mvp_cells["kills"]
+			check("MVP" in mvp_name.text, "the MVP row is marked (%s)" % mvp_name.text)
+			check(mvp_kills.text == "9", "the row reads the match total, not one round (%s)" % mvp_kills.text)
+			var enemy_name: Label = rows[1][0]["name"]
+			check(enemy_name.text == "Vulture", "the enemy table is filled too (%s)" % enemy_name.text)
+			var chips: Array = ui.get("_round_chip_labels")
+			check(chips.size() >= 7 and chips[0].text == "1" and chips[2].text == "3",
+				"the round strip numbers every round (%d chips)" % chips.size())
+			var chip_nodes: Array = ui.get("_round_chips")
+			var want: Array = overlays_script.round_chip_colors(7, history)
+			var painted := true
+			for i in 3:
+				var chip: PanelContainer = chip_nodes[i]
+				var box := chip.get_theme_stylebox("panel") as StyleBoxFlat
+				if box == null or box.bg_color != want[i]:
+					painted = false
+			check(painted, "the round strip paints each chip with its round's colour")
+			var local_line: Label = ui.get("_result_stats")
+			check(local_line != null and "9 kills" in local_line.text,
+				"the local line reads the match total, not the last pawn (%s)" % (local_line.text if local_line != null else "no label"))
+		ui.show_result(false)
+		ui.queue_free()
+	Game.local_pawn = null
+	Game.pawns = []
+	me.queue_free()
+	await get_tree().process_frame
+	layer.queue_free()
+	await get_tree().process_frame
+
+	Game.roster = prev_roster
+	Game.match_stats = prev_stats
+	Game.scores = prev_scores
+	Game.round_history = prev_history
+	Game.round_index = prev_round
+	Game.match_winner = prev_winner
+	Game.phase = prev_phase
+	Game.phase_time = prev_time
+	Game.mode = prev_mode
+	Game.local_pawn = prev_local
+	Game.pawns = prev_pawns
 
 
 # --- hud: the top-bar score pips --------------------------------------------

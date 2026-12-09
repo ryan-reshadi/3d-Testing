@@ -123,6 +123,20 @@ func _ready() -> void:
 	await _screen("08_death", main.hud)
 
 	# Result panel: reached the way the game reaches it, so the screen state is real.
+	# Seed a decided match so the capture shows the report, its round strip and an MVP
+	# rather than an empty 0–0 end state. The local death above supplies its one death.
+	Game.scores = [4, 1]
+	var local_slot := pawn.slot if pawn != null else 0
+	for entry in Game.roster:
+		Game.match_stats[int(entry["slot"])] = {"kills": 5, "deaths": 3, "damage": 900.0}
+	Game.match_stats[local_slot] = {"kills": 9, "deaths": 0, "damage": 1540.0}
+	Game.round_history = [
+		{"round": 1, "winner": 0, "reason": "team eliminated"},
+		{"round": 2, "winner": 1, "reason": "team eliminated"},
+		{"round": 3, "winner": 0, "reason": "time — health tiebreak"},
+		{"round": 4, "winner": 0, "reason": "team eliminated"},
+		{"round": 5, "winner": 0, "reason": "team eliminated"},
+	]
 	Game.call("_end_match", 0)
 	await _settle(20)
 	await _screen("06_result", main.overlays)

@@ -25,6 +25,23 @@ LOADOUT (choose kit) → FREEZE (3 s, frozen) → LIVE (2:30) → ROUND_END (4 s
   available at the start of every round.
 - Temporary armour (adrenaline, supply pod) is capped at +25 and never becomes permanent HP.
 
+## Match report
+
+A match ends on an after-action report, not a bare score card. The result panel keeps the
+score and the local player's line, and adds the story of the whole match:
+
+- **Round by round** — one chip per round played, filled in the winning team's colour, a
+  neutral chip for a draw and an empty track for a round never reached. A drawn round is
+  replayed, so the strip shows what was played rather than the mode's nominal round count.
+- **Match MVP** — the best line from the match totals: most kills, then most damage, then
+  fewest deaths. The MVP's squad row is tinted and marked, and the local player's name is
+  marked when the line is theirs. A match with no recorded fighting names no MVP.
+- **Both squads** — every roster slot with its operator, class, kills, deaths and damage,
+  read from the per-slot totals the scoreboard already banks each round.
+
+The host sends the round history and the match totals in the match state, so a LAN guest
+reads the same report. The MVP is a label, not an XP award.
+
 ## Movement
 
 | State | Speed |
