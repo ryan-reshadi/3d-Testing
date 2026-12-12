@@ -863,8 +863,13 @@ func report_noise(pos: Vector3, radius: float, source: Pawn) -> void:
 		directors[team].hear_noise(pos, radius, source.team if source != null else -1)
 
 
+## A paint the squad can see. Only the authority reveals: a reveal is information, and a peer
+## that could set its own would keep every enemy glowing through every wall for free. Offline
+## play reports itself as the server, so the same path still runs there.
 func reveal_enemy(team: int, target: Pawn, duration: float) -> void:
 	if target == null:
+		return
+	if not multiplayer.is_server():
 		return
 	var until := Time.get_ticks_msec() / 1000.0 + duration
 	target.revealed_until = maxf(target.revealed_until, until)

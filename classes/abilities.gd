@@ -3,18 +3,20 @@ extends Node
 ## Class abilities on per-slot timers. A cast starts that slot's own timer and only time
 ## clears it, so a long round gets several uses out of an ability and a short one gets few.
 ##
-## Two families live here. The older kinds (slam, knife, dash, ...) build their props and
-## visuals locally, exactly as they always have. The routed kinds (shield, deflect, barrier,
-## blight, medbeam, blink, adrenaline, pod) go through Game: the caster predicts the slot
-## spend and the state that belongs to its own pawn, while the world props and the temporary
-## armour are spawned by the authority and mirrored to every peer, so an enemy's shield or
-## wall really stops an enemy's bullets and a health bar cannot disagree with the server.
-## Damage and healing always resolve on the server.
+## Two families live here. The older kinds (slam, knife, dash, stance, quick med) build their
+## props and visuals locally, exactly as they always have. The routed kinds (shield, deflect,
+## barrier, blight, medbeam, blink, adrenaline, pod, pulse, drone) go through Game: the caster
+## predicts the slot spend and the state that belongs to its own pawn, while the world props
+## and the temporary armour are spawned by the authority and mirrored to every peer, so an
+## enemy's shield or wall really stops an enemy's bullets, a health bar cannot disagree with
+## the server, and a paint the squad can see is one the server granted. Damage and healing
+## always resolve on the server.
 ##
 ## Geometry comes from AbilityFx, shared with ultimates.
 
-## Kinds that own state which must exist on every peer.
-const ROUTED_KINDS := ["shield", "deflect", "barrier", "blight", "medbeam", "blink", "adrenaline", "pod"]
+## Kinds that own state which must exist on every peer. A reveal counts: a contact the squad
+## can see is information, so the authority grants it and the cooldown is checked there.
+const ROUTED_KINDS := ["shield", "deflect", "barrier", "blight", "medbeam", "blink", "adrenaline", "pod", "pulse", "drone"]
 ## How full a charge ability's bar must be before it may start.
 const CHARGE_MIN := 0.05
 ## How long an armed Blighted Rounds buff waits for its five rounds.
@@ -59,7 +61,6 @@ var _active_kind: Array = ["", "", ""]
 var _beam_accum: float = 0.0
 var _beam_emit: float = 0.0
 var _stance_until: float = 0.0
-var _drone: Node3D = null
 
 
 func setup(p_pawn: Pawn) -> void:
@@ -93,9 +94,6 @@ func reset_round() -> void:
 	_beam_accum = 0.0
 	_beam_emit = 0.0
 	_stance_until = 0.0
-	if _drone != null and is_instance_valid(_drone):
-		_drone.queue_free()
-	_drone = null
 
 
 func _process(delta: float) -> void:
@@ -416,6 +414,21 @@ func execute(index: int, server: bool, owner: bool, dest: Vector3 = Vector3.ZERO
 			# peer gets the same prop. `spawn_pod` plays its own placement sound.
 			if server:
 				Game.spawn_ability_fx(pawn, "pod", pawn.global_position, g.radius, g.duration, g.power, 0.0, true)
+		"pulse":
+			# A pulse is a paint, and a paint is information: the authority decides who is
+			# painted inside the gadget's own radius and every peer is told.
+			if server:
+				for enemy in Game.enemies_of(pawn.team):
+					if enemy.is_alive and enemy.global_position.distance_to(pawn.global_position) <= g.radius:
+						Game.reveal_enemy(pawn.team, enemy, g.duration)
+				Game.spawn_ability_fx(pawn, "pulse", pawn.global_position, g.radius, g.duration, 0.0, 0.0, true)
+			if server or owner:
+				Audio.play_3d("ability_pulse", pawn.global_position, -2.0)
+		"drone":
+			# The eye in the sky paints what it can see, so the authority owns the drone:
+			# one prop is spawned there and mirrored, and only that copy reveals.
+			if server:
+				Game.spawn_ability_fx(pawn, "drone", pawn.global_position, g.radius, g.duration, 0.0, 0.0, true)
 		"shield":
 			_set_active(index, g)
 			if owner:
@@ -748,19 +761,6 @@ func _execute(g: GadgetDef) -> bool:
 			return true
 		"knife":
 			return _throw_knife(g)
-		"drone":
-			_drone = AbilityFx.spawn_drone(pawn, g.radius, g.duration)
-			return true
-		"pulse":
-			var found := 0
-			for enemy in Game.enemies_of(pawn.team):
-				if enemy.is_alive and enemy.global_position.distance_to(pawn.global_position) <= g.radius:
-					Game.reveal_enemy(pawn.team, enemy, g.duration)
-					found += 1
-			AbilityFx.spawn_ring(pawn, pawn.global_position, g.radius, Color(0.35, 0.85, 1.0))
-			Events.hud_toast.emit("Recon pulse: %d contacts" % found)
-			Audio.play_3d("ability_pulse", pawn.global_position, -2.0)
-			return true
 		"stance":
 			_stance_until = Time.get_ticks_msec() / 1000.0 + g.duration
 			Events.hud_toast.emit("Marksman stance")
@@ -818,7 +818,8 @@ func _throw_knife(g: GadgetDef) -> bool:
 	if collider is Pawn and collider != pawn:
 		var target := collider as Pawn
 		Game.request_damage(pawn, target, g.power, false, "knife")
-		Game.reveal_enemy(pawn.team, target, g.duration)
+		# The paint is the authority's, which applies it with the hit and broadcasts it.
+		# This copy is only the thrower's own prediction of the glow.
 		target.marked_until = Time.get_ticks_msec() / 1000.0 + g.duration
 		Events.hud_toast.emit("Marked %s" % target.display_name)
 		Audio.play_3d("hitmark", target.global_position, 0.0)

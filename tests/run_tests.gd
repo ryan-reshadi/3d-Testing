@@ -2271,11 +2271,47 @@ func _test_remote_ability_trust() -> void:
 		Game.resolve_remote_aoe(slammer.slot, slammer.global_position, "slam", 1)
 		approx(near.health.total(), once, 0.001, "a second slam inside the cooldown is refused")
 
+	# Recon pulse: a paint is information, so the authority grants it and spends the slot.
+	var pulse: GadgetDef = Db.gadget("pulse")
+	var scout := _make_pawn("sentinel")
+	var seen := _make_pawn("ranger")
+	var hidden := _make_pawn("ranger")
+	scout.slot = 930
+	seen.slot = 931
+	hidden.slot = 932
+	seen.team = 1
+	hidden.team = 1
+	_equip_abilities(scout, ["pulse", "knife"])
+	await get_tree().physics_frame
+	scout.global_position = Vector3(30, 0.0, 0)
+	seen.global_position = Vector3(30, 0.0, -8)
+	hidden.global_position = Vector3(30, 0.0, -40)
+	Game.pawns = [scout, seen, hidden]
+	seen.revealed_until = 0.0
+	hidden.revealed_until = 0.0
+	check(pulse != null, "the recon pulse is registered")
+	if pulse != null:
+		Game.resolve_remote_ability(1, scout.slot, 0, scout.get_eye_position(),
+			scout.get_aim_direction(), scout.global_position)
+		check(seen.is_revealed_to(scout.team), "a remote pulse paints the enemy inside its radius")
+		check(not hidden.is_revealed_to(scout.team), "a remote pulse cannot paint past its radius")
+		# The slot was spent on the authority, so a second press inside the cooldown paints
+		# nothing: that is the rate the host enforces, not the caster's own timer.
+		seen.revealed_until = 0.0
+		Game.resolve_remote_ability(1, scout.slot, 0, scout.get_eye_position(),
+			scout.get_aim_direction(), scout.global_position)
+		check(not seen.is_revealed_to(scout.team), "a second pulse inside the cooldown paints nothing")
+		# A peer that does not own the pawn cannot ask for a pulse either.
+		seen.revealed_until = 0.0
+		Game.resolve_remote_ability(9999, scout.slot, 0, scout.get_eye_position(),
+			scout.get_aim_direction(), scout.global_position)
+		check(not seen.is_revealed_to(scout.team), "a pulse request from a peer that does not own the pawn is refused")
+
 	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
 	Game.pawns = previous_pawns
 	Game.phase = previous_phase
 	Game.mode = previous_mode
-	for p in [attacker, victim, shooter, slammer, near, far]:
+	for p in [attacker, victim, shooter, slammer, near, far, scout, seen, hidden]:
 		(p as Pawn).queue_free()
 	floor_node.queue_free()
 	host.queue_free()

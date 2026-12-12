@@ -9,6 +9,8 @@ const PICKUP_DAMAGE := 20.0
 ## How many trigger pulls the honest client fires in the shot stage, and from how far.
 const SHOT_PULLS := 3
 const SHOT_RANGE := 6.0
+## How long the paint a forged reveal asks for would last if the client could grant it.
+const REVEAL_SECONDS := 30.0
 
 var _is_server := false
 var _map: Foundry
@@ -422,6 +424,8 @@ func _client_combat_flow(pawn: Pawn) -> bool:
 		return false
 	if not await _shoot_at(pawn, foe):
 		return false
+	if not await _refuse_own_reveal(pawn):
+		return false
 	print("CLIENT_COMBAT_CHECKS_OK")
 	return true
 
@@ -448,6 +452,12 @@ func _throw_knife_at(pawn: Pawn, foe: Pawn, index: int, knife: GadgetDef) -> boo
 			print("CLIENT_KNIFE_HIT slot=%d target=%d dealt=%.1f expected=%.1f hp=%.1f" % [
 				pawn.slot, foe.slot, dealt, want, foe.health.hp,
 			])
+			# The mark's paint is granted by the host with the hit and mirrored. This peer
+			# cannot reveal anything itself, so a painted body here came over the wire.
+			if not await _wait_until(func() -> bool: return foe.is_revealed_to(pawn.team), 3.0):
+				_fail("the authority's knife paint never reached the client")
+				return false
+			print("CLIENT_KNIFE_PAINTED target=%d painted=true" % foe.slot)
 			return true
 	_fail("the client's knife never damaged the target on its own mirror")
 	return false
@@ -484,6 +494,30 @@ func _shoot_at(pawn: Pawn, foe: Pawn) -> bool:
 	await _wait(0.5)
 	print("CLIENT_SHOTS_LANDED slot=%d target=%d pulls=%d dealt=%.1f each=%.1f hp=%.1f" % [
 		pawn.slot, foe.slot, SHOT_PULLS, dealt, each, foe.health.hp,
+	])
+	return true
+
+
+## A paint is information, so only the host grants one. This asks for a reveal the way a
+## modified client would, by calling the reveal itself, and asserts it paints nothing.
+## Nothing is sent either, so a peer cannot make anyone else see it.
+func _refuse_own_reveal(pawn: Pawn) -> bool:
+	var cheat: Pawn = null
+	for p in Game.all_pawns():
+		if p.team != pawn.team and p.is_alive and not p.is_revealed_to(pawn.team):
+			cheat = p
+			break
+	if cheat == null:
+		_fail("no unpainted enemy to test the client's own reveal with")
+		return false
+	Game.reveal_enemy(pawn.team, cheat, REVEAL_SECONDS)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if cheat.is_revealed_to(pawn.team):
+		_fail("a client painted an enemy by itself (slot=%d)" % cheat.slot)
+		return false
+	print("CLIENT_REVEAL_REFUSED slot=%d target=%d painted=false seconds=%.1f" % [
+		pawn.slot, cheat.slot, REVEAL_SECONDS,
 	])
 	return true
 

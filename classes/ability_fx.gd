@@ -95,6 +95,11 @@ class DroneNode extends Node3D:
 		if _ping > 0.0:
 			return
 		_ping = 0.5
+		# Only the authority's copy paints. Every peer carries a drone of its own, so a
+		# client that could reveal here would show its owner contacts the server never
+		# granted; the authority's paints are mirrored to everyone.
+		if not Game.is_server():
+			return
 		for enemy in Game.enemies_of(owner_pawn.team):
 			if enemy.is_alive and enemy.global_position.distance_to(global_position) <= radius:
 				if _can_see(enemy):
@@ -583,6 +588,12 @@ static func spawn_kind(kind: String, pawn: Pawn, center: Vector3, radius: float,
 			return spawn_blight(pawn, center, radius, duration, power)
 		"static":
 			return spawn_static_zone(pawn, center, radius, duration)
+		"pulse":
+			# The sweep itself: a ring on the ground, at the reach it painted.
+			spawn_ring(pawn, center, maxf(1.0, radius), Color(0.35, 0.85, 1.0))
+			return null
+		"drone":
+			return spawn_drone(pawn, radius, duration)
 	return null
 
 
