@@ -17,6 +17,12 @@ const DEFLECT_BEAM := Color(0.9, 0.55, 1.0)
 const HEAL_BUDGET_RATE := 55.0
 ## The most a single heal request may carry: one Quick Med, which lands 50 at once.
 const HEAL_BUDGET_BURST := 60.0
+## A client's shots share a fire budget, because the magazine lives on the firing peer. The
+## allowance is one full magazine, refilled at the weapon's own cycle rate. A trigger pull is
+## one cycle however many pellets it sends, so the allowance is counted in pellets. The slack
+## covers a fire rate the caster raised with its own state (Deadeye), which the server does not
+## simulate, so an honest client is never refused.
+const SHOT_BUDGET_SLACK := 1.2
 
 var world: Node3D = null
 var pawns_root: Node3D = null
@@ -64,6 +70,8 @@ var _director_timer: float = 0.0
 var _feed_log: Array = []
 ## Per-slot healing credit for requests that arrived from a client. Reset every round.
 var _heal_credit: Dictionary = {}
+## Per-slot fire budget for shots that arrived from a client. Reset every round.
+var _shot_budget: Dictionary = {}
 
 
 func _ready() -> void:
@@ -416,6 +424,7 @@ func _start_round() -> void:
 	round_index += 1
 	reset_health_pickups()
 	_heal_credit.clear()
+	_shot_budget.clear()
 	# `_spawn_round` is the single spawn path: it despawns, builds one payload, applies it to
 	# the host and sends that same payload to the clients. An extra despawn + send here used to
 	# make every peer destroy and re-create all pawns (and clear its effects root) twice per
@@ -928,7 +937,43 @@ func resolve_remote_shot(slot: int, origin: Vector3, dir: Vector3, sender_peer: 
 		return
 	if origin.distance_to(p.get_eye_position()) > 3.0:
 		return
+	# The magazine lives on the firing peer, so the authority cannot read it. It keeps its
+	# own fire budget instead: a client that fires a dry weapon is refused here.
+	if not _take_shot_budget(p):
+		return
 	_resolve_shot(p, origin, dir, blight)
+
+
+## Spends one round from a pawn's fire budget. The bucket holds a full magazine and refills at
+## the weapon's own cycle rate, so a fair client does not notice it: it cannot fire faster than
+## the gun, and a reload is longer than the time it takes to earn a magazine back.
+func _take_shot_budget(pawn: Pawn) -> bool:
+	if pawn == null or pawn.stats == null:
+		return false
+	var now := Time.get_ticks_msec() / 1000.0
+	var cap := _shot_capacity(pawn)
+	var entry: Dictionary = _shot_budget.get(pawn.slot, {"rounds": cap, "at": now})
+	var rounds := minf(cap, float(entry["rounds"]) + (now - float(entry["at"])) * _shot_rate(pawn))
+	if rounds < 1.0:
+		_shot_budget[pawn.slot] = {"rounds": rounds, "at": now}
+		return false
+	_shot_budget[pawn.slot] = {"rounds": rounds - 1.0, "at": now}
+	return true
+
+
+## A full magazine, counted in pellets: one trigger pull asks for one shot per pellet.
+func _shot_capacity(pawn: Pawn) -> float:
+	if pawn == null or pawn.stats == null:
+		return 1.0
+	return float(maxi(1, pawn.stats.mag_size)) * float(maxi(1, pawn.stats.pellets))
+
+
+## Pellets per second the weapon's own cycle allows.
+func _shot_rate(pawn: Pawn) -> float:
+	if pawn == null or pawn.stats == null:
+		return 0.0
+	var cycle := maxf(0.02, pawn.stats.fps_cooldown())
+	return float(maxi(1, pawn.stats.pellets)) / cycle * SHOT_BUDGET_SLACK
 
 
 func _resolve_shot(shooter: Pawn, origin: Vector3, dir: Vector3, blight: bool = false) -> void:
@@ -1725,6 +1770,15 @@ func grant_bonus(pawn: Pawn, amount: float, duration: float) -> void:
 	pawn.health.add_bonus(amount, duration)
 	if Net.online and multiplayer.is_server():
 		Net.send_bonus(pawn.slot, amount, duration)
+
+
+## A resupply the authority granted (the supply pod): a body it fed has a full fire budget
+## again, exactly as the fair client's own copy has a full reserve. Nothing is mirrored: ammo
+## is drawn only on the shooter's screen, so there is nothing for another peer to show.
+func grant_ammo(pawn: Pawn) -> void:
+	if pawn == null or not is_instance_valid(pawn) or not pawn.is_alive:
+		return
+	_shot_budget[pawn.slot] = {"rounds": _shot_capacity(pawn), "at": Time.get_ticks_msec() / 1000.0}
 
 
 func apply_remote_bonus(slot: int, amount: float, duration: float) -> void:

@@ -89,6 +89,7 @@ func _ready() -> void:
 	_test_damage_accounting()
 	await _test_remote_heal_budget()
 	await _test_temporary_armour()
+	await _test_remote_shot_budget()
 	await _test_hit_feedback()
 	await _test_damage_direction()
 	await _test_ultimate_kinds()
@@ -2424,6 +2425,83 @@ func _test_temporary_armour() -> void:
 	Game.mode = previous_mode
 	pawn.queue_free()
 	mate.queue_free()
+	host.queue_free()
+	await get_tree().process_frame
+
+
+# --- fire budget -------------------------------------------------------------
+
+## The magazine lives on the firing peer, so a shot used to resolve with no ammunition
+## behind it: a modified client fired a dry weapon forever. The authority now spends a fire
+## budget of one magazine at the weapon's own cycle rate, and a resupply fills it again.
+func _test_remote_shot_budget() -> void:
+	print("[fire budget]")
+	Net.start_offline()
+	var host := Node3D.new()
+	add_child(host)
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	var previous_world := Game.world
+	var previous_pawns_root := Game.pawns_root
+	var previous_effects := Game.effects_root
+	var previous_map := Game.map
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	var previous_mode := Game.mode
+	Game.mode = null
+	Game.attach_world(host, pawns_root, fx, null)
+	Game.phase = Game.Phase.LIVE
+	var floor_node := _make_floor()
+
+	var shooter := _make_pawn("ranger")
+	var victim := _make_pawn("vanguard")
+	shooter.slot = 950
+	victim.slot = 951
+	victim.team = 1
+	await get_tree().physics_frame
+	shooter.global_position = Vector3(0, 0.1, 0)
+	victim.global_position = Vector3(0, 0.1, -8)
+	# Room for a whole magazine: this measures the budget, not a kill.
+	victim.health.setup(100000.0)
+	Game.pawns = [shooter, victim]
+	await get_tree().physics_frame
+
+	Game._shot_budget.clear()
+	var origin := shooter.get_eye_position()
+	var dir := (victim.get_chest_position() - origin).normalized()
+	var landed := 0
+	for i in 200:
+		var before := victim.health.total()
+		Game.resolve_remote_shot(shooter.slot, origin, dir, 1)
+		if victim.health.total() < before - 0.001:
+			landed += 1
+	var cap := int(round(Game._shot_capacity(shooter)))
+	check(cap > 1, "a weapon's fire budget holds a magazine (cap=%d)" % cap)
+	print("[fire budget] cap=%d landed=%d of 200 requests" % [cap, landed])
+	check(landed <= cap, "a dry weapon stops landing after one magazine (%d of %d landed)" % [landed, cap])
+	check(landed >= cap - 1, "a full magazine still lands (%d of %d landed)" % [landed, cap])
+
+	# The pod's resupply has to reach the authority's allowance, not only the local reserve,
+	# or a resupplied client is refused its next shot.
+	var pod := AbilityFx.spawn_kind("pod", shooter, shooter.global_position, 4.0, 20.0, 25.0) as AbilityFx.PodNode
+	check(pod != null, "the supply pod is built for the fire budget check")
+	if pod != null:
+		pod._process(1.1)
+		var before_pod := victim.health.total()
+		Game.resolve_remote_shot(shooter.slot, origin, dir, 1)
+		check(victim.health.total() < before_pod - 0.001, "the pod's resupply lets the next shot land")
+		pod.queue_free()
+
+	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.mode = previous_mode
+	Game._shot_budget.clear()
+	shooter.queue_free()
+	victim.queue_free()
+	floor_node.queue_free()
 	host.queue_free()
 	await get_tree().process_frame
 

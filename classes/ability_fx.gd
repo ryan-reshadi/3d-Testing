@@ -64,9 +64,11 @@ class PodNode extends Node3D:
 			# Ammo is each peer's own prediction, so a peer only refills the bodies it drives.
 			if p.is_controlled_here():
 				p.refill_ammo()
-			# Armour is the authority's, and the grant is mirrored to every peer.
+			# Armour is the authority's, and the grant is mirrored to every peer. The authority
+			# also fills its own fire budget, or a resupplied client is refused after a pod.
 			if Game.is_server():
 				Game.grant_bonus(p, heal_per_second, 0.0)
+				Game.grant_ammo(p)
 
 
 class DroneNode extends Node3D:
