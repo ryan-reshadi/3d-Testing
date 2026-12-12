@@ -114,10 +114,9 @@ candidate rather than a recommendation until the repair backlog is empty.
   match, net smoke, input drive) were each run directly, and the import/boot status change
   is a shell edit checked by reading and by the steps that were run.
 - The new remote-combat checks mostly drive `Game`'s handlers directly in one process. The
-  forged-deflection rejection is now proven over two processes; a knife, a slam and
-  Adrenaline were not fired across the wire, so those live two-client cases are a code trace
+  forged-deflection rejection, a knife hit and an Adrenaline cast are now proven over two
+  processes (`tests/net_smoke.gd`): both peers assert the same knife damage and the same
+  mirrored armour pool. A slam was not fired across the wire, so that case is a code trace
   plus the handler checks, not a networked repro.
-- The mirrored armour was verified on the authority and through `apply_remote_bonus`, not on
-  a second machine with a real peer.
 - Bots, all eleven maps, the UI captures and performance were not re-read or measured.
 - The tree was clean at the start and is clean after the commits.

@@ -82,8 +82,11 @@ handshake: the server sees a remote human slot and the client receives the full 
 Stage two starts a round and asserts the client receives eight spawned pawns and controls a
 live pawn of its own (phase `LIVE`, HP 100, correct team), then lets the round run so any
 per-frame sync error lands in the log. It also has the client send a forged deflection
-request and asserts that no pawn's health changes on the host. Any engine error in either
-log fails the run.
+request and asserts that no pawn's health changes on the host. The combat stage then has the
+real client throw its knife at an enemy and cast Adrenaline: the host asserts that the
+damage is the knife's own, that it spent the slot and marked the body, and that it granted
+the armour; both peers assert the same knife damage and the same mirrored armour pool. Any
+engine error in either log fails the run.
 
 ## Cross-device play
 

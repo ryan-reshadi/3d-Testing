@@ -1,5 +1,5 @@
 extends Node
-## Two-process handshake and health-pickup test, run as a scene so autoloads resolve.
+## Two-process handshake, combat and health-pickup test, run as a scene so autoloads resolve.
 ##   godot --headless --path . res://tests/net_smoke.tscn -- --server
 ##   godot --headless --path . res://tests/net_smoke.tscn -- --client
 ## Prints NET_OK / NET_FAIL and exits non-zero on failure.
@@ -22,6 +22,11 @@ func _ready() -> void:
 	# The report stage ends a match and awards XP, so a smoke run gets a scratch profile.
 	Profile.use_scratch("user://profile_net_smoke.json")
 	_is_server = "--server" in args
+	# The combat stage fires the knife and casts Adrenaline from the real client. A class
+	# carries only two of its ability pool, so both processes play a ranger with exactly those
+	# two equipped, which leaves the client's slots as [Adrenaline, knife, Quick Med].
+	Game.local_loadout = Db.default_loadout("ranger")
+	Game.local_loadout.ability_ids = ["adrenaline", "knife"]
 	var host := Node3D.new()
 	add_child(host)
 	_map = Foundry.new()
@@ -181,6 +186,8 @@ func _server_pickup_flow() -> void:
 		return
 	print("SERVER_PICKUP_REJECTED pack=1 hp=%.1f available=true" % victim.health.hp)
 	print("SERVER_PICKUP_CHECKS_OK")
+	if not await _server_combat_flow():
+		return
 	if not await _server_report_flow():
 		return
 	# Stay up until the client has run its matching range check. The client sees the match
@@ -262,11 +269,189 @@ func _client_pickup_flow() -> void:
 		return
 	print("CLIENT_PICKUP_REJECTED pack=1 hp=%.1f available=true" % pawn.health.hp)
 	print("CLIENT_PICKUP_CHECKS_OK")
+	if not await _client_combat_flow(pawn):
+		return
 	if not await _client_report_flow():
 		return
 	# Stay connected until the server has run its matching range assertion.
 	await _wait(2.0)
 	_finish(true)
+
+
+# --- knife and Adrenaline over the wire --------------------------------------
+
+## The two remote combat paths, driven by the real client. A hit names its cause and the
+## authority prices it from the attacker's definitions; a temporary armour buff is granted by
+## the authority and mirrored. Both peers assert the same numbers, so the paths are proven
+## over the wire and not only inside one process.
+func _server_combat_flow() -> bool:
+	var attacker := _remote_human_pawn()
+	if attacker == null:
+		_fail("no remote human pawn for the combat stage")
+		return false
+	var knife: GadgetDef = Db.gadget("knife")
+	var adrenaline: GadgetDef = Db.gadget("adrenaline")
+	if knife == null or adrenaline == null:
+		_fail("the knife or the Adrenaline definition is missing")
+		return false
+	var before: Dictionary = {}
+	for p in Game.all_pawns():
+		if p.team != attacker.team:
+			before[p.slot] = p.health.total()
+
+	# The client asks for a knife hit; the number the authority takes must be the gadget's.
+	if not await _wait_until(func() -> bool: return _knife_drop(before) >= 0, 45.0):
+		_fail("the client's knife never landed on the server")
+		return false
+	var hit_slot := _knife_drop(before)
+	var victim := Game.pawn_by_slot(hit_slot)
+	if victim == null:
+		_fail("the knife hit a slot with no pawn (slot=%d)" % hit_slot)
+		return false
+	var dealt := float(before[hit_slot]) - victim.health.total()
+	var want := minf(knife.power, float(before[hit_slot]))
+	if absf(dealt - want) > 0.5:
+		_fail("the server took %.1f from a knife, expected %.1f" % [dealt, want])
+		return false
+	# One body only: a knife is a single ray, so a second victim would be a bad request.
+	for slot in before.keys():
+		var p := Game.pawn_by_slot(int(slot))
+		if p != null and int(slot) != hit_slot and float(before[slot]) - p.health.total() > 0.5:
+			_fail("a second body (slot %d) lost health to one knife" % int(slot))
+			return false
+	if not victim.is_marked():
+		_fail("the authority did not mark the body its knife hit")
+		return false
+	var knife_index := _ability_index(attacker, "knife")
+	if knife_index < 0 or attacker.abilities.cooldown_left(knife_index) <= 0.0:
+		_fail("the authority did not spend the attacker's knife slot")
+		return false
+	print("SERVER_KNIFE_HIT attacker=%d target=%d dealt=%.1f expected=%.1f marked=true cooldown=%.1f" % [
+		attacker.slot, hit_slot, dealt, want, attacker.abilities.cooldown_left(knife_index),
+	])
+
+	# Adrenaline: the server grants the pool and mirrors it, so both bars read the same.
+	if not await _wait_until(func() -> bool: return attacker.health.bonus > 0.5, 45.0):
+		_fail("the client's Adrenaline never reached the server")
+		return false
+	var want_bonus := minf(adrenaline.power, attacker.health.bonus_cap)
+	if not is_equal_approx(attacker.health.bonus, want_bonus):
+		_fail("server armour is %.1f, expected %.1f" % [attacker.health.bonus, want_bonus])
+		return false
+	print("SERVER_ADRENALINE_GRANTED slot=%d bonus=%.1f expected=%.1f hp=%.1f" % [
+		attacker.slot, attacker.health.bonus, want_bonus, attacker.health.hp,
+	])
+	print("SERVER_COMBAT_CHECKS_OK")
+	return true
+
+
+func _client_combat_flow(pawn: Pawn) -> bool:
+	var foe := _pick_alive(1 - pawn.team)
+	if foe == null:
+		_fail("no live enemy pawn for the combat stage")
+		return false
+	var knife_index := _ability_index(pawn, "knife")
+	var adrenaline_index := _ability_index(pawn, "adrenaline")
+	if knife_index < 0 or adrenaline_index < 0:
+		_fail("the client's kit has no knife or no Adrenaline (knife=%d adrenaline=%d)" % [knife_index, adrenaline_index])
+		return false
+	var knife: GadgetDef = pawn.abilities.slot(knife_index)
+	var adrenaline: GadgetDef = pawn.abilities.slot(adrenaline_index)
+	print("CLIENT_COMBAT_KIT class=%s knife=%d adrenaline=%d target=%d" % [
+		pawn.loadout.class_id, knife_index, adrenaline_index, foe.slot,
+	])
+	if not await _throw_knife_at(pawn, foe, knife_index, knife):
+		return false
+	if not await _cast_adrenaline(pawn, adrenaline_index, adrenaline):
+		return false
+	print("CLIENT_COMBAT_CHECKS_OK")
+	return true
+
+
+## Throws the kit's knife at `foe` the way a player does: stand on clear ground, face the body,
+## use the slot. The client only asks, so what it reads back is the damage the authority
+## resolved and mirrored onto its own copy of the target.
+func _throw_knife_at(pawn: Pawn, foe: Pawn, index: int, knife: GadgetDef) -> bool:
+	var before := foe.health.total()
+	for attempt in 6:
+		if not await _stand_for_knife(pawn, foe):
+			continue
+		# A throw that hits nothing still spends the slot on this peer, so hand it back for
+		# the next try. A miss is never sent: only a real ray hit becomes a damage request.
+		pawn.abilities.cooldowns[index] = 0.0
+		if not pawn.abilities.use(index):
+			continue
+		if await _wait_until(func() -> bool: return foe.health.total() < before - 0.5, 4.0):
+			var dealt := before - foe.health.total()
+			var want := minf(knife.power, before)
+			if absf(dealt - want) > 0.5:
+				_fail("the client's mirror took %.1f from the knife, expected %.1f" % [dealt, want])
+				return false
+			print("CLIENT_KNIFE_HIT slot=%d target=%d dealt=%.1f expected=%.1f hp=%.1f" % [
+				pawn.slot, foe.slot, dealt, want, foe.health.hp,
+			])
+			return true
+	_fail("the client's knife never damaged the target on its own mirror")
+	return false
+
+
+## Walks this pawn onto clear ground inside the knife's reach and faces it at the target. The
+## authority re-traces the line from the position this pawn reports, so the move has to cross
+## the wire before the throw.
+func _stand_for_knife(pawn: Pawn, foe: Pawn) -> bool:
+	for i in 8:
+		var angle := TAU * float(i) / 8.0
+		var at := foe.global_position + Vector3(cos(angle), 0.0, sin(angle)) * 4.0
+		if not _knife_line_clear(pawn, at, foe):
+			continue
+		pawn.global_position = at
+		pawn.velocity = Vector3.ZERO
+		var to := foe.global_position - at
+		pawn.yaw = atan2(-to.x, -to.z)
+		pawn.pitch = 0.0
+		pawn.rotation.y = pawn.yaw
+		await get_tree().physics_frame
+		# The host interpolates this pawn toward the position it was sent, so give it time to
+		# arrive before the knife trace runs from there.
+		await _wait(1.2)
+		return true
+	return false
+
+
+## A spot that can see the target: no other body on it, and no wall on the eye-to-chest line.
+## Traced on the client, which is the same line the throw itself will trace.
+func _knife_line_clear(pawn: Pawn, at: Vector3, foe: Pawn) -> bool:
+	for p in Game.all_pawns():
+		if p == pawn or p == foe:
+			continue
+		if p.global_position.distance_to(at) < 2.0:
+			return false
+	var space := pawn.get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(
+		at + Vector3.UP * Pawn.EYE_STAND, foe.get_chest_position(), Kit.AIM_MASK, [pawn.get_rid()]
+	)
+	var hit := space.intersect_ray(q)
+	return not hit.is_empty() and hit.get("collider") == foe
+
+
+## Casts Adrenaline through the real request path and reads the pool the authority mirrored.
+## This peer grants nothing itself, so armour that arrives here came over the wire.
+func _cast_adrenaline(pawn: Pawn, index: int, g: GadgetDef) -> bool:
+	var before := pawn.health.bonus
+	if not pawn.abilities.use(index):
+		_fail("the client could not cast Adrenaline")
+		return false
+	if not await _wait_until(func() -> bool: return pawn.health.bonus > before + 0.5, 15.0):
+		_fail("the client never received the Adrenaline armour it asked for")
+		return false
+	var want := minf(g.power, pawn.health.bonus_cap)
+	if not is_equal_approx(pawn.health.bonus, want):
+		_fail("client armour is %.1f, expected %.1f" % [pawn.health.bonus, want])
+		return false
+	print("CLIENT_ADRENALINE_MIRRORED slot=%d bonus=%.1f expected=%.1f hp=%.1f" % [
+		pawn.slot, pawn.health.bonus, want, pawn.health.hp,
+	])
+	return true
 
 
 # --- match report ------------------------------------------------------------
@@ -606,6 +791,34 @@ func _pick_pawn(team: int, exclude: int = -1) -> Pawn:
 			fallback = p
 	return fallback
 
+
+
+## The index of one of a pawn's ability slots by its kind, or -1 when it carries none.
+func _ability_index(pawn: Pawn, kind: String) -> int:
+	if pawn == null or pawn.abilities == null:
+		return -1
+	for i in pawn.abilities.slots.size():
+		var g: GadgetDef = pawn.abilities.slot(i)
+		if g != null and g.kind == kind:
+			return i
+	return -1
+
+
+## The first live body on `team`. A dead pawn is not a knife target.
+func _pick_alive(team: int) -> Pawn:
+	for p in Game.all_pawns():
+		if p.team == team and p.is_alive:
+			return p
+	return null
+
+
+## The slot of the one enemy that lost health since `before`, or -1.
+func _knife_drop(before: Dictionary) -> int:
+	for slot in before.keys():
+		var p := Game.pawn_by_slot(int(slot))
+		if p != null and float(before[slot]) - p.health.total() > 0.5:
+			return int(slot)
+	return -1
 
 
 func _pack(index: int) -> HealthPickup:
