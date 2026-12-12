@@ -15,15 +15,20 @@ step() { printf '\n=== %s ===\n' "$1"; }
 
 step "import"
 "$GODOT" --headless --path . --import > tests/logs/all_import.log 2>&1
+IMPORT=$?
+# Keep the engine's own status: `echo $?` after an `if` reports the `if`, not the import.
+[ $IMPORT -ne 0 ] && FAIL=1
 IMP_ERR=$(grep -E "SCRIPT ERROR|Parse Error|^ERROR:" tests/logs/all_import.log | grep -vE "resources still in use" || true)
 if [ -n "$IMP_ERR" ]; then echo "$IMP_ERR"; FAIL=1; fi
-echo "import exit=$?"
+echo "import exit=$IMPORT"
 
 step "boot"
 "$GODOT" --headless --path . --quit-after 300 > tests/logs/all_boot.log 2>&1
+BOOT=$?
+[ $BOOT -ne 0 ] && FAIL=1
 BOOT_ERR=$(grep -E "SCRIPT ERROR|Parse Error|^ERROR:" tests/logs/all_boot.log | grep -vE "resources still in use" || true)
 if [ -n "$BOOT_ERR" ]; then echo "$BOOT_ERR"; FAIL=1; fi
-echo "boot clean=$([ -z "$BOOT_ERR" ] && echo yes || echo no)"
+echo "boot exit=$BOOT clean=$([ -z "$BOOT_ERR" ] && echo yes || echo no)"
 
 step "suite"
 # --fixed-fps 60: the bot round is a chaotic simulation, and with variable frame deltas
