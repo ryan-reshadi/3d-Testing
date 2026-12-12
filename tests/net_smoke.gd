@@ -6,6 +6,9 @@ extends Node
 
 const PORT := 7788
 const PICKUP_DAMAGE := 20.0
+## How many trigger pulls the honest client fires in the shot stage, and from how far.
+const SHOT_PULLS := 3
+const SHOT_RANGE := 6.0
 
 var _is_server := false
 var _map: Foundry
@@ -300,10 +303,10 @@ func _server_combat_flow() -> bool:
 			before[p.slot] = p.health.total()
 
 	# The client asks for a knife hit; the number the authority takes must be the gadget's.
-	if not await _wait_until(func() -> bool: return _knife_drop(before) >= 0, 45.0):
+	if not await _wait_until(func() -> bool: return _dropped_slot(before) >= 0, 45.0):
 		_fail("the client's knife never landed on the server")
 		return false
-	var hit_slot := _knife_drop(before)
+	var hit_slot := _dropped_slot(before)
 	var victim := Game.pawn_by_slot(hit_slot)
 	if victim == null:
 		_fail("the knife hit a slot with no pawn (slot=%d)" % hit_slot)
@@ -341,7 +344,60 @@ func _server_combat_flow() -> bool:
 	print("SERVER_ADRENALINE_GRANTED slot=%d bonus=%.1f expected=%.1f hp=%.1f" % [
 		attacker.slot, attacker.health.bonus, want_bonus, attacker.health.hp,
 	])
+	if not await _server_shot_flow():
+		return false
 	print("SERVER_COMBAT_CHECKS_OK")
+	return true
+
+
+## The honest client's bullets. A fair trigger pull must land the weapon's own damage: the
+## authority keeps a fire budget instead of a magazine, so a budget that refused a real shot
+## would show up here as missing health. The client fires SHOT_PULLS rolls at one enemy.
+func _server_shot_flow() -> bool:
+	var attacker := _remote_human_pawn()
+	if attacker == null:
+		_fail("no remote human pawn for the shot stage")
+		return false
+	if attacker.stats == null:
+		_fail("the shooting pawn has no active weapon on the server")
+		return false
+	var before: Dictionary = {}
+	for p in Game.all_pawns():
+		if p.team != attacker.team:
+			before[p.slot] = p.health.total()
+	if not await _wait_until(func() -> bool: return _dropped_slot(before) >= 0, 45.0):
+		_fail("the client's shots never landed on the server")
+		return false
+	var hit_slot := _dropped_slot(before)
+	var victim := Game.pawn_by_slot(hit_slot)
+	if victim == null:
+		_fail("a shot hit a slot with no pawn (slot=%d)" % hit_slot)
+		return false
+	# The weapon is a one-pellet gun inside its flat range, so each pull is worth its damage.
+	var each := attacker.stats.damage_at(attacker.get_eye_position().distance_to(victim.get_chest_position()))
+	var want := each * float(SHOT_PULLS)
+	# Wait for the whole burst before reading the total: the pulls arrive a few frames apart.
+	await _wait_until(func() -> bool: return float(before[hit_slot]) - victim.health.total() >= want - 0.5, 30.0)
+	var dealt := float(before[hit_slot]) - victim.health.total()
+	if dealt < want - 0.5:
+		_fail("the server took %.1f from %d shots, expected %.1f (a shot was refused)" % [dealt, SHOT_PULLS, want])
+		return false
+	# A headshot is worth more, so the ceiling allows for one; extra shots are still refused.
+	var ceiling := want * maxf(1.0, attacker.stats.headshot_mult) + 0.5
+	if dealt > ceiling:
+		_fail("the server took %.1f from %d shots, more than %.1f" % [dealt, SHOT_PULLS, ceiling])
+		return false
+	for slot in before.keys():
+		var p := Game.pawn_by_slot(int(slot))
+		if p != null and int(slot) != hit_slot and float(before[slot]) - p.health.total() > 0.5:
+			_fail("a second body (slot %d) lost health to shots aimed at one enemy" % int(slot))
+			return false
+	if not victim.is_alive:
+		_fail("the client's shots killed a body the stage still has to read")
+		return false
+	print("SERVER_SHOTS_LANDED attacker=%d target=%d pulls=%d dealt=%.1f expected=%.1f hp=%.1f" % [
+		attacker.slot, hit_slot, SHOT_PULLS, dealt, want, victim.health.hp,
+	])
 	return true
 
 
@@ -363,6 +419,8 @@ func _client_combat_flow(pawn: Pawn) -> bool:
 	if not await _throw_knife_at(pawn, foe, knife_index, knife):
 		return false
 	if not await _cast_adrenaline(pawn, adrenaline_index, adrenaline):
+		return false
+	if not await _shoot_at(pawn, foe):
 		return false
 	print("CLIENT_COMBAT_CHECKS_OK")
 	return true
@@ -392,6 +450,65 @@ func _throw_knife_at(pawn: Pawn, foe: Pawn, index: int, knife: GadgetDef) -> boo
 			])
 			return true
 	_fail("the client's knife never damaged the target on its own mirror")
+	return false
+
+
+## Fires the kit's gun at `foe` the way a player does: stand on clear ground, aim at the chest,
+## pull the trigger. Nothing is predicted here, so the drop this peer reads after each pull is
+## the damage the authority resolved and mirrored. The host keeps a fire budget instead of a
+## magazine, so a pull it refused would land as a timeout in this loop.
+func _shoot_at(pawn: Pawn, foe: Pawn) -> bool:
+	var gun := pawn.weapon
+	if gun == null or gun.stats == null:
+		_fail("the client has no weapon to fire")
+		return false
+	if not await _stand_for_shots(pawn, foe):
+		_fail("the client found no clear line to fire from")
+		return false
+	var each := gun.stats.damage_at(pawn.get_eye_position().distance_to(foe.get_chest_position()))
+	var dealt := 0.0
+	for pull in SHOT_PULLS:
+		var before := foe.health.total()
+		# The stage does not run in real time, so hand the weapon its cycle back first.
+		gun.cooldown = 0.0
+		gun.try_fire()
+		if not await _wait_until(func() -> bool: return foe.health.total() < before - 0.5, 5.0):
+			_fail("the authority did not accept shot %d of %d" % [pull + 1, SHOT_PULLS])
+			return false
+		var hit := before - foe.health.total()
+		# One pellet, inside the weapon's flat range: a pull is worth exactly its damage.
+		if absf(hit - each) > 0.5:
+			_fail("shot %d took %.1f, expected %.1f" % [pull + 1, hit, each])
+			return false
+		dealt += hit
+	await _wait(0.5)
+	print("CLIENT_SHOTS_LANDED slot=%d target=%d pulls=%d dealt=%.1f each=%.1f hp=%.1f" % [
+		pawn.slot, foe.slot, SHOT_PULLS, dealt, each, foe.health.hp,
+	])
+	return true
+
+
+## Walks this pawn onto clear ground at the shot range and aims it at the target's chest. The
+## authority traces the shot from the origin this pawn reports, so the move has to cross the
+## wire before the trigger is pulled.
+func _stand_for_shots(pawn: Pawn, foe: Pawn) -> bool:
+	for i in 8:
+		var angle := TAU * float(i) / 8.0
+		var at := foe.global_position + Vector3(cos(angle), 0.0, sin(angle)) * SHOT_RANGE
+		if not _knife_line_clear(pawn, at, foe):
+			continue
+		pawn.global_position = at
+		pawn.velocity = Vector3.ZERO
+		var to := foe.get_chest_position() - (at + Vector3.UP * Pawn.EYE_STAND)
+		pawn.yaw = atan2(-to.x, -to.z)
+		pawn.rotation.y = pawn.yaw
+		# The camera hangs off the head, so the pitch the shot follows is the head's.
+		pawn.pitch = atan2(to.y, Vector2(to.x, to.z).length())
+		if pawn.head != null:
+			pawn.head.rotation.x = pawn.pitch
+		await get_tree().physics_frame
+		await _wait(1.5)
+		return true
 	return false
 
 
@@ -812,8 +929,8 @@ func _pick_alive(team: int) -> Pawn:
 	return null
 
 
-## The slot of the one enemy that lost health since `before`, or -1.
-func _knife_drop(before: Dictionary) -> int:
+## The slot of the one body that lost health since `before`, or -1.
+func _dropped_slot(before: Dictionary) -> int:
 	for slot in before.keys():
 		var p := Game.pawn_by_slot(int(slot))
 		if p != null and float(before[slot]) - p.health.total() > 0.5:
