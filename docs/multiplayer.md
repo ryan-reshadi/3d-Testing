@@ -15,7 +15,7 @@ introduce by accident.
 | System | Authority |
 |---|---|
 | Match phase, round timer, scores | Server only |
-| Damage, kills, ability AoE, marks | Server only. A remote hit names its cause (knife, deflect, slam); the server reads the magnitude from that pawn's definitions |
+| Damage, kills, ability AoE, marks | Server only. A remote hit names its cause (knife, slam); the server reads the magnitude from that pawn's definitions, re-traces the knife's ray and refuses any other cause |
 | Pawn movement | Client simulates its own pawn; server sanity-checks |
 | Ability *effects* (slam, drone) | Local; their damage goes through the server |
 | Adrenaline, supply pod and Resupply Field | Server grants the armour and spawns the pod, then mirrors both; the caster predicts neither |
@@ -29,8 +29,10 @@ Server checks on incoming fire: sender owns the pawn, the shot origin is within 
 pawn's eye, and the raycast is done server-side from the supplied direction. A remote ability
 hit carries a cause, never a number: the server reads the damage and radius from the
 attacker's own definitions, refuses a cause the pawn does not carry, and spends the slot
-before it applies anything, so an ability cannot be repeated inside its cooldown. A slam must
-be centred on its caster (within 2 m) and uses the gadget's radius, not the client's. A routed
+before it applies anything, so an ability cannot be repeated inside its cooldown. A knife is
+re-traced from the caster's eye with a teammate or a wall ending the line, and a slam must be
+centred on its caster (within 2 m) and uses the gadget's radius, not the client's. A
+deflection is resolved by the authority where the round lands, never from a client request. A routed
 ability cast checks the same ownership and eye offset, rejects a destination more than 9 m
 away, and re-checks the caster's own cooldown before it spends the slot, so a client cannot
 cast on the host's tab.
@@ -79,7 +81,9 @@ Runs a headless server and a headless client in separate processes. Stage one as
 handshake: the server sees a remote human slot and the client receives the full 8-slot roster.
 Stage two starts a round and asserts the client receives eight spawned pawns and controls a
 live pawn of its own (phase `LIVE`, HP 100, correct team), then lets the round run so any
-per-frame sync error lands in the log. Any engine error in either log fails the run.
+per-frame sync error lands in the log. It also has the client send a forged deflection
+request and asserts that no pawn's health changes on the host. Any engine error in either
+log fails the run.
 
 ## Cross-device play
 

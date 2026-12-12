@@ -5,9 +5,12 @@
 **As built:** the RPCs no longer carry a number at all. `_direct` sends
 `(attacker, target, headshot, cause)` and `_aoe` sends `(slot, centre, cause)`; the server
 derives the damage and radius in `Game._remote_direct_damage`/`resolve_remote_aoe`, spends
-the slot on its own copy, and requires a slam's centre within 2 m of its caster. The knife's
-squad mark is applied by the authority too. Verified by `[remote combat]` in
-`tests/run_tests.gd` and by `tests/net_smoke.sh`.
+the slot on its own copy, re-traces a knife's ray (`_knife_reaches`), and requires a slam's
+centre within 2 m of its caster. Only `knife` and `slam` are accepted: a deflection is
+resolved by the authority where the round lands, so a client's `"deflect"` request is
+refused (`Refuse a forged deflection hit`). The knife's squad mark is applied by the
+authority too. Verified by `[remote combat]` and by a two-process forged-deflection stage in
+`tests/net_smoke.sh`.
 
 ## Problem
 

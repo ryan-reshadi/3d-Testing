@@ -2204,6 +2204,15 @@ func _test_remote_ability_trust() -> void:
 	var knife: GadgetDef = Db.gadget("knife")
 	check(knife != null, "the knife is registered")
 	if knife != null:
+		# Out of reach: refused before the slot is spent, so the throw is still available.
+		victim.global_position = Vector3(0, 0.0, -40)
+		var far_hp := victim.health.total()
+		Game.resolve_remote_direct(attacker.slot, victim.slot, false, "knife", 1)
+		approx(victim.health.total(), far_hp, 0.001, "a knife request outside its range changes nothing")
+		victim.global_position = Vector3(0, 0.0, -6)
+		# The authority traces against the physics state, which needs a step to see the move.
+		await get_tree().physics_frame
+
 		var before := victim.health.total()
 		Game.resolve_remote_direct(attacker.slot, victim.slot, false, "knife", 1)
 		approx(before - victim.health.total(), knife.power, 0.01,
@@ -2225,14 +2234,11 @@ func _test_remote_ability_trust() -> void:
 		approx(victim.health.total(), after, 0.001, "a request from a peer that does not own the pawn is refused")
 		attacker.peer_id = 1
 
-		# Deflection: the authority prices the return leg from the shooter's own weapon.
-		var owner_pawn := attacker
-		var deflected := shooter.health.total()
-		Game.resolve_remote_direct(owner_pawn.slot, shooter.slot, false, "deflect", 1)
-		var expected := maxf(shooter.stats.damage_at(owner_pawn.global_position.distance_to(shooter.global_position)),
-			AbilityFx.ShieldBody.REFLECT_MIN_DAMAGE)
-		approx(deflected - shooter.health.total(), expected, 0.01,
-			"a deflection's return leg is priced from the shooter's weapon")
+		# A forged deflection must not become free damage. The authority resolves the real
+		# return leg where the round lands, so no client ever needs to send this cause.
+		var shooter_hp := shooter.health.total()
+		Game.resolve_remote_direct(attacker.slot, shooter.slot, false, "deflect", 1)
+		approx(shooter.health.total(), shooter_hp, 0.001, "a forged deflection request changes nothing")
 
 	# Slam: damage and radius come from the gadget, and the centre has to be the caster.
 	var slammer := _make_pawn("vanguard")

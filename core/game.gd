@@ -1042,29 +1042,47 @@ func resolve_remote_direct(attacker_slot: int, target_slot: int, headshot: bool,
 
 
 ## What a client's ability hit is worth, read from the attacker's own definitions: the number
-## the client sent is not trusted. Returns -1 when the cause is unknown, not equipped or not
-## ready, so a modified client can neither pick its own number nor repeat a spent ability.
+## the client sent is not trusted. Returns -1 when the cause is unknown, not equipped, out of
+## reach or not ready, so a modified client can neither pick its own number, hit through a
+## wall, nor repeat a spent ability.
+##
+## A deflection is deliberately not in this list. The authority resolves it where the round
+## actually lands (`_resolve_shot` -> `ShieldBody.deflect_shot` -> `request_damage`, the
+## trusted local path), so a client never needs to send one, and accepting the cause here
+## would let any client apply the victim's own weapon damage with no pane and no shot.
 func _remote_direct_damage(attacker: Pawn, target: Pawn, cause: String) -> float:
 	if attacker.abilities == null:
 		return -1.0
 	if cause == "knife":
 		var index := _gadget_index(attacker, "knife")
-		if index < 0 or not attacker.abilities.try_consume(index):
+		if index < 0:
 			return -1.0
 		var g: GadgetDef = attacker.abilities.slot(index)
+		if not _knife_reaches(attacker, target, g):
+			return -1.0
+		if not attacker.abilities.try_consume(index):
+			return -1.0
 		# The knife marks for the squad: the authority applies the reveal the thrower
 		# predicted, so every teammate sees the body it landed on.
 		target.marked_until = Time.get_ticks_msec() / 1000.0 + g.duration
 		reveal_enemy(attacker.team, target, g.duration)
 		return g.power
-	if cause == "deflect":
-		# The pane throws the round home: its damage is the shooter's own weapon at the
-		# range it was fired from, never less than a deflection's floor.
-		if target.stats == null:
-			return -1.0
-		var dist := attacker.global_position.distance_to(target.global_position)
-		return maxf(target.stats.damage_at(dist), AbilityFx.ShieldBody.REFLECT_MIN_DAMAGE)
 	return -1.0
+
+
+## Whether a knife request could be a real throw: the target inside the gadget's reach and the
+## first body on the eye-to-chest line. The client traced this ray to decide who it hit; the
+## authority traces it again, so a wall or a teammate in the way is not optional.
+func _knife_reaches(attacker: Pawn, target: Pawn, g: GadgetDef) -> bool:
+	if world == null:
+		return false
+	var from := attacker.get_eye_position()
+	var to := target.get_chest_position()
+	if from.distance_to(to) > maxf(1.0, g.radius) + 0.5:
+		return false
+	var query := PhysicsRayQueryParameters3D.create(from, to, Kit.AIM_MASK, [attacker.get_rid()])
+	var hit := world.get_world_3d().direct_space_state.intersect_ray(query)
+	return not hit.is_empty() and hit.get("collider") == target
 
 
 func request_aoe(attacker: Pawn, center: Vector3, radius: float, damage: float, cause: String = "") -> void:

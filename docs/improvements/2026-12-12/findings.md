@@ -23,19 +23,20 @@ report), so this pass designs no new feature. The next feature direction is note
 | Command | Result |
 |---|---|
 | `godot --headless --path . --quit-after 120` | pass — no script, parse or resource errors |
-| `godot --headless --path . --fixed-fps 60 res://tests/tests.tscn` | pass — `--- 2844 checks, 0 failures ---`, `TESTS_OK`, exit 0 |
+| `godot --headless --path . --fixed-fps 60 res://tests/tests.tscn` | pass — `--- 2845 checks, 0 failures ---`, `TESTS_OK`, exit 0 |
 | `godot --headless --path . --fixed-fps 60 res://tests/match_run.tscn` | pass — `--- 65 checks, 0 failures ---`, `MATCH_RUN_OK` |
-| `bash tests/net_smoke.sh` | pass — `NET_SMOKE_PASS`: handshake, live pawn, weapons, pickups, pings, report |
+| `bash tests/net_smoke.sh` | pass — `NET_SMOKE_PASS`: handshake, live pawn, weapons, forged deflection, pickups, pings, report |
 | `bash tests/run_all.sh` | not run (it opens windowed captures; see Limits) |
 
-The suite grew from 2817 to 2844 checks: the new assertions are the four tests added for
+The suite grew from 2817 to 2845 checks: the new assertions are the four tests added for
 this pass (`[remote combat]`, `[damage accounting]`, `[heal budget]`, `[temporary armour]`).
+The two-process smoke gained a forged-deflection stage.
 
 ## Findings
 
 | ID | Severity | Confidence | Area | Finding | Evidence | Status |
 |---|---|---|---|---|---|---|
-| F1 | S1 | confirmed | multiplayer trust | `_direct` and `_aoe` carried the damage number (and AoE radius) the sending client chose, and the server applied them unvalidated. A modified client could one-shot any enemy anywhere, or wipe a team with an inflated radius. | `core/net.gd` `_direct`/`_aoe` (old), `core/game.gd:1047,1079` | implemented |
+| F1 | S1 | confirmed | multiplayer trust | `_direct` and `_aoe` carried the damage number (and AoE radius) the sending client chose, and the server applied them unvalidated. A modified client could one-shot any enemy anywhere, or wipe a team with an inflated radius. A cause-only version still leaked while `"deflect"` was accepted from a client: the audit found that a forged cause applied the victim's own weapon damage with no pane and no shot. | `core/net.gd` `_direct`/`_aoe` (old), `core/game.gd:1027,1053,1076` | implemented |
 | F2 | S2 | confirmed | multiplayer trust | `_heal_direct` required only ownership, same team and 30 m, so a client could heal itself 30 HP per call and charge its ultimate by the same; and the 30-point clamp silently cut a Quick Med's 50 down to 30 online. | `core/game.gd:1633-1690`, `classes/abilities.gd:_tick_quick_med`, `docs/design.md` Quick Med | implemented |
 | F3 | S2 | confirmed | multiplayer trust | Adrenaline and the supply pod were applied only on the caster's machine, so the server never honoured the pool and a teammate walking into a pod got nothing; `_apply_damage` mirrored the requested amount, not what the body took. | `classes/abilities.gd` (old `_execute`), `classes/ability_fx.gd` `PodNode`, `core/game.gd:1704` | implemented |
 | F4 | S3 | confirmed | damage accounting | `Health.apply_damage` returned the amount it was asked for, not what the body took, so overkill and armour-absorbed hits inflated `damage_dealt`, the ultimate meter, the after-action report and the floating damage number. | `player/health.gd:72` | implemented |
@@ -56,8 +57,12 @@ One code commit, `e2572e8 Harden the authority's combat path`, plus the verifier
 - **Remote ability hit** — `_direct` now carries `(attacker, target, headshot, cause)` and
   `_aoe` carries `(slot, centre, cause)`. The server reads the damage and radius from the
   attacker's own definitions (`_remote_direct_damage`, `resolve_remote_aoe`), spends the
-  slot on its own copy, refuses a cause the pawn does not carry, and requires a slam's
-  centre within 2 m of its caster. The knife's squad mark is now applied by the authority.
+  slot on its own copy, re-traces the knife's ray (`_knife_reaches`), refuses a cause the
+  pawn does not carry, and requires a slam's centre within 2 m of its caster. The knife's
+  squad mark is now applied by the authority. A deflection is never accepted from a client:
+  the authority resolves it where the round lands. That hole was found in the audit and
+  closed in `Refuse a forged deflection hit`, with a two-process assertion in
+  `tests/net_smoke.gd` that sends the forged request for real.
 - **Heals** — a per-healer token bucket (`HEAL_BUDGET_RATE` 55 hp/s, `HEAL_BUDGET_BURST`
   60) replaces the 30-point clamp in `resolve_remote_heal_direct`, so a Quick Med's 50
   lands whole while a spam loop is cut to the design's own rate.
@@ -108,10 +113,10 @@ candidate rather than a recommendation until the repair backlog is empty.
   HUD, pause, spawn and render captures. The headless steps it runs (import, boot, suite,
   match, net smoke, input drive) were each run directly, and the import/boot status change
   is a shell edit checked by reading and by the steps that were run.
-- The new remote-combat checks drive `Game`'s handlers directly in one process. The
-  two-process `net_smoke` ran green after the RPC signature changed, but it does not fire a
-  knife, a slam or Adrenaline across the wire; the live two-client case for F1–F3 is a code
-  trace plus the handler checks, not a networked repro.
+- The new remote-combat checks mostly drive `Game`'s handlers directly in one process. The
+  forged-deflection rejection is now proven over two processes; a knife, a slam and
+  Adrenaline were not fired across the wire, so those live two-client cases are a code trace
+  plus the handler checks, not a networked repro.
 - The mirrored armour was verified on the authority and through `apply_remote_bonus`, not on
   a second machine with a real peer.
 - Bots, all eleven maps, the UI captures and performance were not re-read or measured.

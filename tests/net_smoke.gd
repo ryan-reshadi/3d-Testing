@@ -121,6 +121,8 @@ func _server_pickup_flow() -> void:
 		return
 	if not await _server_weapon_flow(victim):
 		return
+	if not await _server_ability_flow():
+		return
 	var pack := _pack(0)
 	if pack == null:
 		_fail("pack 0 missing on the server")
@@ -196,6 +198,8 @@ func _client_pickup_flow() -> void:
 		_fail("client has no local pawn at LIVE")
 		return
 	if not await _client_weapon_flow(pawn):
+		return
+	if not await _client_ability_flow(pawn):
 		return
 	var pack := _pack(0)
 	if pack == null:
@@ -376,6 +380,43 @@ func _client_weapon_flow(pawn: Pawn) -> bool:
 			return true
 	_fail("the server never confirmed the weapon swap")
 	return false
+
+
+# --- remote ability trust ----------------------------------------------------
+
+## The prisoner's dilemma the old `_direct` RPC left open: a client could send the deflection
+## cause with no pane and no shot and have the authority price it as damage. The client now
+## sends it repeatedly, and nothing may change on the server: the authority resolves a real
+## deflection where the round lands, never from a request.
+func _server_ability_flow() -> bool:
+	var before: Dictionary = {}
+	for p in Game.all_pawns():
+		before[p.slot] = p.health.total()
+	await _wait(3.0)
+	for slot in before.keys():
+		var p := Game.pawn_by_slot(int(slot))
+		if p == null or not p.is_alive:
+			continue
+		if not is_equal_approx(p.health.total(), float(before[slot])):
+			_fail("a forged deflection changed slot %d (%.1f -> %.1f)" % [
+				int(slot), float(before[slot]), p.health.total()])
+			return false
+	print("SERVER_FORGED_DEFLECT_REFUSED pawns=%d" % before.size())
+	return true
+
+
+func _client_ability_flow(pawn: Pawn) -> bool:
+	var foe := _pick_pawn(1 - pawn.team)
+	if foe == null:
+		_fail("no enemy pawn for the forged-deflection stage")
+		return false
+	# Repeated, so at least one request lands after the host's snapshot even when the two
+	# processes reach LIVE a little apart.
+	for i in 7:
+		Net.send_direct(pawn.slot, foe.slot, false, "deflect")
+		await _wait(0.3)
+	print("CLIENT_FORGED_DEFLECT_SENT target=%d" % foe.slot)
+	return true
 
 
 # --- pings -------------------------------------------------------------------
