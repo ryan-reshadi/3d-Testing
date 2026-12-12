@@ -1,6 +1,10 @@
 # Correct the README's controls and health-pack count
 
-**Status:** proposed · **Severity:** S4 · **Confidence:** confirmed · **Effort:** S
+**Status:** implemented 2026-12-12 · **Severity:** S4 · **Confidence:** confirmed · **Effort:** S
+
+**As built:** the Controls table has a `Quick Med | V` row, the pack sentence reads "five to
+seven" (Foundry 5; the other ten arenas 6 or 7), and the stray "twelve-" is gone. No code
+changed; the counts were re-read from `map/*.gd`.
 
 ## Problem
 

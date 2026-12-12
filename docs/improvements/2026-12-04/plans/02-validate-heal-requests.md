@@ -1,6 +1,11 @@
 # Rate-limit and attribute heals
 
-**Status:** proposed · **Severity:** S2 · **Confidence:** confirmed · **Effort:** S
+**Status:** implemented 2026-12-12 · **Severity:** S2 · **Confidence:** confirmed · **Effort:** S
+
+**As built:** a per-healer token bucket (`HEAL_BUDGET_RATE` 55 hp/s, `HEAL_BUDGET_BURST` 60)
+replaces the 30-point clamp in `resolve_remote_heal_direct`, and it is cleared at round
+start. The single-request cap is now the burst, not 30, so a Quick Med's 50 lands whole
+(it used to be cut to 30 online). Verified by `[heal budget]`.
 
 ## Problem
 

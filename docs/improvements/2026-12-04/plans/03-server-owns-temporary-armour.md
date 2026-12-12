@@ -1,6 +1,15 @@
 # Let the server own temporary armour and the pod
 
-**Status:** proposed · **Severity:** S2 · **Confidence:** confirmed (code trace; not yet a live two-client repro) · **Effort:** M
+**Status:** implemented 2026-12-12 · **Severity:** S2 · **Confidence:** confirmed (code trace; not yet a live two-client repro) · **Effort:** M
+
+**As built:** Adrenaline and the Supply Pod are routed through `request_ability`, so the
+server spends the slot and runs `execute(server=true)`. `Game.grant_bonus` grants the pool
+and broadcasts `_bonus` to every peer; `apply_remote_bonus` applies it there. The pod is a
+routed prop (`spawn_kind("pod")`), and `PodNode` grants armour only when `Game.is_server()`,
+while each peer refills the ammo of the bodies it drives. `_apply_damage` now mirrors the
+damage the body took, and `Health.apply_damage` returns armour spent plus hit points lost.
+The Resupply Field ultimate uses the same routed pod. Verified by `[temporary armour]` and
+`[damage accounting]`.
 
 ## Problem
 

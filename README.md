@@ -18,7 +18,7 @@ From the menu:
 - **OFFLINE — 4v4 vs BOTS**: local match, three bot teammates and four bot opponents.
 - **HOST MATCH (LAN)**: listens on UDP `7777`.
 - **JOIN**: enter the host's address (same `7777`).
-- **ARENA ‹ ›**: twelve-class-agnostic picker over eleven maps, from the 56 m Relay Station shaft
+- **ARENA ‹ ›**: class-agnostic picker over eleven maps, from the 56 m Relay Station shaft
 to the 80 m Dune Vault; the choice is saved and travels to LAN clients in the match state.
   See [docs/maps.md](docs/maps.md) for the roster, the segment grammar and the geometry rules.
 
@@ -33,6 +33,7 @@ to the 80 m Dune Vault; the choice is saved and travels to LAN clients in the ma
 | Ping a spot or an enemy | `MMB` (also while spectating) |
 | Reload | `R` |
 | Abilities | `Q`, `E` |
+| Quick Med | `V` |
 | Ultimate | `G` |
 | Swap / select weapon | `X` / `1`, `2` |
 | Scoreboard | `Tab` (hold) |
@@ -53,7 +54,7 @@ ultimates: the meter fills from the round clock and gains extra from damage actu
 and it resets at the start of every round. The Support class fires heals instead of bullets:
 its weapons mend teammates and cannot hurt anyone, and healing charges its ultimate the way
 damage charges everyone else's. Each class carries a primary and a secondary
-weapon, each with its own attachment set and its own reserve of ammo. Every arena carries six or seven
+weapon, each with its own attachment set and its own reserve of ammo. Every arena carries five to seven
 health packs built into its layout, at least one per named segment: walking over one restores
 50 HP, and it returns after 25 seconds. Health still does not regenerate.
 

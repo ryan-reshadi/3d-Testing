@@ -1,6 +1,13 @@
 # Derive client damage on the server
 
-**Status:** proposed · **Severity:** S1 · **Confidence:** confirmed · **Effort:** M
+**Status:** implemented 2026-12-12 · **Severity:** S1 · **Confidence:** confirmed · **Effort:** M
+
+**As built:** the RPCs no longer carry a number at all. `_direct` sends
+`(attacker, target, headshot, cause)` and `_aoe` sends `(slot, centre, cause)`; the server
+derives the damage and radius in `Game._remote_direct_damage`/`resolve_remote_aoe`, spends
+the slot on its own copy, and requires a slam's centre within 2 m of its caster. The knife's
+squad mark is applied by the authority too. Verified by `[remote combat]` in
+`tests/run_tests.gd` and by `tests/net_smoke.sh`.
 
 ## Problem
 

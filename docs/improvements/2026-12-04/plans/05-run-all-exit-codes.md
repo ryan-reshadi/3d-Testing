@@ -1,6 +1,11 @@
 # Keep exit status in the one-pass verifier
 
-**Status:** proposed · **Severity:** S3 · **Confidence:** confirmed · **Effort:** S
+**Status:** implemented 2026-12-12 · **Severity:** S3 · **Confidence:** confirmed · **Effort:** S
+
+**As built:** `tests/run_all.sh` captures `IMPORT=$?` and `BOOT=$?` on the line after each
+engine call and fails the run on either, keeping the log grep as a second signal. The
+verification command below was not run with `/bin/false`: the script's remaining steps open
+windows, so the change was checked by reading and by running the headless steps directly.
 
 ## Problem
 

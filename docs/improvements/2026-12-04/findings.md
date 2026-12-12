@@ -1,5 +1,10 @@
 # Improvements — NULL SECTOR — 2026-12-04
 
+> **Status 2026-12-12:** F1, F2, F3, F5 and F6 are implemented; see
+> [`2026-12-12/findings.md`](../2026-12-12/findings.md) for the as-built notes, the new
+> findings (damage accounting, the client phase hook, the verifier) and the remaining ammo
+> backlog. F4 was already implemented on 2026-12-04.
+
 ## What this project is
 
 A Godot 4.7 4v4, one-life, round-based tactical shooter/RPG (Rainbow Six pacing, Destiny

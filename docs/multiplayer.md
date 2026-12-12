@@ -15,20 +15,25 @@ introduce by accident.
 | System | Authority |
 |---|---|
 | Match phase, round timer, scores | Server only |
-| Damage, kills, ability AoE, marks | Server only |
+| Damage, kills, ability AoE, marks | Server only. A remote hit names its cause (knife, deflect, slam); the server reads the magnitude from that pawn's definitions |
 | Pawn movement | Client simulates its own pawn; server sanity-checks |
-| Ability *effects* (slam, drone, pod) | Local; their damage goes through the server |
+| Ability *effects* (slam, drone) | Local; their damage goes through the server |
+| Adrenaline, supply pod and Resupply Field | Server grants the armour and spawns the pod, then mirrors both; the caster predicts neither |
 | Carried ability props (shields, blight pools, static fields) | Server spawns and broadcasts; the caster predicts only its own body state |
 | Contact Barrier wall | Server spawns and broadcasts; it takes the hits there and sends the cooldown it earns back to the caster |
-| Med beam healing | Server resolves the heal; beam segments are relayed to every peer |
+| Med beam healing | Server resolves the heal; beam segments are relayed to every peer. Requests share a per-healer budget of about 55 hp/s, so a Quick Med's 50 still lands whole |
 | Squad pings | Client asks; the server checks the sender owns the pawn and that the point is within reach of it, then broadcasts the callout. Each peer draws only its own team's |
 | Bot AI | Server only |
 
 Server checks on incoming fire: sender owns the pawn, the shot origin is within 3 m of that
-pawn's eye, and the raycast is done server-side from the supplied direction. Ability AoE is
-rejected if the centre is more than 12 m from the caster. A routed ability cast checks the
-same ownership and eye offset, rejects a destination more than 9 m away, and re-checks the
-caster's own cooldown before it spends the slot, so a client cannot cast on the host's tab.
+pawn's eye, and the raycast is done server-side from the supplied direction. A remote ability
+hit carries a cause, never a number: the server reads the damage and radius from the
+attacker's own definitions, refuses a cause the pawn does not carry, and spends the slot
+before it applies anything, so an ability cannot be repeated inside its cooldown. A slam must
+be centred on its caster (within 2 m) and uses the gadget's radius, not the client's. A routed
+ability cast checks the same ownership and eye offset, rejects a destination more than 9 m
+away, and re-checks the caster's own cooldown before it spends the slot, so a client cannot
+cast on the host's tab.
 A blighted round carries its flag with the shot; the pool spawns where the authoritative
 raycast landed, never where the client says it did. There is **no lag compensation,
 rewind or movement prediction reconciliation** — this is a LAN-first implementation, which is
@@ -40,7 +45,10 @@ stated plainly rather than implied.
 - **Pawn spawns** — a payload per round with slot, team, peer id, name, loadout, position, yaw.
 - **Pawn transforms** — each controlling peer sends position/yaw/pitch at 20 Hz; the server
   relays to the other peers; remote pawns interpolate at `delta * 14`.
-- **Damage** — server → all, so the victim's own health bar updates before the kill arrives.
+- **Damage** — server → all, carrying the damage the body actually took, so the victim's own
+  health bar updates before the kill arrives and agrees with the server's hp.
+- **Temporary armour** — server → all, so Adrenaline and a pod's top-up absorb the same hit on
+  every peer.
 - **Kills and reveals** — server → all.
 
 ## Joining, leaving, backfill
