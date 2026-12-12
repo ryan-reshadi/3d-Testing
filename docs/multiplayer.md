@@ -18,7 +18,8 @@ introduce by accident.
 | Damage, kills, ability AoE, marks | Server only. A remote hit names its cause (knife, slam); the server reads the magnitude from that pawn's definitions, re-traces the knife's ray and refuses any other cause |
 | Pawn movement | Client simulates its own pawn; server sanity-checks |
 | Ammo | The magazine and reserve are the shooter's own. The server keeps a fire budget per pawn (one magazine, refilled at the weapon's cycle rate) and refuses shots past it, and a pod's resupply fills that budget too |
-| Ability *effects* (slam, drone) | Local; their damage goes through the server |
+| Recon pulse and scout drone | Server grants the paint and spawns the drone, then mirrors both; the slot and its cooldown are checked there. A reveal a peer grants itself is ignored |
+| Slam | Local prop; its damage and radius go through the server |
 | Adrenaline, supply pod and Resupply Field | Server grants the armour and spawns the pod, then mirrors both; the caster predicts neither |
 | Carried ability props (shields, blight pools, static fields) | Server spawns and broadcasts; the caster predicts only its own body state |
 | Contact Barrier wall | Server spawns and broadcasts; it takes the hits there and sends the cooldown it earns back to the caster |
@@ -39,7 +40,10 @@ centred on its caster (within 2 m) and uses the gadget's radius, not the client'
 deflection is resolved by the authority where the round lands, never from a client request. A routed
 ability cast checks the same ownership and eye offset, rejects a destination more than 9 m
 away, and re-checks the caster's own cooldown before it spends the slot, so a client cannot
-cast on the host's tab.
+cast on the host's tab. The recon pulse and the scout drone are routed castings for that
+reason: the paint they produce is granted on the host and mirrored, so a client cannot see an
+enemy the host never painted. Dash and Marksman stance stay local because they change only
+the caster's own movement and spread, which the host does not simulate.
 A blighted round carries its flag with the shot; the pool spawns where the authoritative
 raycast landed, never where the client says it did. There is **no lag compensation,
 rewind or movement prediction reconciliation** — this is a LAN-first implementation, which is
@@ -55,7 +59,7 @@ stated plainly rather than implied.
   health bar updates before the kill arrives and agrees with the server's hp.
 - **Temporary armour** — server → all, so Adrenaline and a pod's top-up absorb the same hit on
   every peer.
-- **Kills and reveals** — server → all.
+- **Kills and reveals** — server → all. A client cannot paint anything on its own: `Game.reveal_enemy` does nothing off the authority.
 - **Ammo** — nothing is sent: the magazine is the shooter's own prediction. The server's fire
   budget is the copy that matters, and a pod fills it on both sides.
 
@@ -91,8 +95,10 @@ per-frame sync error lands in the log. It also has the client send a forged defl
 request and asserts that no pawn's health changes on the host. The combat stage then has the
 real client throw its knife at an enemy and cast Adrenaline: the host asserts that the
 damage is the knife's own, that it spent the slot and marked the body, and that it granted
-the armour; both peers assert the same knife damage and the same mirrored armour pool. Any
-engine error in either log fails the run.
+the armour; both peers assert the same knife damage and the same mirrored armour pool. The
+client then fires three trigger pulls at an enemy and both peers assert the same damage, and
+it asks for a reveal of its own and asserts the enemy stays unpainted. Any engine error in
+either log fails the run.
 
 ## Cross-device play
 

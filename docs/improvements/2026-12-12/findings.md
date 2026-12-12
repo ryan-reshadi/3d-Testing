@@ -76,6 +76,10 @@ One code commit, `e2572e8 Harden the authority's combat path`, plus the verifier
 - **Docs** — `README.md` controls, pack count and menu wording; `docs/multiplayer.md` trust
   table, server checks and what syncs.
 
+After the pass closed, the two-process smoke also gained the client's own gun (three pulls,
+both peers assert the damage) and a refused self-reveal. See the backlog below for the
+follow-up that routed the recon pulse and the scout drone.
+
 ## Next (feature, unbuilt)
 
 The strongest unused material is the round's own story: `Game.round_history` and
@@ -89,10 +93,11 @@ candidate rather than a recommendation until the repair backlog is empty.
 - **F8 — no ammo authority.** Implemented after this pass: `resolve_remote_shot` spends a
   per-pawn fire budget (one magazine at the weapon's cycle rate) and the pod fills it on the
   authority. See `plans/01-ammo-authority.md`.
-- **Ability rate for the legacy kinds is only checked where it is now derived.** Knife and
-  slam are spent on the server (this pass); dash, stance, pulse, drone and knife's mark are
-  still client-local visuals with server-resolved damage. They are not damage exploits
-  beyond their definition, but their cooldowns are not enforced on the host.
+- **Ability rate for the legacy kinds.** Implemented after this pass: the recon pulse and
+  the scout drone are routed castings, so the host checks the slot and its cooldown and
+  grants the paint, and `Game.reveal_enemy` is authority-only, so a peer can no longer keep
+  enemies glowing on its own screen. Dash and Marksman stance stay local on purpose: they
+  change only the caster's own movement and spread, which the host does not simulate.
 - **Exit-time leak warnings** (7 ObjectDB, 3 resources, varying) remain; the harness filters
   them, and a `--verbose` run names audio playbacks, not game nodes.
 
