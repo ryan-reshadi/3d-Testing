@@ -17,6 +17,7 @@ introduce by accident.
 | Match phase, round timer, scores | Server only |
 | Damage, kills, ability AoE, marks | Server only. A remote hit names its cause (knife, slam); the server reads the magnitude from that pawn's definitions, re-traces the knife's ray and refuses any other cause |
 | Pawn movement | Client simulates its own pawn; server sanity-checks |
+| Ammo | The magazine and reserve are the shooter's own. The server keeps a fire budget per pawn (one magazine, refilled at the weapon's cycle rate) and refuses shots past it, and a pod's resupply fills that budget too |
 | Ability *effects* (slam, drone) | Local; their damage goes through the server |
 | Adrenaline, supply pod and Resupply Field | Server grants the armour and spawns the pod, then mirrors both; the caster predicts neither |
 | Carried ability props (shields, blight pools, static fields) | Server spawns and broadcasts; the caster predicts only its own body state |
@@ -26,7 +27,10 @@ introduce by accident.
 | Bot AI | Server only |
 
 Server checks on incoming fire: sender owns the pawn, the shot origin is within 3 m of that
-pawn's eye, and the raycast is done server-side from the supplied direction. A remote ability
+pawn's eye, and the raycast is done server-side from the supplied direction. Each shot also
+spends a round from that pawn's fire budget, which holds one magazine and refills at the
+weapon's own cycle rate (a trigger pull counts one cycle, however many pellets it sends), so
+a weapon with no ammunition behind it stops landing hits. A remote ability
 hit carries a cause, never a number: the server reads the damage and radius from the
 attacker's own definitions, refuses a cause the pawn does not carry, and spends the slot
 before it applies anything, so an ability cannot be repeated inside its cooldown. A knife is
@@ -52,6 +56,8 @@ stated plainly rather than implied.
 - **Temporary armour** — server → all, so Adrenaline and a pod's top-up absorb the same hit on
   every peer.
 - **Kills and reveals** — server → all.
+- **Ammo** — nothing is sent: the magazine is the shooter's own prediction. The server's fire
+  budget is the copy that matters, and a pod fills it on both sides.
 
 ## Joining, leaving, backfill
 

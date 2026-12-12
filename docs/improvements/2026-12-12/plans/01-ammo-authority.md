@@ -1,6 +1,14 @@
 # Let the server know a weapon's ammo
 
-**Status:** proposed · **Severity:** S3 · **Confidence:** suspected · **Effort:** M
+**Status:** implemented · **Severity:** S3 · **Confidence:** suspected · **Effort:** M
+
+**As built:** `Game` keeps `_shot_budget` per pawn slot, spent in `resolve_remote_shot`
+(`_take_shot_budget`). The bucket holds one magazine and refills at the weapon's own cycle
+rate (`_shot_capacity`, `_shot_rate`, with `SHOT_BUDGET_SLACK` 1.2 for a fire rate the caster
+raised itself). A trigger pull counts one cycle however many pellets it sends, so the
+allowance is counted in pellets. `Game.grant_ammo` fills it again, and `PodNode` calls it on
+the authority next to the armour grant, so a resupplied client is not refused after a pod.
+The budget is cleared at round start. Verified by `[fire budget]`.
 
 ## Problem
 
@@ -53,8 +61,8 @@ Rejected alternatives:
 
 1. `core/game.gd` — a per-slot shot budget, taken in `resolve_remote_shot`, refilled at round
    start and by `grant_ammo` (called from the pod).
-2. `classes/ability_fx.gd` — the pod asks `Game.grant_ammo(p, 1)` on the authority, which
-   raises the budget as well as the local reserve.
+2. `classes/ability_fx.gd` — the pod asks `Game.grant_ammo(p)` on the authority, which
+   raises the budget to a full magazine as well as the local reserve.
 3. `tests/run_tests.gd` — a remote shot loop on a dry weapon: only the budgeted number of
    shots land, and a pod in range raises the allowance.
 4. `docs/multiplayer.md` — one row for ammo.

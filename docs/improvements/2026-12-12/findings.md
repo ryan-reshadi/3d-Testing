@@ -43,7 +43,7 @@ The two-process smoke gained a forged-deflection stage.
 | F5 | S4 | confirmed | client state | `Events.phase_changed.emit` and `_update_cameras()` sat after a `return` inside `follows_map`, so no code could reach them and a guest never updated its camera from the host's state. | `core/game.gd:1941` and the new hook in `apply_remote_state` | implemented |
 | F6 | S4 | confirmed | docs | The README omitted Quick Med (`V`), claimed "six or seven" health packs when Foundry has five, and said "twelve-class-agnostic picker" with no referent for "twelve". | `README.md` controls/rules/menu | implemented |
 | F7 | S3 | confirmed | verification | `tests/run_all.sh` never kept Godot's exit status for the import and boot steps; `echo "import exit=$?"` printed the `if` statement's status, so an engine failure with no matching error line still ended in `ALL_GREEN`. | `tests/run_all.sh:17-28` | implemented |
-| F8 | S3 | suspected | multiplayer trust | Nothing on the server knows a weapon's ammo. `_shot` is accepted regardless of reserve, so a modified client can fire forever; the pod's ammo refill is a local prediction per peer and cannot be checked either. | `weapons/weapon.gd try_fire`, `core/game.gd resolve_remote_shot`, `classes/ability_fx.gd PodNode` | backlog — plan written |
+| F8 | S3 | suspected | multiplayer trust | Nothing on the server knows a weapon's ammo. `_shot` is accepted regardless of reserve, so a modified client can fire forever; the pod's ammo refill is a local prediction per peer and cannot be checked either. | `weapons/weapon.gd try_fire`, `core/game.gd resolve_remote_shot`, `classes/ability_fx.gd PodNode` | implemented — see `plans/01-ammo-authority.md` |
 
 Why F1 led: the design's whole premise is that one life matters, and `docs/multiplayer.md`
 already promised that damage is server-authoritative. `_shot` did exactly that
@@ -86,8 +86,9 @@ candidate rather than a recommendation until the repair backlog is empty.
 
 ## Backlog (not implemented)
 
-- **F8 — no ammo authority.** A shot is accepted whatever the reserve says, and a pod's
-  ammo refill is local. Plan: `plans/01-ammo-authority.md`.
+- **F8 — no ammo authority.** Implemented after this pass: `resolve_remote_shot` spends a
+  per-pawn fire budget (one magazine at the weapon's cycle rate) and the pod fills it on the
+  authority. See `plans/01-ammo-authority.md`.
 - **Ability rate for the legacy kinds is only checked where it is now derived.** Knife and
   slam are spent on the server (this pass); dash, stance, pulse, drone and knife's mark are
   still client-local visuals with server-resolved damage. They are not damage exploits
