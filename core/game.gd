@@ -11,6 +11,12 @@ const TEAM_COLORS := [Color(0.28, 0.62, 1.0), Color(1.0, 0.42, 0.28)]
 const HEAL_COLOR := Color(0.35, 1.0, 0.7)
 ## Colour of the beam a deflection sends back along the line the round came in on.
 const DEFLECT_BEAM := Color(0.9, 0.55, 1.0)
+## Healing a Support can honestly reach, in hit points per second: the med beam's primary
+## (22), two chained allies (10 each) and the Support itself (8), plus the med kit's 50 every
+## 20 s. A client's heal requests share this one bucket, so no script out-heals the design.
+const HEAL_BUDGET_RATE := 55.0
+## The most a single heal request may carry: one Quick Med, which lands 50 at once.
+const HEAL_BUDGET_BURST := 60.0
 
 var world: Node3D = null
 var pawns_root: Node3D = null
@@ -56,6 +62,8 @@ var _state_timer: float = 0.0
 var _pawn_timer: float = 0.0
 var _director_timer: float = 0.0
 var _feed_log: Array = []
+## Per-slot healing credit for requests that arrived from a client. Reset every round.
+var _heal_credit: Dictionary = {}
 
 
 func _ready() -> void:
@@ -407,6 +415,7 @@ func _start_round() -> void:
 	_assign_bot_roles()
 	round_index += 1
 	reset_health_pickups()
+	_heal_credit.clear()
 	# `_spawn_round` is the single spawn path: it despawns, builds one payload, applies it to
 	# the host and sends that same payload to the clients. An extra despawn + send here used to
 	# make every peer destroy and re-create all pawns (and clear its effects root) twice per
@@ -993,49 +1002,102 @@ func _apply_heal_shot(healer: Pawn, target: Pawn, dist: float, pos: Vector3) -> 
 		Net.send_heal(target.slot, healed)
 
 
-func request_damage(attacker: Pawn, target: Pawn, amount: float, headshot: bool) -> void:
+## The index of one of a pawn's ability slots by its kind, or -1 when it carries none.
+func _gadget_index(pawn: Pawn, kind: String) -> int:
+	if pawn == null or pawn.abilities == null:
+		return -1
+	for i in pawn.abilities.slots.size():
+		var g: GadgetDef = pawn.abilities.slot(i)
+		if g != null and g.kind == kind:
+			return i
+	return -1
+
+
+## A trusted cast's damage (the host's own pawn, a bot). `cause` is only needed when the cast
+## crosses the network, where the authority re-derives the number from the definitions.
+func request_damage(attacker: Pawn, target: Pawn, amount: float, headshot: bool, cause: String = "") -> void:
 	if attacker == null or target == null:
 		return
 	if Net.online and not multiplayer.is_server():
-		Net.send_direct(attacker.slot, target.slot, amount, headshot)
+		Net.send_direct(attacker.slot, target.slot, headshot, cause)
 		return
 	_apply_damage(attacker, target, amount, headshot, target.get_chest_position())
 
 
-func resolve_remote_direct(attacker_slot: int, target_slot: int, amount: float, headshot: bool, sender_peer: int) -> void:
+func resolve_remote_direct(attacker_slot: int, target_slot: int, headshot: bool, cause: String, sender_peer: int) -> void:
 	if phase != Phase.LIVE:
 		return
 	var a := pawn_by_slot(attacker_slot)
 	var t := pawn_by_slot(target_slot)
-	if a == null or t == null:
+	if a == null or t == null or not t.is_alive:
 		return
 	if sender_peer != 1 and a.peer_id != sender_peer:
 		return
 	if a.team == t.team:
 		return
+	var amount := _remote_direct_damage(a, t, cause)
+	if amount < 0.0:
+		return
 	_apply_damage(a, t, amount, headshot, t.get_chest_position())
 
 
-func request_aoe(attacker: Pawn, center: Vector3, radius: float, damage: float) -> void:
+## What a client's ability hit is worth, read from the attacker's own definitions: the number
+## the client sent is not trusted. Returns -1 when the cause is unknown, not equipped or not
+## ready, so a modified client can neither pick its own number nor repeat a spent ability.
+func _remote_direct_damage(attacker: Pawn, target: Pawn, cause: String) -> float:
+	if attacker.abilities == null:
+		return -1.0
+	if cause == "knife":
+		var index := _gadget_index(attacker, "knife")
+		if index < 0 or not attacker.abilities.try_consume(index):
+			return -1.0
+		var g: GadgetDef = attacker.abilities.slot(index)
+		# The knife marks for the squad: the authority applies the reveal the thrower
+		# predicted, so every teammate sees the body it landed on.
+		target.marked_until = Time.get_ticks_msec() / 1000.0 + g.duration
+		reveal_enemy(attacker.team, target, g.duration)
+		return g.power
+	if cause == "deflect":
+		# The pane throws the round home: its damage is the shooter's own weapon at the
+		# range it was fired from, never less than a deflection's floor.
+		if target.stats == null:
+			return -1.0
+		var dist := attacker.global_position.distance_to(target.global_position)
+		return maxf(target.stats.damage_at(dist), AbilityFx.ShieldBody.REFLECT_MIN_DAMAGE)
+	return -1.0
+
+
+func request_aoe(attacker: Pawn, center: Vector3, radius: float, damage: float, cause: String = "") -> void:
 	if attacker == null:
 		return
 	if Net.online and not multiplayer.is_server():
-		Net.send_aoe(attacker.slot, center, radius, damage)
+		Net.send_aoe(attacker.slot, center, cause)
 		return
 	_resolve_aoe(attacker, center, radius, damage)
 
 
-func resolve_remote_aoe(slot: int, center: Vector3, radius: float, damage: float, sender_peer: int) -> void:
+func resolve_remote_aoe(slot: int, center: Vector3, cause: String, sender_peer: int) -> void:
 	if phase != Phase.LIVE:
 		return
 	var a := pawn_by_slot(slot)
-	if a == null:
+	if a == null or a.abilities == null:
 		return
 	if sender_peer != 1 and a.peer_id != sender_peer:
 		return
-	if center.distance_to(a.global_position) > 12.0:
+	# The only ability a client resolves through this RPC is the Shock Slam, and a slam is
+	# centred on its caster. The radius and damage come from the definition, and a centre
+	# anywhere else is a request the server cannot place.
+	if cause != "slam":
 		return
-	_resolve_aoe(a, center, radius, damage)
+	# A centre the server cannot attribute is refused before the slot is spent, so a bad
+	# request cannot cost a fair caster the ability.
+	if center.distance_to(a.global_position) > 2.0:
+		return
+	var index := _gadget_index(a, "slam")
+	if index < 0 or not a.abilities.try_consume(index):
+		return
+	var g: GadgetDef = a.abilities.slot(index)
+	_resolve_aoe(a, a.global_position, g.radius, g.power)
 
 
 func _resolve_aoe(attacker: Pawn, center: Vector3, radius: float, damage: float) -> void:
@@ -1058,8 +1120,10 @@ func _apply_damage(attacker: Pawn, victim: Pawn, amount: float, headshot: bool, 
 	if victim == null or not victim.is_alive:
 		return 0.0
 	var applied := victim.take_damage(amount, attacker, headshot, hit_pos)
-	if multiplayer.is_server() and Net.online:
-		Net.send_hurt(victim.slot, amount, headshot, hit_pos)
+	# Mirror what the body took, not what was asked for: the victim's copy applies the same
+	# number against the same armour pool, so the two health bars end on the same value.
+	if applied > 0.0 and multiplayer.is_server() and Net.online:
+		Net.send_hurt(victim.slot, applied, headshot, hit_pos)
 	return applied
 
 
@@ -1581,6 +1645,9 @@ func request_heal(healer: Pawn, target: Pawn, amount: float) -> void:
 	_apply_heal_amount(healer, target, amount)
 
 
+## A heal a client asked for. The amount is the healer's own prediction, so it is capped and
+## charged against that healer's budget: a real beam can sustain about 55 hp/s, and nothing a
+## client sends can beat that or farm its ultimate meter faster than the beam allows.
 func resolve_remote_heal_direct(healer_slot: int, target_slot: int, amount: float, sender_peer: int) -> void:
 	if not multiplayer.is_server():
 		return
@@ -1594,7 +1661,26 @@ func resolve_remote_heal_direct(healer_slot: int, target_slot: int, amount: floa
 		return
 	if h.global_position.distance_to(t.global_position) > 30.0:
 		return
-	_apply_heal_amount(h, t, clampf(amount, 0.0, 30.0))
+	var wanted := clampf(amount, 0.0, HEAL_BUDGET_BURST)
+	if not _take_heal_credit(h.slot, wanted):
+		return
+	_apply_heal_amount(h, t, wanted)
+
+
+## Spends from a healer's healing credit. The bucket starts full, refills at the design's own
+## throughput and never holds more than one burst, so a burst heal such as a Quick Med still
+## lands while a spam loop is cut to the honest rate.
+func _take_heal_credit(slot: int, amount: float) -> bool:
+	if amount <= 0.0:
+		return false
+	var now := Time.get_ticks_msec() / 1000.0
+	var entry: Dictionary = _heal_credit.get(slot, {"credit": HEAL_BUDGET_BURST, "at": now})
+	var credit := minf(HEAL_BUDGET_BURST, float(entry["credit"]) + (now - float(entry["at"])) * HEAL_BUDGET_RATE)
+	if credit + 0.001 < amount:
+		_heal_credit[slot] = {"credit": credit, "at": now}
+		return false
+	_heal_credit[slot] = {"credit": credit - amount, "at": now}
+	return true
 
 
 func _apply_heal_amount(healer: Pawn, target: Pawn, amount: float) -> void:
@@ -1610,6 +1696,25 @@ func _apply_heal_amount(healer: Pawn, target: Pawn, amount: float) -> void:
 	# No toast here: the med beam mends four times a second and would flood the feed.
 	if Net.online and multiplayer.is_server():
 		Net.send_heal(target.slot, healed)
+
+
+## Temporary armour the authority grants (Adrenaline, a supply pod). It is granted here and
+## mirrored to every peer, never predicted by the caster: the pool that absorbs the next hit
+## is the same pool everywhere, so a client cannot die with its bar still showing health.
+func grant_bonus(pawn: Pawn, amount: float, duration: float) -> void:
+	if pawn == null or not is_instance_valid(pawn) or not pawn.is_alive or amount <= 0.0:
+		return
+	pawn.health.add_bonus(amount, duration)
+	if Net.online and multiplayer.is_server():
+		Net.send_bonus(pawn.slot, amount, duration)
+
+
+func apply_remote_bonus(slot: int, amount: float, duration: float) -> void:
+	if multiplayer.is_server():
+		return
+	var p := pawn_by_slot(slot)
+	if p != null and p.is_alive:
+		p.health.add_bonus(amount, duration)
 
 
 ## Mirrors a channelled beam segment on every viewer. Short segments at a few hertz read
@@ -1824,6 +1929,11 @@ func apply_remote_state(state: Dictionary) -> void:
 	if Net.online and not multiplayer.is_server() and follows_map(remote_map, phase):
 		map_id = remote_map
 		Events.map_requested.emit(remote_map)
+	# The host's state is the client's only phase source, so its camera and its HUD have to
+	# hear about the change here. They used to sit after the return in `follows_map`, which
+	# no code could reach.
+	Events.phase_changed.emit(phase, phase_time)
+	_update_cameras()
 
 
 ## Whether a client should rebuild its world for the host's arena: a different, shipped map,
@@ -1835,8 +1945,6 @@ func follows_map(remote_map: String, at_phase: int) -> bool:
 		return false
 	var entry := MapCatalog.get_map(remote_map)
 	return not entry.is_empty() and str(entry.get("status", "")) == "shipped"
-	Events.phase_changed.emit(phase, phase_time)
-	_update_cameras()
 
 
 func apply_remote_spawns(payload: Array) -> void:

@@ -119,18 +119,21 @@ func _shot(slot: int, origin: Vector3, dir: Vector3, blight: bool = false) -> vo
 	Game.resolve_remote_shot(slot, origin, dir, multiplayer.get_remote_sender_id(), blight)
 
 
+## A client's ability hit. The request names the cause, not a magnitude: the authority reads
+## the radius and damage from the attacker's own definitions, so a modified client cannot
+## pick its own number or cast an ability it does not carry.
 @rpc("any_peer", "call_remote", "reliable")
-func _aoe(slot: int, center: Vector3, radius: float, damage: float) -> void:
+func _aoe(slot: int, center: Vector3, cause: String) -> void:
 	if not multiplayer.is_server():
 		return
-	Game.resolve_remote_aoe(slot, center, radius, damage, multiplayer.get_remote_sender_id())
+	Game.resolve_remote_aoe(slot, center, cause, multiplayer.get_remote_sender_id())
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _direct(attacker_slot: int, target_slot: int, amount: float, headshot: bool) -> void:
+func _direct(attacker_slot: int, target_slot: int, headshot: bool, cause: String) -> void:
 	if not multiplayer.is_server():
 		return
-	Game.resolve_remote_direct(attacker_slot, target_slot, amount, headshot, multiplayer.get_remote_sender_id())
+	Game.resolve_remote_direct(attacker_slot, target_slot, headshot, cause, multiplayer.get_remote_sender_id())
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -202,6 +205,13 @@ func _hit_confirm(pos: Vector3, amount: float, headshot: bool, killed: bool) -> 
 @rpc("authority", "call_remote", "reliable")
 func _heal(slot: int, amount: float) -> void:
 	Game.apply_remote_heal(slot, amount)
+
+
+## Temporary armour the authority granted (Adrenaline, a supply pod). It is never predicted:
+## every peer reads the same pool, so a client's health bar matches the server's hp.
+@rpc("authority", "call_remote", "reliable")
+func _bonus(slot: int, amount: float, duration: float) -> void:
+	Game.apply_remote_bonus(slot, amount, duration)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -333,6 +343,11 @@ func send_heal(slot: int, amount: float) -> void:
 		_heal.rpc(slot, amount)
 
 
+func send_bonus(slot: int, amount: float, duration: float) -> void:
+	if online and multiplayer.is_server():
+		_bonus.rpc(slot, amount, duration)
+
+
 func send_health_pickup(index: int) -> void:
 	if online and not multiplayer.is_server():
 		_health_pickup.rpc_id(1, index)
@@ -431,22 +446,22 @@ func send_beam(slot: int, from: Vector3, to: Vector3) -> void:
 		_beam.rpc_id(1, slot, from, to)
 
 
-func send_aoe(slot: int, center: Vector3, radius: float, damage: float) -> void:
+func send_aoe(slot: int, center: Vector3, cause: String) -> void:
 	if not online:
 		return
 	if multiplayer.is_server():
-		_aoe(slot, center, radius, damage)
+		_aoe(slot, center, cause)
 	else:
-		_aoe.rpc_id(1, slot, center, radius, damage)
+		_aoe.rpc_id(1, slot, center, cause)
 
 
-func send_direct(attacker_slot: int, target_slot: int, amount: float, headshot: bool) -> void:
+func send_direct(attacker_slot: int, target_slot: int, headshot: bool, cause: String) -> void:
 	if not online:
 		return
 	if multiplayer.is_server():
-		_direct(attacker_slot, target_slot, amount, headshot)
+		_direct(attacker_slot, target_slot, headshot, cause)
 	else:
-		_direct.rpc_id(1, attacker_slot, target_slot, amount, headshot)
+		_direct.rpc_id(1, attacker_slot, target_slot, headshot, cause)
 
 
 func send_mark(slot: int, target_slot: int, duration: float) -> void:

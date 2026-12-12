@@ -3,17 +3,18 @@ extends Node
 ## Class abilities on per-slot timers. A cast starts that slot's own timer and only time
 ## clears it, so a long round gets several uses out of an ability and a short one gets few.
 ##
-## Two families live here. The older kinds (slam, pod, ...) build their props and visuals
-## locally, exactly as they always have. The routed kinds (shield, deflect, barrier, blight,
-## medbeam, blink) go through Game: the caster predicts the slot spend and the state that
-## belongs to its own pawn, while the world props are spawned by the authority and mirrored
-## to every peer so an enemy's shield or wall really stops an enemy's bullets.
+## Two families live here. The older kinds (slam, knife, dash, ...) build their props and
+## visuals locally, exactly as they always have. The routed kinds (shield, deflect, barrier,
+## blight, medbeam, blink, adrenaline, pod) go through Game: the caster predicts the slot
+## spend and the state that belongs to its own pawn, while the world props and the temporary
+## armour are spawned by the authority and mirrored to every peer, so an enemy's shield or
+## wall really stops an enemy's bullets and a health bar cannot disagree with the server.
 ## Damage and healing always resolve on the server.
 ##
 ## Geometry comes from AbilityFx, shared with ultimates.
 
-## Kinds that own world props which must exist on every peer.
-const ROUTED_KINDS := ["shield", "deflect", "barrier", "blight", "medbeam", "blink"]
+## Kinds that own state which must exist on every peer.
+const ROUTED_KINDS := ["shield", "deflect", "barrier", "blight", "medbeam", "blink", "adrenaline", "pod"]
 ## How full a charge ability's bar must be before it may start.
 const CHARGE_MIN := 0.05
 ## How long an armed Blighted Rounds buff waits for its five rounds.
@@ -402,6 +403,19 @@ func execute(index: int, server: bool, owner: bool, dest: Vector3 = Vector3.ZERO
 	if g == null:
 		return
 	match g.kind:
+		"adrenaline":
+			# The pool is the authority's to grant and mirror. The caster only draws the ring,
+			# so the bar it sees is the bar the server will absorb damage with.
+			if server:
+				Game.grant_bonus(pawn, g.power, g.duration)
+			if owner:
+				AbilityFx.spawn_ring(pawn, pawn.global_position + Vector3.UP, 1.6, Color(0.3, 1.0, 0.6))
+				Audio.play_3d("ability_buff", pawn.global_position, -3.0)
+		"pod":
+			# The pod refills and tops up everyone nearby, so the authority owns it and every
+			# peer gets the same prop. `spawn_pod` plays its own placement sound.
+			if server:
+				Game.spawn_ability_fx(pawn, "pod", pawn.global_position, g.radius, g.duration, g.power, 0.0, true)
 		"shield":
 			_set_active(index, g)
 			if owner:
@@ -717,16 +731,11 @@ func _execute(g: GadgetDef) -> bool:
 		"slam":
 			if not pawn.is_on_floor():
 				return false
-			Game.request_aoe(pawn, pawn.global_position, g.radius, g.power)
+			Game.request_aoe(pawn, pawn.global_position, g.radius, g.power, "slam")
 			AbilityFx.spawn_ring(pawn, pawn.global_position, g.radius, Color(1.0, 0.6, 0.2))
 			if pawn.camera != null:
 				pawn.camera.add_trauma(0.4)
 			Audio.play_3d("ability_slam", pawn.global_position, 0.0)
-			return true
-		"adrenaline":
-			pawn.health.add_bonus(g.power, g.duration)
-			AbilityFx.spawn_ring(pawn, pawn.global_position + Vector3.UP, 1.6, Color(0.3, 1.0, 0.6))
-			Audio.play_3d("ability_buff", pawn.global_position, -3.0)
 			return true
 		"dash":
 			var dir := -pawn.global_transform.basis.z
@@ -739,9 +748,6 @@ func _execute(g: GadgetDef) -> bool:
 			return true
 		"knife":
 			return _throw_knife(g)
-		"pod":
-			AbilityFx.spawn_pod(pawn, g.radius, g.duration, 8.0)
-			return true
 		"drone":
 			_drone = AbilityFx.spawn_drone(pawn, g.radius, g.duration)
 			return true
@@ -811,7 +817,7 @@ func _throw_knife(g: GadgetDef) -> bool:
 	var collider = hit.get("collider")
 	if collider is Pawn and collider != pawn:
 		var target := collider as Pawn
-		Game.request_damage(pawn, target, g.power, false)
+		Game.request_damage(pawn, target, g.power, false, "knife")
 		Game.reveal_enemy(pawn.team, target, g.duration)
 		target.marked_until = Time.get_ticks_msec() / 1000.0 + g.duration
 		Events.hud_toast.emit("Marked %s" % target.display_name)

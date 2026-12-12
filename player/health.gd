@@ -65,18 +65,20 @@ func heal(amount: float) -> float:
 	return hp - before
 
 
-## Returns the damage actually applied, or 0 when already dead.
+## Returns the damage the body actually took, or 0 when already dead. Armour absorbed counts
+## as taken, but hit points the body did not have do not: an overkill shot reports the pool it
+## emptied, not the number the trigger asked for. The damage totals, the ultimate meter and
+## the mirrored hurt all read this, so none of them can count damage that never landed.
 func apply_damage(amount: float, source: Node = null, headshot: bool = false) -> float:
 	if not is_alive() or amount <= 0.0:
 		return 0.0
 	var remaining := amount
+	var absorbed := 0.0
 	if bonus > 0.0:
-		var absorbed := minf(bonus, remaining)
+		absorbed = minf(bonus, remaining)
 		bonus -= absorbed
 		remaining -= absorbed
-		if remaining <= 0.0:
-			damaged.emit(amount, total(), headshot, source)
-			return amount
+	var before := hp
 	hp = maxf(0.0, hp - remaining)
 	last_attacker = source
 	last_damage_time = Time.get_ticks_msec() / 1000.0
@@ -84,7 +86,7 @@ func apply_damage(amount: float, source: Node = null, headshot: bool = false) ->
 	if hp <= 0.0 and alive:
 		alive = false
 		died.emit(source)
-	return amount
+	return absorbed + (before - hp)
 
 
 func kill(source: Node = null) -> void:

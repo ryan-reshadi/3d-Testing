@@ -126,7 +126,7 @@ func execute(server: bool, owner: bool) -> void:
 			AbilityFx.spawn_ring(pawn, pawn.global_position, width * 1.5, def.color)
 		"quake":
 			if server:
-				Game.request_aoe(pawn, pawn.global_position, def.radius, def.power)
+				Game.request_aoe(pawn, pawn.global_position, def.radius, def.power, "quake")
 			AbilityFx.spawn_ring(pawn, pawn.global_position, def.radius, def.color)
 			if pawn.camera != null:
 				pawn.camera.add_trauma(0.6)
@@ -139,13 +139,15 @@ func execute(server: bool, owner: bool) -> void:
 				if pawn.camera != null:
 					pawn.camera.add_trauma(0.2)
 			if server:
-				Game.request_aoe(pawn, pawn.global_position, def.radius, def.power)
+				Game.request_aoe(pawn, pawn.global_position, def.radius, def.power, "rush")
 			AbilityFx.spawn_ring(pawn, pawn.global_position, def.radius, def.color)
 		"deadeye":
 			_deadeye_until = Time.get_ticks_msec() / 1000.0 + def.duration
 			AbilityFx.spawn_ring(pawn, pawn.global_position, 2.2, def.color)
 		"resupply":
-			AbilityFx.spawn_pod(pawn, def.radius, def.duration, def.power)
+			# The field tops up friends, so the authority owns the prop and mirrors it.
+			if server:
+				Game.spawn_ability_fx(pawn, "pod", pawn.global_position, def.radius, def.duration, def.power, 0.0, true)
 			AbilityFx.spawn_ring(pawn, pawn.global_position, def.radius, def.color)
 		"swarm":
 			for i in 3:

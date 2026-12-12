@@ -59,9 +59,14 @@ class PodNode extends Node3D:
 			return
 		_tick = 1.0
 		for p in Game.all_pawns():
-			if p.is_alive and p.team == team and p.global_position.distance_to(global_position) <= radius:
+			if not (p.is_alive and p.team == team and p.global_position.distance_to(global_position) <= radius):
+				continue
+			# Ammo is each peer's own prediction, so a peer only refills the bodies it drives.
+			if p.is_controlled_here():
 				p.refill_ammo()
-				p.health.add_bonus(heal_per_second)
+			# Armour is the authority's, and the grant is mirrored to every peer.
+			if Game.is_server():
+				Game.grant_bonus(p, heal_per_second, 0.0)
 
 
 class DroneNode extends Node3D:
@@ -192,7 +197,7 @@ class ShieldBody extends StaticBody3D:
 			return true
 		if owner_pawn == null or not is_instance_valid(owner_pawn):
 			return false
-		Game.request_damage(owner_pawn, shooter, maxf(shot, REFLECT_MIN_DAMAGE), false)
+		Game.request_damage(owner_pawn, shooter, maxf(shot, REFLECT_MIN_DAMAGE), false, "deflect")
 		Game.shield_reflected(owner_pawn, global_position, shooter.get_chest_position())
 		if owner_pawn.is_local:
 			Events.local_hit_confirmed.emit(false, false)
@@ -563,6 +568,9 @@ static func _spawn_shield(pawn: Pawn, kind: String, radius: float, life: float, 
 ## build exactly the same object from the same payload.
 static func spawn_kind(kind: String, pawn: Pawn, center: Vector3, radius: float, duration: float, power: float, health: float = 0.0) -> Node:
 	match kind:
+		"pod":
+			# The gadget's power is its armour cap, not a rate: the pod tops up 8 a second.
+			return spawn_pod(pawn, radius, duration, 8.0)
 		"shield":
 			return spawn_mobile_shield(pawn, radius, duration, power, health if health > 0.0 else 180.0)
 		"deflect":

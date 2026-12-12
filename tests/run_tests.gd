@@ -85,6 +85,10 @@ func _ready() -> void:
 	await _test_movement()
 	await _test_secondary_weapons()
 	await _test_weapon_net()
+	await _test_remote_ability_trust()
+	_test_damage_accounting()
+	await _test_remote_heal_budget()
+	await _test_temporary_armour()
 	await _test_hit_feedback()
 	await _test_damage_direction()
 	await _test_ultimate_kinds()
@@ -2151,6 +2155,269 @@ func _test_weapon_net() -> void:
 	shooter.queue_free()
 	victim.queue_free()
 	floor_node.queue_free()
+	host.queue_free()
+	await get_tree().process_frame
+
+
+# --- remote combat trust -----------------------------------------------------
+
+## A client's ability hit names the cause, never the number. The authority reads the damage
+## and the radius from the attacker's own definitions, refuses a cause the attacker does not
+## carry or cannot cast again, and keeps a slam on its caster. This is the S1 the old plan
+## called out: one modified client used to pick the number that decides a round.
+func _test_remote_ability_trust() -> void:
+	print("[remote combat]")
+	var host := Node3D.new()
+	add_child(host)
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	var previous_world := Game.world
+	var previous_pawns_root := Game.pawns_root
+	var previous_effects := Game.effects_root
+	var previous_map := Game.map
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	var previous_mode := Game.mode
+	# No match clock and no round flow: these checks drive the handlers directly, and a
+	# leftover timer would end the round between the setup and the call.
+	Game.mode = null
+	Game.attach_world(host, pawns_root, fx, null)
+	Game.phase = Game.Phase.LIVE
+	var floor_node := _make_floor()
+
+	var attacker := _make_pawn("ranger")
+	var victim := _make_pawn("vanguard")
+	var shooter := _make_pawn("vanguard")
+	attacker.slot = 910
+	victim.slot = 911
+	shooter.slot = 912
+	victim.team = 1
+	shooter.team = 1
+	await get_tree().physics_frame
+	attacker.global_position = Vector3(0, 0.0, 0)
+	victim.global_position = Vector3(0, 0.0, -6)
+	shooter.global_position = Vector3(2, 0.0, -6)
+	Game.pawns = [attacker, victim, shooter]
+
+	var knife: GadgetDef = Db.gadget("knife")
+	check(knife != null, "the knife is registered")
+	if knife != null:
+		var before := victim.health.total()
+		Game.resolve_remote_direct(attacker.slot, victim.slot, false, "knife", 1)
+		approx(before - victim.health.total(), knife.power, 0.01,
+			"a remote knife lands its definition's damage, not a number the client picked")
+		check(victim.is_marked(), "a remote knife marks the body for the squad")
+
+		# The slot was spent on the authority, so the same client cannot throw twice at once.
+		var after := victim.health.total()
+		Game.resolve_remote_direct(attacker.slot, victim.slot, false, "knife", 1)
+		approx(victim.health.total(), after, 0.001, "a second knife inside the cooldown is refused")
+
+		# A cause the attacker does not carry is refused outright.
+		Game.resolve_remote_direct(attacker.slot, victim.slot, false, "slam", 1)
+		approx(victim.health.total(), after, 0.001, "a cause the attacker does not carry changes nothing")
+
+		# A request from a peer that does not own the pawn is refused.
+		attacker.peer_id = 4242
+		Game.resolve_remote_direct(attacker.slot, victim.slot, false, "knife", 9999)
+		approx(victim.health.total(), after, 0.001, "a request from a peer that does not own the pawn is refused")
+		attacker.peer_id = 1
+
+		# Deflection: the authority prices the return leg from the shooter's own weapon.
+		var owner_pawn := attacker
+		var deflected := shooter.health.total()
+		Game.resolve_remote_direct(owner_pawn.slot, shooter.slot, false, "deflect", 1)
+		var expected := maxf(shooter.stats.damage_at(owner_pawn.global_position.distance_to(shooter.global_position)),
+			AbilityFx.ShieldBody.REFLECT_MIN_DAMAGE)
+		approx(deflected - shooter.health.total(), expected, 0.01,
+			"a deflection's return leg is priced from the shooter's weapon")
+
+	# Slam: damage and radius come from the gadget, and the centre has to be the caster.
+	var slammer := _make_pawn("vanguard")
+	var near := _make_pawn("ranger")
+	var far := _make_pawn("ranger")
+	slammer.slot = 920
+	near.slot = 921
+	far.slot = 922
+	near.team = 1
+	far.team = 1
+	await get_tree().physics_frame
+	slammer.global_position = Vector3(10, 0.0, 0)
+	near.global_position = Vector3(10.8, 0.0, 0)
+	far.global_position = Vector3(20, 0.0, 0)
+	Game.pawns = [slammer, near, far]
+	var slam: GadgetDef = Db.gadget("slam")
+	check(slam != null, "the slam is registered")
+	if slam != null:
+		var near_hp := near.health.total()
+		Game.resolve_remote_aoe(slammer.slot, Vector3(40, 0.0, 0), "slam", 1)
+		approx(near.health.total(), near_hp, 0.001, "a slam centred away from its caster is refused")
+		var far_hp := far.health.total()
+		Game.resolve_remote_aoe(slammer.slot, slammer.global_position, "slam", 1)
+		var reach := near.global_position.distance_to(slammer.global_position)
+		var want := slam.power * lerpf(1.0, 0.45, clampf(reach / maxf(0.1, slam.radius), 0.0, 1.0))
+		approx(near_hp - near.health.total(), want, 0.5, "a slam damages bodies in its own radius")
+		approx(far.health.total(), far_hp, 0.001, "a slam cannot reach past its own radius")
+		var once := near.health.total()
+		Game.resolve_remote_aoe(slammer.slot, slammer.global_position, "slam", 1)
+		approx(near.health.total(), once, 0.001, "a second slam inside the cooldown is refused")
+
+	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.mode = previous_mode
+	for p in [attacker, victim, shooter, slammer, near, far]:
+		(p as Pawn).queue_free()
+	floor_node.queue_free()
+	host.queue_free()
+	await get_tree().process_frame
+
+
+# --- damage accounting -------------------------------------------------------
+
+## A hit reports what the body actually took. The damage totals, the ultimate meter and the
+## mirrored hurt all read this value, so an overkill or an absorbed shot must not inflate it.
+func _test_damage_accounting() -> void:
+	print("[damage accounting]")
+	var h := Health.new()
+	add_child(h)
+	h.setup(200.0)
+	h.bonus = 25.0
+	approx(h.apply_damage(30.0), 30.0, 0.001, "a hit counts the armour it spent and the hit points it took")
+	approx(h.hp, 195.0, 0.001, "the pool absorbs before hit points")
+	approx(h.bonus, 0.0, 0.001, "the pool is spent by the hit")
+	approx(h.apply_damage(999.0), 195.0, 0.001, "an overkill hit reports only the pool it emptied")
+	approx(h.hp, 0.0, 0.001, "the body is down")
+	h.queue_free()
+
+
+# --- heal budget -------------------------------------------------------------
+
+## A remote healer is held to the design's own throughput, and a Quick Med's 50 HP is one
+## request that has to land whole. The old path clamped every request to 30, which quietly
+## halved the med kit online, and had no rate limit at all.
+func _test_remote_heal_budget() -> void:
+	print("[heal budget]")
+	Net.start_offline()
+	var host := Node3D.new()
+	add_child(host)
+	var pawns_root := Node3D.new()
+	host.add_child(pawns_root)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	var previous_world := Game.world
+	var previous_pawns_root := Game.pawns_root
+	var previous_effects := Game.effects_root
+	var previous_map := Game.map
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	var previous_mode := Game.mode
+	Game.mode = null
+	Game.attach_world(host, pawns_root, fx, null)
+	Game.phase = Game.Phase.LIVE
+	var floor_node := _make_floor()
+
+	var healer := _make_pawn("support")
+	var ally := _make_pawn("ranger")
+	healer.slot = 940
+	ally.slot = 941
+	healer.peer_id = 1
+	Game.pawns = [healer, ally]
+	await get_tree().physics_frame
+
+	ally.health.hp = 1.0
+	Game._heal_credit.clear()
+	var healed := 0.0
+	for i in 20:
+		var before := ally.health.hp
+		Game.resolve_remote_heal_direct(healer.slot, ally.slot, 30.0, 1)
+		healed += ally.health.hp - before
+	approx(healed, Game.HEAL_BUDGET_BURST, 0.05, "a spam loop can spend one burst and no more")
+
+	# A Quick Med is a single 50-point request, not a 30-point one.
+	ally.health.hp = 1.0
+	Game._heal_credit.clear()
+	Game.resolve_remote_heal_direct(healer.slot, ally.slot, 50.0, 1)
+	approx(ally.health.hp, 51.0, 0.01, "a Quick Med lands its full 50 through the authority")
+
+	# A request from a peer that does not own the healer is refused.
+	ally.health.hp = 1.0
+	Game._heal_credit.clear()
+	healer.peer_id = 4242
+	Game.resolve_remote_heal_direct(healer.slot, ally.slot, 50.0, 9999)
+	approx(ally.health.hp, 1.0, 0.001, "a heal from a peer that does not own the healer is refused")
+
+	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.mode = previous_mode
+	healer.queue_free()
+	ally.queue_free()
+	floor_node.queue_free()
+	host.queue_free()
+	await get_tree().process_frame
+
+
+# --- temporary armour --------------------------------------------------------
+
+## Temporary armour is the authority's, and so is the pod's resupply. A pool the caster
+## predicted used to vanish on every other machine, and a pod a teammate walked into did
+## nothing at all because the prop only existed on its owner's screen.
+func _test_temporary_armour() -> void:
+	print("[temporary armour]")
+	Net.start_offline()
+	var host := Node3D.new()
+	add_child(host)
+	var fx := Node3D.new()
+	host.add_child(fx)
+	var previous_effects := Game.effects_root
+	var previous_pawns := Game.pawns
+	var previous_phase := Game.phase
+	var previous_mode := Game.mode
+	Game.mode = null
+	Game.effects_root = fx
+	Game.phase = Game.Phase.LIVE
+
+	var pawn := _make_pawn("warden")
+	var mate := _make_pawn("ranger")
+	pawn.slot = 930
+	mate.slot = 931
+	pawn.team = 0
+	mate.team = 0
+	await get_tree().physics_frame
+	pawn.global_position = Vector3(0, 0.0, 0)
+	mate.global_position = Vector3(1.5, 0.0, 0)
+	Game.pawns = [pawn, mate]
+
+	pawn.health.bonus = 0.0
+	Game.grant_bonus(pawn, 30.0, 8.0)
+	approx(pawn.health.bonus, 25.0, 0.01, "temporary armour stops at its cap")
+	var hp := pawn.health.hp
+	pawn.take_damage(30.0, null)
+	approx(pawn.health.bonus, 0.0, 0.01, "the pool absorbs the hit before hit points")
+	approx(pawn.health.hp, hp - 5.0, 0.01, "only the damage past the pool reaches hit points")
+
+	var pod := AbilityFx.spawn_kind("pod", pawn, pawn.global_position, 4.0, 20.0, 25.0) as AbilityFx.PodNode
+	check(pod != null, "the supply pod is built from the routed spawn path")
+	if pod != null:
+		pawn.health.bonus = 0.0
+		mate.health.bonus = 0.0
+		for w in pawn.weapons:
+			w.reserve = 0
+		pod._process(1.1)
+		approx(pawn.health.bonus, 8.0, 0.01, "the pod tops up a standing ally's armour")
+		approx(mate.health.bonus, 8.0, 0.01, "the pod tops up every ally in range, not only its caster")
+		check(pawn.weapons[0].reserve > 0, "the pod refills the ammo of the body this peer drives")
+		pod.queue_free()
+
+	Game.effects_root = previous_effects
+	Game.pawns = previous_pawns
+	Game.phase = previous_phase
+	Game.mode = previous_mode
+	pawn.queue_free()
+	mate.queue_free()
 	host.queue_free()
 	await get_tree().process_frame
 
