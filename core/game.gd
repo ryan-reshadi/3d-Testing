@@ -885,6 +885,27 @@ func apply_remote_reveal(_team: int, target_slot: int, duration: float) -> void:
 		Events.reveal_changed.emit()
 
 
+## How many contacts a recon pulse found. `found` is the authority's own tally of the paints
+## it just granted, so the number a caster reads is the paint it really owns. Offline the
+## caster is local; online the tally is sent home to the machine that owns the pawn.
+func report_pulse_contacts(pawn: Pawn, found: int) -> void:
+	if pawn == null or not is_instance_valid(pawn):
+		return
+	if not multiplayer.is_server():
+		return
+	if pawn.is_controlled_here() or not Net.online:
+		Events.hud_toast.emit("Recon pulse: %d contacts" % found)
+		return
+	Net.send_pulse_contacts(pawn.slot, found)
+
+
+func apply_remote_pulse_contacts(slot: int, found: int) -> void:
+	var p := pawn_by_slot(slot)
+	if p == null or not p.is_controlled_here():
+		return
+	Events.hud_toast.emit("Recon pulse: %d contacts" % found)
+
+
 # --- combat -----------------------------------------------------------------
 
 ## The ray a bullet follows. A teammate in the way does not stop a shot: the ray re-casts

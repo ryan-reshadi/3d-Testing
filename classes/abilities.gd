@@ -416,12 +416,16 @@ func execute(index: int, server: bool, owner: bool, dest: Vector3 = Vector3.ZERO
 				Game.spawn_ability_fx(pawn, "pod", pawn.global_position, g.radius, g.duration, g.power, 0.0, true)
 		"pulse":
 			# A pulse is a paint, and a paint is information: the authority decides who is
-			# painted inside the gadget's own radius and every peer is told.
+			# painted inside the gadget's own radius and every peer is told. The count it
+			# reports back is the paints it made here, never a number the caster picked.
 			if server:
+				var found := 0
 				for enemy in Game.enemies_of(pawn.team):
 					if enemy.is_alive and enemy.global_position.distance_to(pawn.global_position) <= g.radius:
 						Game.reveal_enemy(pawn.team, enemy, g.duration)
+						found += 1
 				Game.spawn_ability_fx(pawn, "pulse", pawn.global_position, g.radius, g.duration, 0.0, 0.0, true)
+				Game.report_pulse_contacts(pawn, found)
 			if server or owner:
 				Audio.play_3d("ability_pulse", pawn.global_position, -2.0)
 		"drone":

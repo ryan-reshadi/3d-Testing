@@ -2291,10 +2291,17 @@ func _test_remote_ability_trust() -> void:
 	hidden.revealed_until = 0.0
 	check(pulse != null, "the recon pulse is registered")
 	if pulse != null:
+		# The caster is told what it found, and that number is the authority's own tally of
+		# the paints it made: one body stands inside the radius here, the other outside it.
+		var toasts: Array = []
+		var toast_cb := func(t: String) -> void: toasts.append(t)
+		Events.hud_toast.connect(toast_cb)
 		Game.resolve_remote_ability(1, scout.slot, 0, scout.get_eye_position(),
 			scout.get_aim_direction(), scout.global_position)
 		check(seen.is_revealed_to(scout.team), "a remote pulse paints the enemy inside its radius")
 		check(not hidden.is_revealed_to(scout.team), "a remote pulse cannot paint past its radius")
+		check(toasts.has("Recon pulse: 1 contacts"),
+			"the pulse reports the count of the paints the authority made (%s)" % str(toasts))
 		# The slot was spent on the authority, so a second press inside the cooldown paints
 		# nothing: that is the rate the host enforces, not the caster's own timer.
 		seen.revealed_until = 0.0
@@ -2306,6 +2313,8 @@ func _test_remote_ability_trust() -> void:
 		Game.resolve_remote_ability(9999, scout.slot, 0, scout.get_eye_position(),
 			scout.get_aim_direction(), scout.global_position)
 		check(not seen.is_revealed_to(scout.team), "a pulse request from a peer that does not own the pawn is refused")
+		check(toasts.size() == 1, "a refused pulse reports no count of its own")
+		Events.hud_toast.disconnect(toast_cb)
 
 	Game.attach_world(previous_world, previous_pawns_root, previous_effects, previous_map)
 	Game.pawns = previous_pawns

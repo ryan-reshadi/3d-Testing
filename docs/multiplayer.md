@@ -18,7 +18,7 @@ introduce by accident.
 | Damage, kills, ability AoE, marks | Server only. A remote hit names its cause (knife, slam); the server reads the magnitude from that pawn's definitions, re-traces the knife's ray and refuses any other cause |
 | Pawn movement | Client simulates its own pawn; server sanity-checks |
 | Ammo | The magazine and reserve are the shooter's own. The server keeps a fire budget per pawn (one magazine, refilled at the weapon's cycle rate) and refuses shots past it, and a pod's resupply fills that budget too |
-| Recon pulse and scout drone | Server grants the paint and spawns the drone, then mirrors both; the slot and its cooldown are checked there. A reveal a peer grants itself is ignored |
+| Recon pulse and scout drone | Server grants the paint and spawns the drone, then mirrors both; the slot and its cooldown are checked there. A reveal a peer grants itself is ignored, and the pulse's contact count is the server's own tally of the paints it made, sent back to the caster |
 | Slam | Local prop; its damage and radius go through the server |
 | Adrenaline, supply pod and Resupply Field | Server grants the armour and spawns the pod, then mirrors both; the caster predicts neither |
 | Carried ability props (shields, blight pools, static fields) | Server spawns and broadcasts; the caster predicts only its own body state |
@@ -42,7 +42,8 @@ ability cast checks the same ownership and eye offset, rejects a destination mor
 away, and re-checks the caster's own cooldown before it spends the slot, so a client cannot
 cast on the host's tab. The recon pulse and the scout drone are routed castings for that
 reason: the paint they produce is granted on the host and mirrored, so a client cannot see an
-enemy the host never painted. Dash and Marksman stance stay local because they change only
+enemy the host never painted. The caster's "contacts" line after a pulse counts those server
+paints; a client never supplies the number. Dash and Marksman stance stay local because they change only
 the caster's own movement and spread, which the host does not simulate.
 A blighted round carries its flag with the shot; the pool spawns where the authoritative
 raycast landed, never where the client says it did. There is **no lag compensation,

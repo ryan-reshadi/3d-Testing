@@ -231,6 +231,13 @@ func _reveal(team: int, target_slot: int, duration: float) -> void:
 	Game.apply_remote_reveal(team, target_slot, duration)
 
 
+## A recon pulse's tally, counted by the authority from the paints it made. The caster shows
+## the number it is given; it never sends one of its own.
+@rpc("authority", "call_remote", "reliable")
+func _pulse_contacts(slot: int, found: int) -> void:
+	Game.apply_remote_pulse_contacts(slot, found)
+
+
 ## A squad callout, and the authority's version of it. The two-step is the same as marking:
 ## a client asks, the server decides, and everyone sees the callout the server placed.
 @rpc("any_peer", "call_remote", "reliable")
@@ -361,6 +368,11 @@ func send_kill(victim_slot: int, killer_slot: int, cause: String) -> void:
 func send_reveal(team: int, target_slot: int, duration: float) -> void:
 	if online and multiplayer.is_server():
 		_reveal.rpc(team, target_slot, duration)
+
+
+func send_pulse_contacts(slot: int, found: int) -> void:
+	if online and multiplayer.is_server():
+		_pulse_contacts.rpc(slot, found)
 
 
 func send_ping(slot: int, pos: Vector3, enemy_slot: int) -> void:
